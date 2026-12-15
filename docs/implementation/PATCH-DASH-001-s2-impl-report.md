@@ -43,7 +43,7 @@ Mutation check: with the scan result ignored (always stamp), the fixture fails o
 
 1. The refresh failing with a non-zero exit (post-run refresh) now also ends the stored output with the AD-007 line, because the ADD counts a non-zero exit as a marker. Two existing pins changed by exactly that line: `TestWorker_DR_AC002_V1PostRefreshRecordPinned` (case "post-run refresh fails") and `TestPostRefreshV2_DR_AC025_OutputAndSummaryBounds`. Both files are in ADD section 4. If the architect wants silence on a non-zero exit, the change is one condition in `settleListAge`.
 2. List-age code lives in `main_linux.go` (next to `touchDirNoFollow`), not in a new file; `wireListAge` was added so the fixture tests the production wiring.
-3. Putting back uses `futimes` (microsecond resolution); a restored time can be below the original by under 1 microsecond, so lists never look newer.
+3. Putting back uses `futimes` (microsecond resolution); a restored time can be above the original by under 1 microsecond, because the conversion rounds up. That does not matter for an age in days.
 4. The real-apt fixture covers v1 only. v2 shares `executeApt` and `runPostRefresh`; its scan is covered with fakes (`..._V2RefreshesAreScannedToo`).
 5. Linux tests ran on `golang:1.26` (present locally), not `golang:1.24` (CI); `go.mod` says 1.24.0.
 
