@@ -15,6 +15,10 @@ import (
 // It was written and committed against the code as it stood before the story
 // changed any production file. Do not regenerate the expected bytes from newer
 // code: a difference is a regression of version 1.
+//
+// One deliberate change since: a post-run refresh that fails now ends its output
+// with the AD-007 line "[lists_stamp] a package list failed; list age not reset"
+// (PATCH-DASH-001 AC-067). Nothing else in any case moved.
 func TestWorker_DR_AC002_V1PostRefreshRecordPinned(t *testing.T) {
 	clock := func() time.Time { return time.Date(2026, 10, 27, 3, 0, 0, 0, time.UTC) }
 	const head = `{"version":1,"command_id":"3db2d182-61f4-4a4a-b515-243000a43d34",`
@@ -53,7 +57,7 @@ func TestWorker_DR_AC002_V1PostRefreshRecordPinned(t *testing.T) {
 		{
 			name:        "post-run refresh fails",
 			postFail:    "boom",
-			wantJSON:    head + `"mode":"full","include_reboot_class":false,` + times + okTail + `"summary":"Package state verified; maintenance completed; post-run package list refresh failed: boom",` + outputJSON(apt+"\n[post_refresh]\nboom") + plainTail,
+			wantJSON:    head + `"mode":"full","include_reboot_class":false,` + times + okTail + `"summary":"Package state verified; maintenance completed; post-run package list refresh failed: boom",` + outputJSON(apt+"\n[post_refresh]\nboom"+listAgeNotReset) + plainTail,
 			wantPhases:  []string{"accepted", "configure", "audit", "check", "refresh", "upgrade", "audit", "check", "post_refresh", "finished"},
 			wantStamps:  1,
 			wantRefresh: 7,
