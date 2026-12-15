@@ -116,6 +116,103 @@ type extraState struct {
 	have  bool
 	// fs overrides the filesystem detection reads; nil is the real root. Tests only.
 	fs extraupd.FS
+
+	// The helper's capabilities alone, cached on the same stat signature and
+	// time limit as facts, for the patch_actions report (PATCH-DASH-001 AD-010).
+	caps     helperCaps
+	capsOK   bool
+	capsAt   time.Time
+	capsKey  string
+	capsHave bool
+}
+
+// patchActionEntry ties one new patch action to the request version a helper
+// must accept for it, and says whether this agent can send that request.
+type patchActionEntry struct {
+	action        string
+	helperVersion int
+	agentSends    bool
+}
+
+// patchActionTable lists the new patch actions in report order. agentSends is
+// false for all of them: the agent has no code yet that writes a version 3, 4
+// or 5 request, so it must not announce them even when the helper accepts them.
+// The slice that adds each request flips its entry.
+var patchActionTable = []patchActionEntry{
+	{models.PatchActionCheck, 3, false},
+	{models.PatchActionSecurityOnly, 4, false},
+	{models.PatchActionSelected, 5, false},
+}
+
+// derivePatchActions returns the actions that both the agent sends and the
+// helper accepts, in table order, never nil. An unreadable helper answer
+// (capsOK false) supports none.
+func derivePatchActions(table []patchActionEntry, caps helperCaps, capsOK bool) []string {
+	actions := []string{}
+	if !capsOK {
+		return actions
+	}
+	for _, entry := range table {
+		if !entry.agentSends {
+			continue
+		}
+		for _, v := range caps.versions {
+			if v == entry.helperVersion {
+				actions = append(actions, entry.action)
+				break
+			}
+		}
+	}
+	return actions
+}
+
+// helperCapabilities returns the helper's --capabilities answer, reused for ten
+// minutes while the helper, the policy file and the drop-in are unchanged. It
+// runs no package manager and needs no root.
+func (a *Agent) helperCapabilities(ctx context.Context) (helperCaps, bool) {
+	m := a.maintenance()
+	key := ""
+	if m.signature != nil {
+		key = m.signature()
+	}
+	now := a.clock().Now()
+	a.extra.mu.Lock()
+	if a.extra.capsHave && key != "" && key == a.extra.capsKey && now.Sub(a.extra.capsAt) < extraFactsTTL {
+		caps, ok := a.extra.caps, a.extra.capsOK
+		a.extra.mu.Unlock()
+		return caps, ok
+	}
+	a.extra.mu.Unlock()
+
+	var caps helperCaps
+	ok := false
+	if m.capabilities != nil {
+		if out, err := m.capabilities(ctx); err == nil {
+			caps, ok = parseCapabilities(string(out))
+		}
+	}
+	a.extra.mu.Lock()
+	a.extra.caps, a.extra.capsOK, a.extra.capsAt, a.extra.capsKey, a.extra.capsHave = caps, ok, now, key, true
+	a.extra.mu.Unlock()
+	return caps, ok
+}
+
+// stampPatchActions sets updates.patch_actions on an apt or dnf report: the new
+// actions the helper accepts and this agent sends, so absent means an old agent
+// and an empty list an old helper (PATCH-DASH-001 AD-010). dnf hosts never use
+// the helper and report an empty list. Other hosts report nothing.
+func (a *Agent) stampPatchActions(ctx context.Context, info *models.UpdateInfo) {
+	var actions []string
+	switch info.PackageManager {
+	case "apt":
+		caps, ok := a.helperCapabilities(ctx)
+		actions = derivePatchActions(patchActionTable, caps, ok)
+	case "dnf":
+		actions = []string{}
+	default:
+		return
+	}
+	info.PatchActions = models.NewPatchActionList(actions...)
 }
 
 func (a *Agent) extraFS() extraupd.FS {
