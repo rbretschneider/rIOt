@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -72,10 +71,11 @@ func (h *Handlers) applyManualOSUpdateAuth(ctx context.Context, deviceID string,
 }
 
 // exactTopLevelKeys reports whether every top-level key of a command request
-// is spelt exactly action, params or confirm_host (PATCH-DASH-001 AD-008).
+// is spelt exactly action, params or confirm_host (PATCH-DASH-001 AD-008). It
+// parses the whole body, so text after the object is refused.
 func exactTopLevelKeys(body []byte) bool {
 	var keys map[string]json.RawMessage
-	if err := json.NewDecoder(bytes.NewReader(body)).Decode(&keys); err != nil {
+	if err := json.Unmarshal(body, &keys); err != nil {
 		return false
 	}
 	for key := range keys {

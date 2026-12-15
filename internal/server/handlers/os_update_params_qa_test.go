@@ -1,7 +1,9 @@
 package handlers
 
 import (
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -43,6 +45,8 @@ func TestSendCommand_PD_AC068_QA_EscapedAndDuplicateKeys(t *testing.T) {
 		"unknown key whose value is null":    `{"action":"os_update","params":{"mode":"full","x":null}}`,
 		"long unknown key":                   `{"action":"os_update","params":{"` + strings.Repeat("k", 60000) + `":1}}`,
 		"long mode value":                    `{"action":"os_update","params":{"mode":"` + strings.Repeat("f", 60000) + `"}}`,
+		"second object after the body":       `{"action":"os_update","params":{"mode":"full"}} {"params":{"mode":"repair"}}`,
+		"text after the body":                `{"action":"os_update","params":{"mode":"full"}}x`,
 		"body over the 128 KiB cap":          `{"action":"os_update","params":{"mode":"full","x":"` + strings.Repeat("a", 140000) + `"}}`,
 		"capital Action with unknown params": `{"ACTION":"os_update","params":{"mode":"nonsense"}}`,
 	}
@@ -80,8 +84,6 @@ func TestSendCommand_PD_AC068_QA_AcceptedSpellingsStoreTheKnownKeys(t *testing.T
 			map[string]interface{}{}},
 		{"duplicate action key", `{"action":"os_update","action":"os_update","params":{"mode":"full"}}`,
 			map[string]interface{}{"mode": "full"}},
-		{"data after the object is never read", `{"action":"os_update","params":{"mode":"full"}} {"params":{"mode":"nonsense"}}`,
-			map[string]interface{}{"mode": "full"}},
 	}
 	for _, tc := range cases {
 		t.Run("[AC-068] "+tc.name, func(t *testing.T) {
@@ -95,6 +97,33 @@ func TestSendCommand_PD_AC068_QA_AcceptedSpellingsStoreTheKnownKeys(t *testing.T
 			assert.NoError(t, models.CheckOSUpdateParams(stored, true), "what is stored passes the agent's check")
 		})
 	}
+}
+
+// Covers AC-068. The body is cut at its limit before it is parsed, so a huge
+// request is refused without being read into memory.
+func TestBulkPatch_PD_AC068_BodyIsBounded(t *testing.T) {
+	e := newPathEnv(t, true)
+	body := &countingReader{r: strings.NewReader(`{"mode":"full"` + strings.Repeat(" ", 1<<20) + `}`)}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/fleet/bulk-patch", body)
+	rec := httptest.NewRecorder()
+
+	e.h.BulkPatchDevices(rec, req)
+
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Empty(t, e.repo.All(), "no command of any kind for any host")
+	assert.LessOrEqual(t, body.n, 2*maxBulkPatchBody, "bytes read")
+}
+
+// countingReader counts the bytes read from r.
+type countingReader struct {
+	r io.Reader
+	n int
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += n
+	return n, err
 }
 
 // Covers AC-068, SEC-008. A refusal never echoes what the caller sent.
@@ -130,6 +159,8 @@ func TestBulkPatch_PD_AC068_QA_JSONEdgeCases(t *testing.T) {
 		"mode with null byte":          `{"mode":"full\u0000"}`,
 		"mode with sql payload":        `{"mode":"full';--"}`,
 		"number body":                  `5`,
+		"text after an empty object":   `{}garbage`,
+		"second object after the body": `{}{"mode":"repair"}`,
 		"true body":                    `true`,
 		"long unknown mode":            `{"mode":"` + strings.Repeat("x", 100000) + `"}`,
 		"long unknown key":             `{"` + strings.Repeat("k", 100000) + `":1}`,

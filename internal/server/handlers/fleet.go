@@ -268,14 +268,23 @@ func (t *dispatchTally) dispatch(ctx context.Context, h *Handlers, req commands.
 	}
 }
 
+// maxBulkPatchBody bounds the bulk-patch body, whose largest valid form is one
+// short key and value.
+const maxBulkPatchBody = 4 << 10
+
 // bulkPatchMode reads the body of bulk-patch (PATCH-DASH-001 AD-008, SEC-019).
 // The only valid bodies are an empty object, which means full, and an object
 // whose one key is exactly mode with a known string value. A misspelt key, an
 // extra key, null, or a mode that is not a string from the list is refused, so
-// a typo can never patch the whole fleet. An empty mode means full.
+// a typo can never patch the whole fleet. An empty mode means full. The whole
+// body is parsed, so text after the object is refused too.
 func bulkPatchMode(body io.Reader) (string, bool) {
+	data, err := io.ReadAll(body)
+	if err != nil {
+		return "", false
+	}
 	var fields map[string]json.RawMessage
-	if err := json.NewDecoder(body).Decode(&fields); err != nil || fields == nil {
+	if err := json.Unmarshal(data, &fields); err != nil || fields == nil {
 		return "", false
 	}
 	if len(fields) == 0 {
@@ -305,7 +314,7 @@ func bulkPatchMode(body io.Reader) (string, bool) {
 // BulkPatchDevices handles POST /api/v1/fleet/bulk-patch.
 // Sends os_update command to online devices that have pending OS patches.
 func (h *Handlers) BulkPatchDevices(w http.ResponseWriter, r *http.Request) {
-	mode, ok := bulkPatchMode(r.Body)
+	mode, ok := bulkPatchMode(http.MaxBytesReader(w, r.Body, maxBulkPatchBody))
 	if !ok {
 		dockerError(w, http.StatusBadRequest, "invalid_request")
 		return

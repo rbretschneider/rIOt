@@ -63,6 +63,8 @@ Two first attempts at M1/M3/M9 did not compile (my sed quoting); they were redon
 ## Adversarial Findings
 
 ### D1. `bulk-patch` request body is not bounded (Medium, non-blocking)
+
+**Fixed after QA:** 4 KiB limit, `TestBulkPatch_PD_AC068_BodyIsBounded`.
 - File: `internal/server/handlers/fleet.go`, `BulkPatchDevices` (line 307) calls `bulkPatchMode(r.Body)` (line 276), which decodes `r.Body` directly. There is no `http.MaxBytesReader` on this route, in the router (`internal/server/router.go:329`) or in the global middleware chain (`globalMiddleware`, `router.go:31`).
 - Reproduce (probe, not committed): post a 64 MiB body `{"mode":"xxxx...x"}` straight to `h.BulkPatchDevices` with a counting reader. Result: 400, and 67,108,875 bytes were read and held in memory (`map[string]json.RawMessage`). The only bound is the server's `ReadTimeout` of 15 s (`server.go:332`) and the admin session.
 - The pre-slice code also decoded unbounded, so this is not a regression, but ADD AD-008 makes this body "the widest effect" and the slice rewrote the reader. Correct: `r.Body = http.MaxBytesReader(w, r.Body, 4<<10)` before decoding (the longest valid body is a few dozen bytes).
@@ -70,6 +72,8 @@ Two first attempts at M1/M3/M9 did not compile (my sed quoting); they were redon
 - Not auth-reachable by anyone but an admin session (the route sits in the `adminAuth` group).
 
 ### D2. Data after the JSON object is ignored (Low, documentation only)
+
+**Fixed after QA:** both routes answer 400 for text after the object. The QA case that pinned the old behaviour now expects the refusal.
 - Both routes decode the first JSON value and ignore the rest. `{"mode":"full"}{"mode":"x"}` and `{}garbage` on `bulk-patch` are accepted and run as full, and the same on `SendCommand`. A client cannot gain anything by it (only the first object counts, and it is checked), but a typo after a valid `{}` would still patch the fleet. Suggest `decoder.More()` or a second `Decode` expecting `io.EOF` in both places if "closed body" is meant literally. QA test `"data after the object is never read"` pins today's behaviour.
 
 ### D3. Rows queued before the upgrade (Low)
