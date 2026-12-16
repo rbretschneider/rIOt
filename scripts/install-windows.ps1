@@ -666,11 +666,12 @@ function Wait-Id([string]$Id) {
     $res = Invoke-Native $script:LauncherPath @('wait', '--id', $Id, '--timeout', [string]$script:WaitTrialSeconds) ($script:WaitTrialSeconds + 30) $true
     if ($res.ExitCode -eq 0) { return }
     if ($script:Case -eq 'upgrade' -and $script:LauncherHealthy -and $res.ExitCode -ne 13) {
-        Write-Warn 'The new agent did not pass its trial. The launcher is upgraded and the previous agent runs.'
+        $why = 'The new agent did not pass its trial. The launcher is upgraded and the previous agent runs.'
+        if ($res.ExitCode -eq 12) { $why = 'The trial gave no result within the time limit. The launcher is upgraded and finishes the trial by itself; look at the dashboard for the result.' }
         if (Test-Path -LiteralPath $script:BackupDir) { Remove-Item -LiteralPath $script:BackupDir -Recurse -Force -ErrorAction SilentlyContinue }
         # The launcher is upgraded and works: keep it.
         $script:NoRestore = $true
-        Fail 1 'The agent update did not pass its trial.'
+        Fail 1 $why
     }
     Stop-ForWait $res.ExitCode
 }

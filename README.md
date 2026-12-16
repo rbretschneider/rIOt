@@ -1641,7 +1641,7 @@ powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\instal
 
 The script also accepts `--key` and `--bootstrap-key` (`-Key`, `-BootstrapKey`) with the key itself. Do not use them: on macOS every local user can read the arguments of a root process, and your shell keeps them in its history.
 
-The script runs without prompts or windows and takes at most 15 minutes. It verifies the launcher, the agent and itself against the signed checksum list before it changes anything; a copy that was not published with a release (for example one from the source tree) refuses to run. A script that has been piped into a shell refuses too. A first install writes `agent.yaml` readable only by root (macOS) or SYSTEM and Administrators (Windows), with reboot, shutdown, patching, the host terminal and Docker switched off, and the collectors `system`, `cpu`, `memory`, `disk`, `network`, `os_info`, `updates`, `services`, `processes` and `security`. Change these in `agent.yaml` afterwards. With an existing configuration, the server and key parameters are ignored and the configuration and device identity stay byte for byte as they were.
+The script runs without prompts or windows and normally ends within 15 minutes. It verifies the launcher, the agent and itself against the signed checksum list before it changes anything; a copy that was not published with a release (for example one from the source tree) refuses to run. A script that has been piped into a shell refuses too. A first install writes `agent.yaml` readable only by root (macOS) or SYSTEM and Administrators (Windows), with reboot, shutdown, patching, the host terminal and Docker switched off, and the collectors `system`, `cpu`, `memory`, `disk`, `network`, `os_info`, `updates`, `services`, `processes` and `security`. Change these in `agent.yaml` afterwards. With an existing configuration, the server and key parameters are ignored and the configuration and device identity stay byte for byte as they were.
 
 | Exit code | Meaning |
 |---|---|
@@ -1669,9 +1669,9 @@ icacls "%ProgramData%\riot\*" /reset /T /C /L
 
 Run the script again. On macOS the exit-4 text prints the matching `chown` and `chmod` for the folder it names, when it is one of the agent's own folders.
 
-**Do not close the window.** On Windows the start entry is switched off from the moment the old agent is stopped until the new entry is written, a few minutes. If the window or session is closed in between, the agent stays stopped until you run the script again, which finishes or restores. The script says this before that stretch.
+**Do not close the window.** On Windows the start entry is switched off from the moment the old agent is stopped until the new entry is written, a few minutes. If the window or session is closed in between, the agent stays stopped, also after a restart of the machine, until you run the script again, which finishes or restores. The script says this before that stretch.
 
-The whole run ends within 15 minutes: the downloads together get 150 seconds, the wait for a running update to end 2 minutes, and the trial wait 7 minutes. Nothing is changed unless the time left covers the waits after the change. A script that is run again after being killed also waits for a running update to end before it deletes the old agent and the saved files.
+The whole run normally ends within 15 minutes (a few minutes more if a step hangs and the former state is restored): the downloads together get 150 seconds, the wait for a running update to end 2 minutes, and the trial wait 7 minutes. Nothing is changed unless the time left covers the waits after the change. A script that is run again after being killed also waits for a running update to end before it deletes the old agent and the saved files.
 
 An agent that is already managed is upgraded the same way when a newer release has a newer launcher: run the script of that release again.
 

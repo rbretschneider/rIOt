@@ -669,6 +669,9 @@ wait_id() {
         # The launcher is upgraded and works: keep it. Only the agent trial failed.
         NO_RESTORE=1
         rm -rf "$BACKUP_DIR"
+        if [ "$rc" = 12 ]; then
+            die 1 "The trial gave no result within the time limit. The launcher is upgraded and finishes the trial by itself; look at the dashboard for the result."
+        fi
         die 1 "The new agent did not pass its trial. The launcher is upgraded and the previous agent runs."
     fi
     wait_failed "$rc"
