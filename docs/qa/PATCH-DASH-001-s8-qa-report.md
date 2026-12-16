@@ -254,3 +254,154 @@ unwired, so no host is at risk today.
 6. Flip the four known-defect tests to assert the refusals once fixed.
 7. Resolve the CI time question (dry run or split job) before merge.
 8. Re-run the mutants listed as "not re-run" against the final tests.
+
+---
+
+# Second round
+
+**Commit tested:** 9b71ff6 (branch feat/patch-dash-s8-plan-library, main merged in), clean tree.
+**Date:** 2026-12-16
+**QA Engineer:** QA Agent
+**Verdict:** PASS WITH NOTES for the library. **S8-22 is not closed:** the new CI step does not fail when a fixture fails (QA2-01). That must be fixed before merge. Eight behaviours of the library have no test that would fail if the code were removed (QA2-02 to QA2-09); they should have one before slice 9 calls the library.
+
+No library code was changed and nothing was committed. The probe tests of this round are in the scratch folder
+`C:\Users\Ryan\AppData\Local\Temp\claude\s\375937480115\scratchpad\qa2\base\internal\maintenance\` (`qa2_round2_test.go`,
+`qa2_section_test.go`; 611 lines, package `maintenance`; they pass on 9b71ff6). The engineer can copy them in unchanged.
+
+## 1. The findings of the first round
+
+All five are closed. I wrote fresh probes with other inputs than the engineer's tests; all pass on 9b71ff6.
+
+| Finding | State | What I tried |
+|---|---|---|
+| S8-02 contradictory text | Closed | Two summaries (equal or different), more or fewer plan lines than counted, overflow, negative, translated summary, doubled or repeated kept-back block, kept-back names that do not add up, text after the plan. A text with more than one summary, or an unreadable one, leaves `summary` nil, so `proof` is "unknown"; counts that differ from the lines are R16. No text proves a kept-back member current |
+| S8-03 pinned member | Closed | `pinEvidence`: a counted or dropped list beats "no pins"; a no-pins plan in which the member moves or is kept back says "pinned"; a failed, nil or unresolvable plan, no state, no compare function and a nil evidence say "unknown"; the no-pins plan runs once for five members. A family with a member that has no verdict, or an unknown or pinned one, is incomplete |
+| S8-04 partial list | Closed | Exit 100, exit -1, stdout or stderr cut, timeout, interrupted, last stanza without its line end, half a stanza, empty list, only blank lines: each one refuses; offers stay incomplete after a failed finish |
+| QA8-D1 carriage return | Closed | CR at the start, inside a label, before a removal, at the end, in the summary, in the kept-back block, form feed, vertical tab, NUL: both parsers refuse; a package list with CR line ends does not finish |
+| QA8-D2 ZFS and kernel | Closed | Six kernel names (Proxmox, pve, linux-image and headers of class kernel, Raspberry Pi) in four states each (moves, held, kept back, ok) beside `zfsutils-linux` and `zfs-dkms` in Security only: T never holds the ZFS packages while the kernel is outstanding |
+
+The old mutants: round 1 had 541; 318 still match the new code (the others were written against public names that are now
+private). On 9b71ff6: 279 killed, 19 survived, 20 do not build after the renames. Of the 19, 17 are equivalent or were
+already open in round 1 (`ext-lack`, `fam-dkms-dkms`, `fam-moving-set` and `fam-remove-skip` are unreachable after R12,
+`key-new`, `line-purg`, `line-remv-text`, `p-keptback-reset`, `res-notinstalled`, `same-arch`, `same-kind`, `same-name`,
+`st-arch-len`, `st-q-size+1`, `st-q-stderrcut` and `st-refusal-audit-stderr` because `Succeeded()` already includes the
+stderr cut, `ix-reader-finish`). Two were real gaps and are QA2-07 and QA2-08 below. The 20 build errors are in functions the
+engineer rewrote.
+
+## 2. The commit bc1aff4 (S8-13 to S8-18, S8-20, S8-21)
+
+I read the whole diff and broke each fix at least once in a copy: 83 mutants of the new lines plus 7 repeated with the
+fixed harness, 6 on Linux, and the real-apt fixtures for the lock probe.
+
+| Fix | Mutants | Killed by | Left alive |
+|---|---|---|---|
+| S8-13 "none" only from a security target | `made` ignored or never set, `security` flag always false, constant 3 to 2 | `TestSection_PD_AC034_OnlyASecurityTargetCanProveNone`, `TestLeftOut_PD_AC034_NoneAvailableNeedsProof` | `Target.LeftOut` without `!t.security`: equivalent, a selected target's summary is zero anyway |
+| S8-14 three descriptors | count check removed or loosened (three variants), `lockDescriptors` 2, LinuxHost check removed or loosened | `TestSection_PD_AC080_ALockedCommandNeedsThreeDescriptors`, `..._LinuxHostRefusesALockedCommandWithoutDescriptors` | `locked: locked` set to false in `dispatch`: equivalent, the section's own count still refuses |
+| S8-15 early check | journal first, journal while busy, probe error treated as free, probe always free, always busy, inverted; the state refusal removed, or applied while busy | journal and busy cases by the engineer's tests; the three probe mutants by the real-apt fixture `TestApt_PD_AC080_PackageLockProbeSeesAnotherHolder` (run on bookworm, it fails each of them); the state and probe-error mutants **survived the engineer's tests** and are killed by my `TestSection_QA2_EarlyCheckStateAndProbe` | |
+| S8-16 fingerprint | apt.conf.d, apt.conf, preferences, preferences.d, sources.list.d removed; check at Download removed; fingerprint taken after the dump; compare removed | `TestSection_PD_AC049_FingerprintCoversTheAptConfiguration`, `..._FingerprintIsTakenBeforeTheDirectoryCheck`, `..._FingerprintAndVerification` | the check at **Install** removed and "a fingerprint error is fine" **survived**; killed by `TestSection_QA2_FingerprintIsCheckedAtEachStep`. The file `etc/apt/sources.list` itself (not its directory) is still not tested (`n16-sourceslist` alive) |
+| S8-17 failed install | `Started` always true; either half of the check removed | `TestSection_PD_AC049_AFailedInstallIsNeverVerified` | `!a.Started` alone or `Interrupted` alone: equivalent, each covers the other |
+| S8-18 budgets | `within` inverted, bound removed, zero end, end removed from Verify and from the state read | `TestSection_PD_AC070_WithinCapsTheLimitByTheStep`, `..._EveryStepAfterTheInstallHasOneDeadline` | the end of RestoreMarks, the limit of `apt-get check` and the three constants (15, 90, 75 s) **survived**: the test took its bound from the constants it checks, and its Verify case ended before the check ran. Killed by `TestSection_QA2_BudgetsAfterTheInstall`. `marks-within` is equivalent |
+| S8-20 site with a path | cut removed | `TestSources_PD_AC034_RealSitesNameTheirHost` | `@` first or last: equivalent for the sites in the test |
+| S8-21 | key sentence empty, refresh result, refresh with locks | `TestSection_PD_AC034_SecurityListsGiveTheKeySentence`, `TestSection_PD_AC040_RefreshListsIsAStepOfTheLibrary` | the string value of `PlanRefuseRefreshFailed` is not pinned (the test compares the constant with itself); the allowed-check in `RefreshLists` is equivalent, the command is fixed |
+
+Chain of the section (the reason to look): `own`, closed section, command check, one Prove, `compareProof`, `SavePlan`,
+`Confirmed`, one Install, install reserve, download reserve, download result, `PlanFull` unfinished and R12, the
+journal, state and apt-config checks of `ReadState`, Verify packages, audit, journal and check, list finish, early
+selection check, configuration validation. The engineer's tests killed most of them. **`compareProof` in `Prove`, the
+exit code of the download and the audit in Verify survived** (QA2-02, QA2-03, QA2-05); `securitylists-finish` and
+`selected-early` are repeated by later checks (equivalent).
+
+**The three questions of the coordinator**
+
+- *Install without the three locks:* not found. A command cannot be made outside the package (`HostCommand` is sealed); a
+  value of another or of a closed section is refused; a short descriptor list is refused in the section and again in
+  `LinuxHost.Run`; a second install in one section is refused. Two remarks. The module scan for hosts looks for a method
+  named `TakeLocks`; a type that embeds `*LinuxHost` and overrides only `Run` has no such method and is not seen. It cannot
+  run apt without `os/exec`, which is the accepted case of S8-14. And the count is a count: three files of any kind pass (the
+  engineer says so). Neither can be used from the library as it is.
+- *Unverified used as verified:* `&VerifiedInstall{}` and `&InstallAttempt{}` can be written by any package, but nothing
+  accepts them (an attempt without a section is refused by `Verify`, and no function takes a `VerifiedInstall` yet). **Slice
+  9 must write the result "installed" only from a `*VerifiedInstall` that `Verify` returned in this section, and must not
+  accept a zero value.** The fields `Output` and `Started` of an attempt can be set by a caller; Verify still compares the
+  state.
+- *"No security updates" without proof:* not found. Only a summary made by `TargetSecurity` carries `made`. A copy keeps it,
+  so a caller that copies a summary from one run into the result of another run would be believed. That is the caller's act.
+
+## 3. The failed fuzz run of FuzzExtendedStates_PD_AC050
+
+**Not reproduced, so not proven.**
+
+- The target can fail in two ways only: a panic, or an error that is not a `*Refusal`. I read `parseExtendedStates`: every
+  error path is wrapped with `refuse`; there is no index, conversion or recursion that can panic.
+- On Linux amd64 (`golang:1.26`, `go test -fuzz`, `-parallel 4`): one run of 12 minutes with the full output kept, 12,063,793
+  executions, PASS. At the same time three more 12 minute runs: `FuzzIndexReader_PD_AC033` (7.4 M), `FuzzSimulationOutput_PD_AC050`
+  (10.8 M), `FuzzDpkgQuery_PD_AC050` (11.7 M), all PASS. Then four containers at once, each ten runs of 30 s of the target (the
+  developer's setting), while the real-apt fixtures ran in a fifth container on the same machine: 40 of 40 runs ended with exit 0.
+- In round 1 one `FuzzOSRelease` run reported "context deadline exceeded" under load, with no input saved, and passed alone
+  at once. That is the same kind of report. With the code reading, the most likely cause is the Go engine (a worker that did
+  not answer at the end of `-fuzztime` on a loaded machine), but I did not see it happen again, so I cannot prove it. If it
+  happens again, keep the full output: a real failure writes a file under `testdata/fuzz/FuzzExtendedStates_PD_AC050/`.
+
+## 4. The CI step: S8-22 is not closed (QA2-01)
+
+I extracted the step from `ci.yml` and ran it with a stand-in `docker` and `go`, under both shells (folder
+`C:\Users\Ryan\AppData\Local\Temp\claude\s\375937480115\scratchpad\qa2\ci\`; `SCENARIO=<name> bash run.sh default` or `pipefail`).
+GitHub runs a `run:` block with `bash -e {0}` when the step has no `shell:` key, and that is **without `pipefail`**. This job has none.
+
+| Scenario | `bash -e` (what GitHub does) | with `pipefail` |
+|---|---|---|
+| all good | exit 0 | exit 0 |
+| first release has a failing fixture | **exit 0** | exit 1 |
+| second release has a failing fixture | **exit 0** | exit 1 |
+| test binary panics after 25 passes | **exit 0** | exit 1 |
+| test binary hits its timeout | **exit 0** | exit 1 |
+| 33 passes and one failure | **exit 0** | exit 1 |
+| unexpected skip (trixie, bookworm, nested) | exit 1 | exit 1 |
+| fewer than 20 passes | exit 1 | exit 1 |
+| docker itself fails, no output | exit 1 (only by the pass count) | exit 1 |
+| `go test -c` fails | exit 1 | exit 1 |
+
+The cause is `docker run ... 2>&1 | tee "$log" || rc=1`: the status of the pipeline is the status of `tee`, so `rc=1` is never
+set by a failed fixture. Only the skip rule and the pass count work. The step is green on this commit (all five checks of PR 60
+are green; `test-maintenance-boundary` took 5 m 19 s, so the 15 minute limit I worried about in round 1 is not a problem, and
+its log shows both releases ran with the expected skips), but it would also have been green with a failing fixture.
+**Fix:** `set -o pipefail` as the first line of the step (verified: every failing scenario then gives exit 1), or `shell: bash`.
+A line that greps the logs for `^--- FAIL` and `^panic:` would also do.
+
+## 5. Runs
+
+| Run | Result |
+|---|---|
+| `go build ./...` and `go test -count=1 ./...`, Windows | 32 packages ok, 0 failed |
+| `-race`, Linux amd64 container, root: `internal/maintenance`, `cmd/riot-maintenance` | both ok; 413 PASS, 0 FAIL, 4 SKIP; 191 s |
+| same as uid 1000 | both ok; 389 PASS, 0 FAIL, 28 SKIP (root-only tests); 84 s |
+| `TestApt_` fixtures, `debian:bookworm-slim` (apt 2.6.2, checked `amd64`), the CI commands | 31 PASS, 3 SKIP, 0 FAIL. The skips are exactly the three the CI step allows (`ForeignSignedByIsNotSecurity`, `MissingSignedByLosesToProvenIndex`, `EmbeddedKeyElsewhere`). 3535 s on this machine, which was also running fuzz and mutation load and other sessions' containers; not CI time |
+| `TestApt_` fixtures, `debian:trixie-slim` (apt 3.0.4), the CI commands | INCOMPLETE. Stopped by me after 8 top-level PASS and 0 FAIL of 34, because the machine was shared with other sessions' containers and ran at about one test in 2.5 minutes (the first test alone took 1670 s). The CI log of 9b71ff6 shows 75 top-level PASS, 3 SKIP and no FAIL over the two fixture steps on both releases, which fits 31 + 34 for this step plus the helper's own fixtures. Not a full local run on trixie; please read it as "not run to the end here" |
+| CI of 9b71ff6 | `lint`, `test-go`, `test-go-integration`, `test-maintenance-boundary`, `test-web`: all pass (read once) |
+
+## 6. New findings
+
+| ID | Severity | Where | Finding |
+|---|---|---|---|
+| QA2-01 | MEDIUM (CI gate) | `.github/workflows/ci.yml`, step "Real apt plan library fixtures" | A failing fixture does not fail the step (section 4). S8-22 is not fixed |
+| QA2-02 | MEDIUM (no test) | `section.go`, `Prove` | Removing the call to `compareProof` passes every test. The engineer's case gives P a package that is not installed, which `Resolve` refuses first. The comparison of the two plans has no test at section level. `TestSection_QA2_ProofOfADifferentVersionIsRefused` fails without it |
+| QA2-03 | LOW (no test) | `Download` | A download that ends with exit 100 is not tested (`out.Succeeded()` can be dropped). `TestSection_QA2_FailedDownloadDoesNotGoOn` |
+| QA2-04 | LOW (no test) | `Install` | The fingerprint check right before the install, and an unreadable fingerprint, are not tested. `TestSection_QA2_FingerprintIsCheckedAtEachStep` |
+| QA2-05 | LOW (no test) | `Verify` | The result of `dpkg --audit` is not tested. `TestSection_QA2_VerifyReadsTheAudit` |
+| QA2-06 | LOW (no test) | `EarlyCheck` | The state refusal with a free lock, the busy lock and a probe error are not tested. `TestSection_QA2_EarlyCheckStateAndProbe` |
+| QA2-07 | LOW (no test) | index reader | A stanza of a wanted package without Version, Architecture or Package is not tested. `TestIndexReader_QA2_StanzaWithoutAFieldIsRefused` |
+| QA2-08 | LOW (no test) | `selectedTarget` | `c.Kind == ChangeUpgrade` is not tested: a name that F upgrades for one architecture and newly installs for another must not bring the new package into T. `TestSelection_QA2_NewInstanceOfASelectedNameIsNotInT` |
+| QA2-09 | LOW (no test) | `limitState`, `limitCheck`, `limitMarks`, RestoreMarks | The numbers 15, 90 and 75 s and the deadline of RestoreMarks were not pinned. `TestSection_QA2_BudgetsAfterTheInstall` |
+| QA2-10 | NOTE | `RestoreMarks` | If the mark command uses its whole 75 s the step ends with R16 and the marks are not checked: by design. Slice 9 must not read it as "marks restored" |
+| QA2-11 | NOTE | `PackageLockBusy` | The probe takes the dpkg frontend lock for an instant; a program that starts at that instant fails to get it. The engineer says so; acceptable, but it is behaviour on the host |
+| QA2-12 | NOTE | `parseSimulation` | Plan lines without any summary are accepted (proof is then unknown, so families refuse; a plain selected upgrade is allowed). Real apt always prints the summary, and a cut output is refused |
+
+## 7. Before slice 9 calls the library
+
+1. **QA2-01:** `set -o pipefail` in the CI step (or `shell: bash`), and one run with a failing fixture to see it red. Before merge.
+2. **QA2-02 to QA2-09:** copy the two probe files, or write the same cases. They pass today, and each one fails when its line is removed.
+3. Slice 9 must: take "installed" only from a `*VerifiedInstall` that `Verify` returned in this section; treat the R16 of
+   `RestoreMarks` as "marks not restored"; call `EarlyCheck`, `RefreshLists`, `OpenSection` and the steps in the order of
+   the ADD (the library cannot skip a step, but it cannot call itself); put back the list times after R15.
+4. Still unproven: Ubuntu and Raspberry Pi OS; pins by origin and with a negative priority; a real unattended upgrade against
+   the lock probe; linux/386 and arm at run time.
