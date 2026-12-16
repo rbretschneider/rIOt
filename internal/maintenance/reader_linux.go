@@ -171,11 +171,28 @@ func readOSRelease() (osRelease, error) {
 
 func readOSReleaseAt(path, fallback string) (osRelease, error) {
 	data, err := readSafeMode(path, MaxOSReleaseBytes, 0, -1, 0644)
-	if err != nil {
+	if err != nil && osReleaseMayFallBack(path, err) {
 		data, err = readSafeMode(fallback, MaxOSReleaseBytes, 0, -1, 0644)
 	}
 	if err != nil {
 		return osRelease{}, r13("os-release cannot be read: %v", err)
 	}
 	return parseOSRelease(string(data))
+}
+
+// osReleaseLinkTarget is what Debian, Ubuntu and Raspberry Pi OS link
+// /etc/os-release to.
+const osReleaseLinkTarget = "../usr/lib/os-release"
+
+// osReleaseMayFallBack is true when the file is missing or is the usual link. Any
+// other fault (a file of another owner, a link elsewhere, a directory, too large)
+// is not a reason to read another file: it is R13 (S8-12).
+func osReleaseMayFallBack(path string, err error) bool {
+	if errors.Is(err, os.ErrNotExist) {
+		if _, lerr := os.Lstat(path); lerr != nil {
+			return errors.Is(lerr, os.ErrNotExist)
+		}
+	}
+	target, lerr := os.Readlink(path)
+	return lerr == nil && target == osReleaseLinkTarget
 }

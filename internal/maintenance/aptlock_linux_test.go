@@ -589,12 +589,17 @@ func TestReader_PD_AC033_SinkReadsAWholeList(t *testing.T) {
 func TestReader_PD_AC050_OSReleaseFallsBackWhenItIsALink(t *testing.T) {
 	requireRoot(t)
 	dir := t.TempDir()
-	real := filepath.Join(dir, "usr-lib-os-release")
+	for _, d := range []string{"etc", "usr/lib"} {
+		if err := os.MkdirAll(filepath.Join(dir, d), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	real := filepath.Join(dir, "usr/lib/os-release")
 	if err := os.WriteFile(real, []byte("ID=debian\nVERSION_CODENAME=trixie\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	link := filepath.Join(dir, "os-release")
-	if err := os.Symlink(real, link); err != nil {
+	link := filepath.Join(dir, "etc/os-release")
+	if err := os.Symlink(osReleaseLinkTarget, link); err != nil {
 		t.Fatal(err)
 	}
 	o, err := readOSReleaseAt(link, real)
@@ -605,6 +610,28 @@ func TestReader_PD_AC050_OSReleaseFallsBackWhenItIsALink(t *testing.T) {
 		t.Error("[AC-033] no readable os-release must refuse")
 	} else {
 		wantRefusal(t, err, PlanRefuseSecurityUnknown)
+	}
+	// A missing /etc/os-release falls back as well.
+	if o, err := readOSReleaseAt(filepath.Join(dir, "etc/missing"), real); err != nil || o.Codename != "trixie" {
+		t.Errorf("[AC-033] a missing file: %+v, %v", o, err)
+	}
+	// A link that goes anywhere else is no reason to read another file (S8-12).
+	other := filepath.Join(dir, "etc/other")
+	if err := os.Symlink(real, other); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readOSReleaseAt(other, real); err == nil {
+		t.Error("[AC-033][S8-12] a link to an absolute path fell back")
+	} else {
+		wantRefusal(t, err, PlanRefuseSecurityUnknown)
+	}
+	// A file that is too large is not replaced by the fallback either.
+	big := filepath.Join(dir, "etc/big")
+	if err := os.WriteFile(big, []byte(strings.Repeat("A=b\n", MaxOSReleaseBytes)), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readOSReleaseAt(big, real); err == nil {
+		t.Error("[AC-033][S8-12] an oversized file fell back")
 	}
 }
 

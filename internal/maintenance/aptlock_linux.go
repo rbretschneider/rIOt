@@ -197,6 +197,12 @@ func openLockFile(path string) (*os.File, error) {
 	if errors.Is(err, unix.ENOENT) {
 		fd, err = unix.Openat(int(dir.Fd()), base, flags|unix.O_CREAT|unix.O_EXCL, 0640)
 		created = true
+		if errors.Is(err, unix.EEXIST) {
+			// Another program created the file between the two calls. It is then
+			// not ours to fix and is checked like any existing lock file (S8-12).
+			fd, err = unix.Openat(int(dir.Fd()), base, flags, 0)
+			created = false
+		}
 	}
 	if err != nil {
 		return nil, refuse(PlanRefusePlanUnverified, "the lock file %s cannot be opened: %v", path, err)
@@ -241,7 +247,12 @@ func ensureDir(parentPath, name string) error {
 	}
 	defer parent.Close()
 	created := false
-	if err = unix.Mkdirat(int(parent.Fd()), name, 0755); err == nil {
+	// The umask is set to 0022 around the call, so that the directory is never
+	// visible with a narrower mode than apt's download user needs (S8-12).
+	old := unix.Umask(0022)
+	err = unix.Mkdirat(int(parent.Fd()), name, 0755)
+	unix.Umask(old)
+	if err == nil {
 		created = true
 	} else if !errors.Is(err, unix.EEXIST) {
 		return refuse(PlanRefusePlanUnverified, "the directory %s cannot be created: %v", full, err)
