@@ -36,7 +36,7 @@ func TestPlanArgv_PD_AC060_ProofListDropsTheTwoGuards(t *testing.T) {
 	}
 }
 
-func TestPlanArgv_PD_AC060_NoVersionOperandAndNoOptionFromATokenSource(t *testing.T) {
+func TestPlanArgv_PD_AC060_NoVersionOperand(t *testing.T) {
 	for _, tok := range []string{"foo=1.0", "-oX=y", "--allow-downgrades", "foo-", "foo/unstable", "foo bar", "Foo", "", "foo=", "*", "^foo$", "foo:", "foo*"} {
 		for _, build := range []func([]string) (PlanCommand, error){InstallCommand, ProofCommand, DownloadCommand, MarkAutoCommand} {
 			if _, err := build([]string{"ok-pkg", tok}); err == nil {

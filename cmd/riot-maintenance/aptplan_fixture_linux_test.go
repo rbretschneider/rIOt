@@ -590,24 +590,31 @@ func TestApt_PD_AC076_JournalPresentRefuses(t *testing.T) {
 	}
 }
 
-func TestApt_PD_AC050_UnmetDependencyIsR14(t *testing.T) {
-	for _, conf := range []string{"", "APT::Output-Version \"30\";\n", "APT::Get::Fix-Broken \"true\";\n"} {
-		name := conf
-		if name == "" {
-			name = "no host setting"
-		}
-		t.Run(strings.TrimSpace(name), func(t *testing.T) {
-			w := newPlanWorld(t, false)
-			unmet := w.build(offered{"unmet-x", "1", "all", []string{"Depends: nothere-pkg"}, ""})
-			w.run("dpkg", "-i", "--force-depends", unmet)
-			if conf != "" {
-				w.writeConf(conf)
-			}
-			r := w.lock()
-			_, err := r.full()
-			refusalOf(t, err, maintenance.PlanRefuseStateBroken)
-		})
+// unmetDependencyRefuses makes a package with a dependency that cannot be met and
+// checks that F is refused as a broken package state, whatever the host sets.
+func unmetDependencyRefuses(t *testing.T, hostSetting string) {
+	t.Helper()
+	w := newPlanWorld(t, false)
+	unmet := w.build(offered{"unmet-x", "1", "all", []string{"Depends: nothere-pkg"}, ""})
+	w.run("dpkg", "-i", "--force-depends", unmet)
+	if hostSetting != "" {
+		w.writeConf(hostSetting)
 	}
+	r := w.lock()
+	_, err := r.full()
+	refusalOf(t, err, maintenance.PlanRefuseStateBroken)
+}
+
+func TestApt_PD_AC050_UnmetDependencyIsR14(t *testing.T) {
+	t.Run("no host setting", func(t *testing.T) { unmetDependencyRefuses(t, "") })
+	// With Fix-Broken "true" on the host, apt would repair the plan by removing
+	// packages and exit 0; the command forces it off.
+	t.Run("host sets Fix-Broken true", func(t *testing.T) { unmetDependencyRefuses(t, "APT::Get::Fix-Broken \"true\";\n") })
+}
+
+// C24: apt 3 words the error differently under the new output style.
+func TestApt_PD_AC050_NewMessageStyleUnmetIsR14(t *testing.T) {
+	unmetDependencyRefuses(t, "APT::Output-Version \"30\";\n")
 }
 
 func TestApt_PD_AC076_HalfConfiguredPackageIsR14(t *testing.T) {
