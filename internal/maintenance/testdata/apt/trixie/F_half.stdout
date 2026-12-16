@@ -1,0 +1,41 @@
+Reading package lists...
+Building dependency tree...
+Reading state information...
+Calculating upgrade...
+The following packages will be REMOVED:
+  gone-pkg
+The following NEW packages will be installed:
+  newdep
+The following packages will be upgraded:
+  arch-chg auto-f both-d dep-user held-e ms ms:i386 plain-b rm-old sec-a
+  zfs-dkms zfsutils-linux
+12 upgraded, 1 newly installed, 1 to remove and 0 not upgraded.
+1 not fully installed or removed.
+Remv gone-pkg [1]
+Inst arch-chg [1] (2 Debian:13.8/stable [all])
+Inst auto-f [1] (2 Debian:13.8/stable [all])
+Inst both-d [1] (2 Debian:13.8/stable, Debian-Security:13/stable-security [all])
+Inst newdep (1 Debian:13.8/stable [all])
+Inst dep-user [1] (2 Debian:13.8/stable [all])
+Inst held-e [1] (2 Debian:13.8/stable [all])
+Inst ms [1] (2 Debian:13.8/stable [amd64]) [ms:amd64 on ms:i386] [ms:i386 on ms:amd64] [ms:i386 ]
+Inst ms:i386 [1] (2 Debian:13.8/stable [i386])
+Inst plain-b [1] (2 Debian:13.8/stable [all])
+Inst rm-old [1] (2 Debian:13.8/stable [all])
+Inst sec-a [1] (2 Debian-Security:13/stable-security [all])
+Inst zfs-dkms [1] (2 Debian:13.8/stable [all])
+Inst zfsutils-linux [1] (2 Debian:13.8/stable [all])
+Conf arch-chg (2 Debian:13.8/stable [all])
+Conf auto-f (2 Debian:13.8/stable [all])
+Conf both-d (2 Debian:13.8/stable, Debian-Security:13/stable-security [all])
+Conf newdep (1 Debian:13.8/stable [all])
+Conf dep-user (2 Debian:13.8/stable [all])
+Conf held-e (2 Debian:13.8/stable [all])
+Conf ms (2 Debian:13.8/stable [amd64])
+Conf ms:i386 (2 Debian:13.8/stable [i386])
+Conf plain-b (2 Debian:13.8/stable [all])
+Conf rm-old (2 Debian:13.8/stable [all])
+Conf sec-a (2 Debian-Security:13/stable-security [all])
+Conf zfs-dkms (2 Debian:13.8/stable [all])
+Conf zfsutils-linux (2 Debian:13.8/stable [all])
+Conf halfcfg (1  [all])

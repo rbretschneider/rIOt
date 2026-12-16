@@ -1,0 +1,12 @@
+Reading package lists...
+Building dependency tree...
+Reading state information...
+The following additional packages will be installed:
+  ms
+The following packages will be upgraded:
+  ms ms:i386
+2 upgraded, 0 newly installed, 0 to remove and 10 not upgraded.
+Inst ms [1] (2 Debian:12.8/stable [amd64]) [ms:amd64 on ms:i386] [ms:i386 on ms:amd64] [ms:i386 ]
+Inst ms:i386 [1] (2 Debian:12.8/stable [i386])
+Conf ms (2 Debian:12.8/stable [amd64])
+Conf ms:i386 (2 Debian:12.8/stable [i386])

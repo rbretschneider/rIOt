@@ -1,0 +1,10 @@
+Reading package lists...
+Building dependency tree...
+Reading state information...
+The following packages will be upgraded:
+  plain-b sec-a
+2 upgraded, 0 newly installed, 0 to remove and 10 not upgraded.
+Inst plain-b [1] (2 Debian:12.8/stable [all])
+Inst sec-a [1] (2 Debian-Security:12/stable-security [all])
+Conf plain-b (2 Debian:12.8/stable [all])
+Conf sec-a (2 Debian-Security:12/stable-security [all])

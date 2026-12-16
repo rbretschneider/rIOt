@@ -1,0 +1,113 @@
+Package: plain-b
+Version: 2
+Architecture: all
+Maintainer: fixture <fixture@example.invalid>
+Description: fixture
+Filename: ./plain-b_2_all.deb
+Size: 652
+SHA256: 87506e2900431703429b8804b3244ab9ec0db50d5708bdf5e7fd5da33bdba35e
+
+Package: both-d
+Version: 2
+Architecture: all
+Maintainer: fixture <fixture@example.invalid>
+Description: fixture
+Filename: ./both-d_2_all.deb
+Size: 648
+SHA256: aa9da822e5c022d0b36acd00d53503cf6e66715e7235cb8af650fb85588c0280
+
+Package: held-e
+Version: 2
+Architecture: all
+Maintainer: fixture <fixture@example.invalid>
+Description: fixture
+Filename: ./held-e_2_all.deb
+Size: 648
+SHA256: b445f828b3fbc37311b5ec6ff21100e50ade3ec5eecac48ed23e0ac1e3c25282
+
+Package: zfs-dkms
+Version: 2
+Architecture: all
+Maintainer: fixture <fixture@example.invalid>
+Description: fixture
+Filename: ./zfs-dkms_2_all.deb
+Size: 652
+SHA256: c90f17702051a4f2766effd01dee4316f2d19005136c4e2b6599e8d2f53302bd
+
+Package: zfsutils-linux
+Version: 2
+Architecture: all
+Maintainer: fixture <fixture@example.invalid>
+Description: fixture
+Filename: ./zfsutils-linux_2_all.deb
+Size: 656
+SHA256: 4779b010e74257dbca882133bb9b715438debb68b5c9669f2e2681c5a282d957
+
+Package: dep-user
+Version: 2
+Architecture: all
+Maintainer: fixture <fixture@example.invalid>
+Depends: newdep
+Description: fixture
+Filename: ./dep-user_2_all.deb
+Size: 664
+SHA256: 521598e827b9ae7bd575e74f90effb581ecd2583621eb73e72eb670bbc0274fe
+
+Package: newdep
+Version: 1
+Architecture: all
+Maintainer: fixture <fixture@example.invalid>
+Description: fixture
+Filename: ./newdep_1_all.deb
+Size: 648
+SHA256: 99ee1675fb274376e6282bd30dc7e67721a94314fbdc2ed211966cb16ef49333
+
+Package: rm-old
+Version: 2
+Architecture: all
+Maintainer: fixture <fixture@example.invalid>
+Conflicts: gone-pkg
+Description: fixture
+Filename: ./rm-old_2_all.deb
+Size: 668
+SHA256: 5500ec8fd48826eb069dc3e50d622c22933e6904f5cf0c02edef20563d06fe26
+
+Package: arch-chg
+Version: 2
+Architecture: all
+Maintainer: fixture <fixture@example.invalid>
+Provides: arch-chg-pkg
+Description: fixture
+Filename: ./arch-chg_2_all.deb
+Size: 668
+SHA256: cd76d918c7308d5341d37b51925a386b61925b4bb2af7a7f655b96f15061fb29
+
+Package: ms
+Version: 2
+Architecture: amd64
+Maintainer: fixture <fixture@example.invalid>
+Multi-Arch: same
+Description: fixture
+Filename: ./ms_2_amd64.deb
+Size: 664
+SHA256: 2cef345cf07d4db2bbf1d38fe1fbafa751da8e518d5e7818842affbc0bf8fe5a
+
+Package: ms
+Version: 2
+Architecture: i386
+Maintainer: fixture <fixture@example.invalid>
+Multi-Arch: same
+Description: fixture
+Filename: ./ms_2_i386.deb
+Size: 664
+SHA256: 3f7f584ca311a3c4a7a6a4d89211ee42e98e2a4e85ff90c67d4001be061c605d
+
+Package: auto-f
+Version: 2
+Architecture: all
+Maintainer: fixture <fixture@example.invalid>
+Description: fixture
+Filename: ./auto-f_2_all.deb
+Size: 648
+SHA256: df3b175ff331d8e626e4031b9794b23bdcb37bb57add00232f6a4757a33ccc2a
+
