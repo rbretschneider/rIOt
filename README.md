@@ -225,6 +225,8 @@ If you run the server directly on a host (not in a container), use `curl http://
 
 ### One-liner (Linux / macOS)
 
+> On macOS, use `install-macos.sh` from the release page instead if the agent should update itself; see [Self-update on macOS and Windows](#self-update-on-macos-and-windows).
+
 ```bash
 curl -sSL https://raw.githubusercontent.com/rbretschneider/rIOt/main/scripts/install.sh | sudo bash -s -- https://<server-ip>:7331
 ```
@@ -591,7 +593,7 @@ On Linux, `riot-agent doctor` prints a **Memory Limit** section from `systemctl 
 
 ### Windows
 
-Download `riot-agent-windows-amd64.exe` from [Releases](https://github.com/rbretschneider/rIOt/releases) and create a config file at `%PROGRAMDATA%\riot\agent.yaml` with the same format as above. Run from a terminal or set up as a Windows service using [NSSM](https://nssm.cc/) or `sc.exe`.
+For a device that updates itself, use `install-windows.ps1` from the release page; see [Self-update on macOS and Windows](#self-update-on-macos-and-windows). To install by hand instead, download `riot-agent-windows-amd64.exe` from [Releases](https://github.com/rbretschneider/rIOt/releases) and create a config file at `%PROGRAMDATA%\riot\agent.yaml` with the same format as above. Run from a terminal or set up as a Windows service using [NSSM](https://nssm.cc/) or `sc.exe`.
 
 ### Sudoers Rules
 
@@ -1607,10 +1609,113 @@ sudo -u riot /usr/local/bin/riot-agent -config /etc/riot/agent.yaml doctor
 
 The [maintenance guide](docs/ops/os-maintenance.md) covers prerequisites, legacy/current/unsupported installations, result inspection and recovery. A real systemd PID 1 smoke test remains required before production rollout of this feature. Helpers are not refreshed by future agent-only updates; use the matching reviewed root installer to update privileged assets.
 
+### Self-update on macOS and Windows
+
+Agents on macOS and Windows update themselves the same signed way as Linux agents, with an automatic way back. A small root (macOS) or SYSTEM (Windows) program, `riot-launcher`, starts the agent, restarts it after any exit, swaps in a verified new version and restores the old one when the new one does not prove itself. Until the script below has run once on a device, the dashboard shows it as **Manual update**, with the steps, and offers no update button for it. Linux is not changed by this feature.
+
+**What the launcher checks before every swap.** The same Ed25519 signature and exact asset hash as on Linux, repeated by the launcher on the bytes it installs. It also reads the version embedded in the new file and refuses one that is older than, or the same as, the running version. It refuses to swap when the program folder, the launcher folder or any parent folder can be changed by someone other than root (macOS) or SYSTEM, Administrators and TrustedInstaller (Windows). Any doubt means no swap, and the running agent keeps running.
+
+#### Set up
+
+Do this once per device. Download `install-macos.sh` or `install-windows.ps1` from the [latest release](https://github.com/rbretschneider/rIOt/releases/latest) into a folder that only you can write to, not a shared one such as `/tmp` or `C:\Users\Public`. Put the registration key on the first line of a file (for example `key.txt`) and, for a first install, give the server address. The key goes only into `agent.yaml`; the script never prints it.
+
+macOS, in Terminal:
+
+```bash
+sudo /bin/bash ./install-macos.sh --server https://riot.example:7331 --key-file ./key.txt
+```
+
+Windows, in an elevated prompt:
+
+```
+powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\install-windows.ps1 -Server https://riot.example:7331 -KeyFile .\key.txt
+```
+
+| macOS | Windows | Meaning |
+|---|---|---|
+| `--server URL` | `-Server` | Required for a fresh install only |
+| `--key-file FILE` | `-KeyFile` | File with the registration key |
+| `--bootstrap-key-file FILE` | `-BootstrapKeyFile` | File with the enrollment key |
+| `--fingerprint F` | `-Fingerprint` | Server certificate pin |
+| `--asset-dir DIR` | `-AssetDir` | Use files you already downloaded; the same checks apply |
+
+The script also accepts `--key` and `--bootstrap-key` (`-Key`, `-BootstrapKey`) with the key itself. Do not use them: on macOS every local user can read the arguments of a root process, and your shell keeps them in its history.
+
+The script runs without prompts or windows and takes at most 15 minutes. It verifies the launcher, the agent and itself against the signed checksum list before it changes anything; a copy that was not published with a release (for example one from the source tree) refuses to run. A script that has been piped into a shell refuses too. A first install writes `agent.yaml` readable only by root (macOS) or SYSTEM and Administrators (Windows), with reboot, shutdown, patching, the host terminal and Docker switched off, and the collectors `system`, `cpu`, `memory`, `disk`, `network`, `os_info`, `updates`, `services`, `processes` and `security`. Change these in `agent.yaml` afterwards. With an existing configuration, the server and key parameters are ignored and the configuration and device identity stay byte for byte as they were.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Done, or nothing to do (running it again changes nothing) |
+| 1 | Failed; the former state is restored |
+| 2 | Wrong usage, missing input, or not root or Administrator |
+| 3 | Verification failed |
+| 4 | A folder is unsafe; the script prints the folder and how to look at it |
+| 6 | The release is older than the installed agent |
+| 7 | Failed and the restore is incomplete; the manual step is printed |
+
+If a folder fails the check (exit 4), nothing was changed, and the script never repairs it. Look at the owner and permissions yourself (`/bin/ls -lde <path>` on macOS, `icacls "<path>"` on Windows), fix them or move the folder out of the way, and run the script again.
+
+#### One-time move from today's layout
+
+A device that already runs the agent from `/usr/local/bin/riot-agent` (macOS) or `C:\Program Files\riot\riot-agent.exe` (Windows) moves to the new layout when the script runs: the program folder `/opt/riot/bin` or `C:\Program Files\riot\bin`, the launcher folder `/var/lib/riot/launcher` or `%ProgramData%\riot\launcher`, and logs in `/var/log/riot` or `%ProgramData%\riot\logs`. The configuration (`/etc/riot` or `%ProgramData%\riot`) and the device identity stay. The new start entry has the same name as the old one (`com.riot.agent`, task `rIOt agent`), so old and new can never both be active. The new agent goes through the same trial as any update. Only when it passes is the old binary deleted. If anything fails, the script puts the old start entry back (on Windows from its exported XML), starts the old agent, and exits non-zero. A script that was killed halfway finishes or restores when you run it again.
+
+An agent that is already managed is upgraded the same way when a newer release has a newer launcher: run the script of that release again.
+
+#### The confirmation time
+
+A new version is confirmed only when the server accepted a registration or heartbeat from it, it reports exactly the target version, and the same process is still running 60 seconds later. The time allowed for this is the setting `agent.update_confirm_minutes` in `agent.yaml`:
+
+```yaml
+agent:
+  update_confirm_minutes: 5
+```
+
+The default is 5 minutes. A value outside 2 to 7 is set to the nearest limit, with one log line. The time is measured while the machine is on.
+
+#### The way back
+
+If the new version crashes or exits repeatedly (at most 3 starts, counted across restarts), never reaches the server within the confirmation time, cannot be started, or reports another version than the target, the launcher restores and starts the previous version, with no action on your part. The dashboard shows exactly one "failed" for the attempt, with the reason, the version that failed and the version now running. The failed version is remembered: the automatic path does not try it again, and sends no event about it, until a newer release is offered. An `agent_update` command from the dashboard may try it again, with all checks. A confirmed update clears the memory. Only one previous version is kept. A refusal before the swap (a bad signature, an unsafe folder) is reported once per version and reason.
+
+If the server is down for the whole confirmation time, a good version is rolled back and remembered as failed. Update it again from the dashboard once the server is back.
+
+#### Logs
+
+| System | Agent | Launcher |
+|---|---|---|
+| macOS | `/var/log/riot/agent.log` | `/var/log/riot/launcher.log` |
+| Windows | `%ProgramData%\riot\logs\agent.log` | `%ProgramData%\riot\logs\launcher.log` |
+
+Each file is limited to 5 MiB plus one old file (`.1`), also when the agent crashes in a loop.
+
+#### Uninstall
+
+"Uninstall" in the dashboard ends the agent and the launcher, removes the start entry first so that nothing starts again after a restart, and removes the agent files, configuration, data and logs. It works during a trial and does not cause a rollback. It cannot delete a running program, so on Windows `riot-launcher.exe` and its empty folder under `C:\Program Files\riot\bin` may stay; on macOS an empty `/opt/riot` may stay. They do nothing and can be deleted by hand. If the start entry cannot be removed, nothing is stopped or deleted, and the command reports the error.
+
+#### Stopping the agent for good on Windows
+
+The Windows task `rIOt agent` also runs once a minute, so ending the process or the launcher only stops it until the next minute. To stop the agent and keep it stopped, in an elevated prompt:
+
+```
+schtasks /Change /TN "rIOt agent" /DISABLE
+schtasks /End /TN "rIOt agent"
+```
+
+To enable it again, use `/ENABLE` and `schtasks /Run /TN "rIOt agent"`. On macOS, `sudo launchctl bootout system/com.riot.agent` stops it until the next restart; `sudo launchctl disable system/com.riot.agent` keeps it from starting at all.
+
+#### Limits
+
+- The launcher itself is changed only by the script, never by an agent update.
+- Windows on arm64, Apple or Microsoft code signing and notarization, and running the agent as a Windows service are not supported.
+- A restart of the machine during a trial counts as one of the 3 starts.
+- After the launcher is killed on Windows, the agent is back within about one minute.
+- An update interrupts monitoring for at most 60 seconds under normal conditions.
+- The tests run on macOS on Apple silicon and on Windows Server in CI. Intel Macs and other Windows editions are covered by unit tests only.
+- An older, genuinely signed release offered as a new one is refused before it starts, because the launcher reads the version embedded in the signed file.
+
 ### Known limitations
 
 - **Signed rollback.** The version number is not part of the signed data. The agent refuses an update when the server advertises a version that is not newer. A compromised server can advertise a high version and serve an older, genuinely signed binary, and the agent cannot detect it. A signed version signal is a recorded follow-up.
-- **Linux only.** Installing a verified update works on Linux hosts running systemd. macOS and Windows agents do not complete automatic updates.
+- **Needs the script on macOS and Windows.** Linux hosts update themselves through the systemd verifier. macOS and Windows agents update themselves only after `install-macos.sh` or `install-windows.ps1` has run once on the device; until then the dashboard shows "Manual update". See [Self-update on macOS and Windows](#self-update-on-macos-and-windows) for the setup, the way back and the limits.
 - **Key rotation is manual.** See [Rotating the signing key](#rotating-the-signing-key).
 
 ### For maintainers: release signing
