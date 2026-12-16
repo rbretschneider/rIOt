@@ -328,7 +328,7 @@ sudo dnf update --security -y
 sudo dnf update -y`}</Code>
 
           <p>
-            You can also use the <strong>Patch Now</strong> button in the security score modal to trigger this remotely via rIOt.
+            You can also use the <strong>Upgrade without adding packages (not security-only)</strong> button in the security score modal to trigger this remotely via rIOt. It installs every pending upgrade that needs no new package, not only security updates.
           </p>
 
           <Warning>

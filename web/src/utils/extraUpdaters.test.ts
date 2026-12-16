@@ -36,23 +36,23 @@ function updates(over: Partial<UpdateInfo> = {}): UpdateInfo {
 }
 
 describe('[EXTRA-UPD-001 AC-039] the Patch button names a pending, enabled updater', () => {
-  it('reads "Patch (3 + DietPi)" with apt updates and DietPi pending and enabled', () => {
+  it('reads "Patch everything (3 + DietPi)" with apt updates and DietPi pending and enabled', () => {
     const state = devicePatchState(updates({ pending_updates: 3, extra_updaters: [dietpi()] }))
-    expect(state.patchLabel).toBe('Patch (3 + DietPi)')
+    expect(state.patchLabel).toBe('Patch everything (3 + DietPi)')
     expect(state.showPatch).toBe(true)
     expect(state.primary).toBe('patch')
   })
 
-  it('reads "Patch (DietPi)" when only DietPi is pending and enabled', () => {
+  it('reads "Patch everything (DietPi)" when only DietPi is pending and enabled', () => {
     const state = devicePatchState(updates({ extra_updaters: [dietpi()] }))
-    expect(state.patchLabel).toBe('Patch (DietPi)')
+    expect(state.patchLabel).toBe('Patch everything (DietPi)')
     expect(state.showPatch).toBe(true)
     expect(state.actionablePending).toBe(0)
   })
 
-  it('keeps "Patch (3)" when the updater is not enabled, unknown or up to date', () => {
+  it('keeps "Patch everything (3)" when the updater is not enabled, unknown or up to date', () => {
     for (const extra of [dietpi({ readiness: 'not_opted_in' }), dietpi({ status: 'unknown' }), dietpi({ status: 'up_to_date' })]) {
-      expect(devicePatchState(updates({ pending_updates: 3, extra_updaters: [extra] })).patchLabel).toBe('Patch (3)')
+      expect(devicePatchState(updates({ pending_updates: 3, extra_updaters: [extra] })).patchLabel).toBe('Patch everything (3)')
     }
   })
 
@@ -63,7 +63,7 @@ describe('[EXTRA-UPD-001 AC-039] the Patch button names a pending, enabled updat
   })
 
   it('leaves a host without an updater list exactly as before', () => {
-    expect(devicePatchState(updates({ pending_updates: 3 })).patchLabel).toBe('Patch (3)')
+    expect(devicePatchState(updates({ pending_updates: 3 })).patchLabel).toBe('Patch everything (3)')
     expect(devicePatchState(updates()).showPatch).toBe(false)
   })
 

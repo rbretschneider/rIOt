@@ -87,7 +87,7 @@ async function showUpdates(updates: UpdateInfo) {
   await screen.findByRole('heading', { name: 'vermont' })
 }
 
-const patchButton = () => screen.getByRole('button', { name: /^Patch \(\d+\)$/ })
+const patchButton = () => screen.getByRole('button', { name: /^Patch everything \(\d+\)$/ })
 const dialog = () => screen.getByRole('dialog')
 
 beforeEach(() => {
@@ -134,7 +134,7 @@ describe('[PATCH-FLOW-001 AC-012] a ticked confirm', () => {
     await userEvent.click(patchButton())
     await userEvent.click(within(dialog()).getByRole('checkbox', { name: LABEL }))
 
-    await userEvent.click(within(dialog()).getByRole('button', { name: 'Patch' }))
+    await userEvent.click(within(dialog()).getByRole('button', { name: 'Patch everything' }))
 
     await waitFor(() => expect(api.sendCommand).toHaveBeenCalledTimes(1))
     expect(api.sendCommand).toHaveBeenCalledWith('dev-1', 'os_update', { mode: 'full', reboot_if_required: true })
@@ -146,7 +146,7 @@ describe('[PATCH-FLOW-001 AC-013] an unticked confirm', () => {
     await showUpdates(updatesOf())
     await userEvent.click(patchButton())
 
-    await userEvent.click(within(dialog()).getByRole('button', { name: 'Patch' }))
+    await userEvent.click(within(dialog()).getByRole('button', { name: 'Patch everything' }))
 
     await waitFor(() => expect(api.sendCommand).toHaveBeenCalledTimes(1))
     expect(api.sendCommand).toHaveBeenCalledWith('dev-1', 'os_update', { mode: 'full' })
@@ -158,7 +158,7 @@ describe('[PATCH-FLOW-001 AC-013] an unticked confirm', () => {
     const box = within(dialog()).getByRole('checkbox', { name: LABEL })
     expect(box).toBeDisabled()
 
-    await userEvent.click(within(dialog()).getByRole('button', { name: 'Patch' }))
+    await userEvent.click(within(dialog()).getByRole('button', { name: 'Patch everything' }))
 
     await waitFor(() => expect(api.sendCommand).toHaveBeenCalledTimes(1))
     expect(api.sendCommand).toHaveBeenCalledWith('dev-1', 'os_update', { mode: 'full' })
@@ -170,7 +170,7 @@ describe('[PATCH-FLOW-001 AC-013] an unticked confirm', () => {
     await userEvent.click(patchButton())
     await userEvent.click(within(dialog()).getByRole('checkbox', { name: LABEL }))
 
-    await userEvent.click(within(dialog()).getByRole('button', { name: 'Patch' }))
+    await userEvent.click(within(dialog()).getByRole('button', { name: 'Patch everything' }))
 
     expect(await within(dialog()).findByRole('alert')).toHaveTextContent('the agent must be updated to authorize a reboot with a patch')
   })
@@ -214,7 +214,7 @@ describe('[PATCH-FLOW-001 AC-006] a pending kernel is not a reboot indicator', (
   it('keeps Patch as the primary action while updates are pending and no reboot is required', async () => {
     await showUpdates(updatesOf({ pending_updates: 7, pending_reboot_class_count: 1 }))
     expect(screen.queryByRole('button', { name: 'Reboot now' })).not.toBeInTheDocument()
-    expect(patchButton()).toHaveTextContent('Patch (7)')
+    expect(patchButton()).toHaveTextContent('Patch everything (7)')
   })
 
   it('keeps Patch primary when packages are pending even though a reboot is required', async () => {
@@ -226,16 +226,16 @@ describe('[PATCH-FLOW-001 AC-006] a pending kernel is not a reboot indicator', (
 })
 
 describe('[PATCH-FLOW-001 AC-027] stale package lists', () => {
-  it('replaces Patch (N) with the stale label, shows no number, and stays usable', async () => {
+  it('replaces Patch everything (N) with the stale label, shows no number, and stays usable', async () => {
     await showUpdates(updatesOf({ pending_updates: 38, lists_freshness: 'stale' }))
 
     const button = screen.getByRole('button', { name: STALE_LABEL })
     expect(button).not.toHaveTextContent('38')
-    expect(button).toHaveAttribute('title', 'Running Patch refreshes the package lists first.')
+    expect(button).toHaveAttribute('title', 'Running Patch everything refreshes the package lists first.')
     expect(screen.queryByRole('button', { name: /^Patch \(/ })).not.toBeInTheDocument()
 
     await userEvent.click(button)
-    expect(screen.getByRole('dialog', { name: 'Patch Device' })).toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: 'Patch everything' })).toBeInTheDocument()
   })
 
   it('keeps the raw security count visible, qualified (SEC-007)', async () => {
@@ -251,10 +251,10 @@ describe('[PATCH-FLOW-001 AC-027] stale package lists', () => {
 
 describe('[PATCH-FLOW-001 AC-029] unknown freshness keeps today\'s display', () => {
   it.each([['absent', undefined], ['unknown', 'unknown' as const], ['bogus', 'bogus' as never]])(
-    'shows Patch (N) when freshness is %s',
+    'shows Patch everything (N) when freshness is %s',
     async (_name, freshness) => {
       await showUpdates(updatesOf({ pending_updates: 5, lists_freshness: freshness }))
-      expect(patchButton()).toHaveTextContent('Patch (5)')
+      expect(patchButton()).toHaveTextContent('Patch everything (5)')
     },
   )
 })

@@ -18,10 +18,10 @@ import { useTimePreference } from '../contexts/TimePreferenceProvider'
 import { chartColors } from '../theme/chartColors'
 import { formatBytes, formatDateOnly, formatDuration } from '../utils/format'
 import CreateAlertDialog from '../components/CreateAlertDialog'
-import RebootClassBadge from '../components/RebootClassBadge'
 import PatchBadge from '../components/PatchBadge'
 import { PatchConfirmOptions } from '../components/PatchConfirmOptions'
 import ExtraUpdatersList from '../components/ExtraUpdatersList'
+import { DeviceUpdates } from '../components/updates/DeviceUpdates'
 import { osUpdateParams } from '../utils/extraUpdaters'
 import { STALE_PATCH_HINT, devicePatchState, rebootOption, staleSecurityNote } from '../utils/patchFlow'
 import SecurityScoreGauge from '../components/SecurityScoreGauge'
@@ -599,7 +599,7 @@ export default function DeviceDetail() {
         title={
           confirmAction === 'reboot' ? 'Reboot Device'
             : confirmAction === 'shutdown' ? 'Shutdown Device'
-            : confirmAction === 'os_update' ? 'Patch Device'
+            : confirmAction === 'os_update' ? 'Patch everything'
             : 'Update Agent'
         }
         message={
@@ -611,7 +611,7 @@ export default function DeviceDetail() {
             ? `Run OS package updates on "${device.hostname}"? This will upgrade all pending packages.`
             : `Trigger an agent update check on "${device.hostname}"?`
         }
-        confirmLabel={confirmAction === 'reboot' ? 'Reboot' : confirmAction === 'shutdown' ? 'Shut Down' : confirmAction === 'os_update' ? 'Patch' : 'Update'}
+        confirmLabel={confirmAction === 'reboot' ? 'Reboot' : confirmAction === 'shutdown' ? 'Shut Down' : confirmAction === 'os_update' ? 'Patch everything' : 'Update'}
         pendingLabel={confirmAction === 'reboot' ? 'Rebooting…' : confirmAction === 'shutdown' ? 'Shutting down…' : confirmAction === 'os_update' ? 'Patching…' : 'Updating…'}
         onConfirm={() => {
           const action = confirmAction!
@@ -946,9 +946,9 @@ export default function DeviceDetail() {
       )}
 
       {/* Updates */}
-      {isEnabled('updates') && tel?.updates && (tel.updates.pending_updates > 0 || (tel.updates.held_packages?.length ?? 0) > 0 || holdEnforcementBroken || (tel.updates.extra_updaters?.length ?? 0) > 0) && (
-        <Section title={`Pending Updates (${tel.updates.pending_updates})`}>
-          {holdEnforcementBroken && (
+      {isEnabled('updates') && id && (
+        <Section title="Updates">
+          {holdEnforcementBroken && tel?.updates && (
             <div className="mb-3 px-3 py-2 rounded-md bg-red-500/10 border border-red-600/40 text-sm text-red-400" role="alert">
               <span className="font-semibold">Hold enforcement inactive</span>
               {' — '}
@@ -958,33 +958,9 @@ export default function DeviceDetail() {
               {' '}Reboot-class packages are not protected.
             </div>
           )}
-          <ExtraUpdatersList extras={tel.updates.extra_updaters} />
-          {tel.updates.pending_updates > 0 && (
-            <div className="max-h-48 overflow-y-auto scrollbar-thin">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="text-gray-500 text-xs uppercase">
-                    <th className="text-left py-2 pr-3">Package</th>
-                    <th className="text-left py-2 pr-3">New Version</th>
-                    <th className="text-left py-2 pr-3">Security</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-800/50">
-                  {tel.updates.updates?.map((u) => (
-                    <tr key={u.name}>
-                      <td className="py-1.5 pr-3 font-mono">
-                        {u.name}
-                        <RebootClassBadge cls={u.class} />
-                      </td>
-                      <td className="py-1.5 pr-3 text-gray-400">{u.new_ver}</td>
-                      <td className="py-1.5 pr-3">{u.is_security ? <span className="text-red-400">Yes</span> : '-'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-          {(tel.updates.held_packages?.length ?? 0) > 0 && (
+          <ExtraUpdatersList extras={tel?.updates?.extra_updaters} />
+          <DeviceUpdates deviceId={id} wsConnected={wsConnected} />
+          {tel?.updates && (tel.updates.held_packages?.length ?? 0) > 0 && (
             <div className="mt-3">
               <p className="text-xs text-gray-500 uppercase tracking-wider mb-1.5">
                 Held by rIOt ({tel.updates.held_packages!.length})

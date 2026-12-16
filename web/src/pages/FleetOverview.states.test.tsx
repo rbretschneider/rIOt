@@ -13,6 +13,7 @@ vi.mock('../api/client', () => ({
     getDevices: vi.fn(),
     getServerUpdate: vi.fn(),
     getPatchStatus: vi.fn(),
+    getFleetUpdates: vi.fn(),
     getAgentVersions: vi.fn(),
     getPatchStatusDetail: vi.fn(),
     bulkUpdateAgents: vi.fn(),
@@ -49,6 +50,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   vi.mocked(api.getServerUpdate).mockResolvedValue({ latest_version: '2.0.5' } as never)
   vi.mocked(api.getPatchStatus).mockResolvedValue([])
+  vi.mocked(api.getFleetUpdates).mockResolvedValue({ generated_at: '2026-10-17T12:00:00Z', hosts: [] })
   vi.mocked(api.getAgentVersions).mockResolvedValue([])
 })
 
@@ -151,7 +153,8 @@ describe('[UIF AC-092] QA: only a successful empty response yields the SetupGuid
 
     expect(api.getDevices).not.toHaveBeenCalled()
     expect(screen.queryByTestId('setup-guide')).toBeNull()
-    expect(screen.getByRole('status', { name: 'Loading' })).toBeInTheDocument()
+    // The device list and the update tiles are both paused and both say so.
+    expect(screen.getAllByRole('status', { name: 'Loading' }).length).toBeGreaterThanOrEqual(1)
   })
 
   it('keeps the last good device list when a background refetch fails (no error panel, no SetupGuide)', async () => {

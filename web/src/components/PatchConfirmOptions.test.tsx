@@ -116,6 +116,6 @@ describe('[PATCH-FLOW-001 AC-011] a reboot that is already required', () => {
 describe('[PATCH-FLOW-001 AC-027] stale lists', () => {
   it('explains that Patch refreshes the lists first', () => {
     render(<Harness info={updates({ lists_freshness: 'stale' })} />)
-    expect(screen.getByText(/Running Patch refreshes them first/)).toBeVisible()
+    expect(screen.getByText(/Running Patch everything refreshes them first/)).toBeVisible()
   })
 })
