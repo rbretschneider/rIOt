@@ -42,9 +42,25 @@ type Worker struct {
 	// TouchLists stamps /var/lib/apt/lists after a successful refresh so the
 	// agent's freshness rule sees no-change refreshes. Nil disables the stamp.
 	TouchLists func() error
+	// ListTimes reads the two times that make up the list age the agent reports:
+	// the lists directory and apt's update-success-stamp (PATCH-DASH-001 AD-007).
+	// RestoreListTimes puts them back after a refresh with a failure marker,
+	// because apt moves both even when the update failed. Nil disables the
+	// restore; the stamp is withheld either way.
+	ListTimes        func() (ListAge, error)
+	RestoreListTimes func(ListAge) error
 	// Extras is the environment of the extra-updater step. It is required for a
 	// version 2 request and ignored for version 1 (EXTRA-UPD-001).
 	Extras *ExtraEnv
+}
+
+// ListAge is the list age as the agent reads it: the later of the lists
+// directory time and the apt update-success-stamp time. StampExists is false
+// when the stamp file was absent, in which case Stamp is the zero time.
+type ListAge struct {
+	Dir         time.Time
+	Stamp       time.Time
+	StampExists bool
 }
 
 // PostRefreshBudget bounds the single extra package list refresh a run may
@@ -260,11 +276,21 @@ func (w *Worker) executeApt(ctx context.Context, req Request, rec *Record, st *a
 	}
 
 	st.sourcesBefore, st.sourcesBeforeErr = w.fingerprintSources()
-	if _, err := step("refresh", "/usr/bin/apt-get", aptRefreshArgs()...); err != nil {
+	ageBefore, ageBeforeErr := w.readListAge()
+	out, err := step("refresh", "/usr/bin/apt-get", aptRefreshArgs()...)
+	// A refresh that was never started changed no time, so only a run that got
+	// as far as the command is scanned.
+	complete := false
+	if !errors.Is(err, errPersistence) {
+		complete = w.settleListAge(rec, ageBefore, ageBeforeErr, out, err)
+	}
+	if err != nil {
 		return err
 	}
 	st.listsRefreshed = true
-	w.stampLists(rec)
+	if complete {
+		w.stampLists(rec)
+	}
 	action := "dist-upgrade"
 	if req.Mode == "security" {
 		action = "upgrade"
@@ -425,13 +451,48 @@ func (w *Worker) runPostRefresh(ctx context.Context, rec *Record) string {
 	}
 	sub, cancel := context.WithTimeout(ctx, PostRefreshBudget)
 	defer cancel()
+	ageBefore, ageBeforeErr := w.readListAge()
 	out, err := w.Runner.Run(sub, "/usr/bin/apt-get", aptRefreshArgs()...)
 	rec.Output, rec.OutputTruncated = appendBounded(rec.Output, "\n[post_refresh]\n"+out.Output, rec.OutputTruncated || out.Truncated)
+	complete := w.settleListAge(rec, ageBefore, ageBeforeErr, out, err)
 	if err != nil {
 		return "post-run package list refresh failed: " + boundedText(err.Error(), 200)
 	}
-	w.stampLists(rec)
+	if complete {
+		w.stampLists(rec)
+	}
 	return ""
+}
+
+// readListAge reads the list age before a refresh. With no reader wired it
+// returns the zero value and no error, and settleListAge then restores nothing.
+func (w *Worker) readListAge() (ListAge, error) {
+	if w.ListTimes == nil {
+		return ListAge{}, nil
+	}
+	return w.ListTimes()
+}
+
+// settleListAge applies AD-007 to one finished refresh. It scans the result and
+// returns true when the refresh was complete, so the caller may stamp the lists.
+// When it was not, nothing is stamped, both list times are put back to what
+// readListAge saw before the refresh, and the record output says so. It never
+// changes the outcome of the run: failures to put the times back are an output
+// line, like a failed stamp.
+func (w *Worker) settleListAge(rec *Record, before ListAge, beforeErr error, out CommandResult, runErr error) bool {
+	if ScanRefresh(out, runErr) == "" {
+		return true
+	}
+	note := listAgeNotReset
+	if w.RestoreListTimes != nil {
+		if beforeErr != nil {
+			note += "[lists_stamp] could not put the list age back: not read before the refresh: " + boundedText(beforeErr.Error(), 200) + "\n"
+		} else if err := w.RestoreListTimes(before); err != nil {
+			note += "[lists_stamp] could not put the list age back: " + boundedText(err.Error(), 200) + "\n"
+		}
+	}
+	rec.Output, rec.OutputTruncated = appendBounded(rec.Output, note, rec.OutputTruncated)
+	return false
 }
 
 // RecoverInterrupted restores only the recorded managed holds. It never

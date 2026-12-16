@@ -20,9 +20,13 @@ import (
 )
 
 const (
-	aptListsDir      = "/var/lib/apt/lists"
-	aptSourcesBudget = 1000
-	rootUID          = 0
+	aptListsDir    = "/var/lib/apt/lists"
+	aptPeriodicDir = "/var/lib/apt/periodic"
+	// aptSuccessStampName is the file apt's own post-update hook touches. The
+	// agent reads it with the lists directory (collectors/listsfresh.go).
+	aptSuccessStampName = "update-success-stamp"
+	aptSourcesBudget    = 1000
+	rootUID             = 0
 
 	// launcherExitCode is the exit status of a launcher that refused or failed
 	// before exec (EXTRA-UPD-001 section 6.1).
@@ -101,11 +105,10 @@ func runWith(args []string, stdout io.Writer) error {
 		return err
 	}
 	worker := maintenance.Worker{
-		Store:      store,
-		Runner:     maintenance.ExecRunner{},
-		Holds:      collectors.NewDetachedAptHolds(),
-		Sources:    aptSourcesFingerprint,
-		TouchLists: touchAptLists,
+		Store:   store,
+		Runner:  maintenance.ExecRunner{},
+		Holds:   collectors.NewDetachedAptHolds(),
+		Sources: aptSourcesFingerprint,
 		Extras: &maintenance.ExtraEnv{
 			FS:        extraupd.OSRoot(),
 			Policy:    maintenance.ReadExtraPolicy,
@@ -119,6 +122,7 @@ func runWith(args []string, stdout io.Writer) error {
 			ReconcileFlags: maintenance.ReconcileDietPiFlags,
 		},
 	}
+	wireListAge(&worker)
 	prior, err := store.Current()
 	if err == nil && (!prior.Terminal() || prior.HoldsReleased) {
 		if archived, archiveErr := maintenance.ReadTerminal(prior.CommandID); archiveErr == nil && archived.Terminal() && !archived.HoldsReleased {
@@ -149,6 +153,142 @@ func aptSourcesFingerprint() (string, error) {
 		return "", err
 	}
 	return maintenance.AptSourcesFingerprint(entries), nil
+}
+
+// listAgeFiles names the two files whose times make up the list age the agent
+// reports (internal/agent/collectors/listsfresh.go): the lists directory and
+// apt's update-success-stamp. owner is the only uid that may own them.
+type listAgeFiles struct {
+	listsDir  string
+	stampDir  string
+	stampName string
+	owner     uint32
+}
+
+var aptListAgeFiles = listAgeFiles{listsDir: aptListsDir, stampDir: aptPeriodicDir, stampName: aptSuccessStampName, owner: rootUID}
+
+// wireListAge gives a worker the production list-age handling: the stamp after
+// a complete refresh, and the read and restore of both times around every
+// refresh (PATCH-DASH-001 AD-007).
+func wireListAge(w *maintenance.Worker) {
+	w.TouchLists = touchAptLists
+	w.ListTimes = readAptListAge
+	w.RestoreListTimes = restoreAptListAge
+}
+
+// readAptListAge is the production Worker.ListTimes.
+func readAptListAge() (maintenance.ListAge, error) { return aptListAgeFiles.read() }
+
+// restoreAptListAge is the production Worker.RestoreListTimes.
+func restoreAptListAge(age maintenance.ListAge) error { return aptListAgeFiles.restore(age) }
+
+// openOwnedDir opens path without following a link in its final component and
+// verifies the opened descriptor is a directory owned by owner. The caller
+// closes the descriptor.
+func openOwnedDir(path string, owner uint32) (int, syscall.Stat_t, error) {
+	var st syscall.Stat_t
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return -1, st, fmt.Errorf("open %s without following symlinks: %w", path, err)
+	}
+	if err = syscall.Fstat(fd, &st); err != nil {
+		_ = syscall.Close(fd)
+		return -1, st, fmt.Errorf("stat %s: %w", path, err)
+	}
+	if st.Mode&syscall.S_IFMT != syscall.S_IFDIR || st.Uid != owner {
+		_ = syscall.Close(fd)
+		return -1, st, fmt.Errorf("%s is not a directory owned by uid %d", path, owner)
+	}
+	return fd, st, nil
+}
+
+// openStamp opens the success stamp relative to its directory descriptor,
+// without following a link, and verifies it is a regular file owned by owner.
+// found is false when the directory or the file does not exist. The caller
+// closes the descriptor when found.
+func (f listAgeFiles) openStamp() (fd int, st syscall.Stat_t, found bool, err error) {
+	dirFd, _, err := openOwnedDir(f.stampDir, f.owner)
+	if errors.Is(err, syscall.ENOENT) {
+		return -1, st, false, nil
+	}
+	if err != nil {
+		return -1, st, false, err
+	}
+	defer syscall.Close(dirFd)
+	fd, err = syscall.Openat(dirFd, f.stampName, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if errors.Is(err, syscall.ENOENT) {
+		return -1, st, false, nil
+	}
+	if err != nil {
+		return -1, st, false, fmt.Errorf("open %s/%s without following symlinks: %w", f.stampDir, f.stampName, err)
+	}
+	if err = syscall.Fstat(fd, &st); err != nil {
+		_ = syscall.Close(fd)
+		return -1, st, false, fmt.Errorf("stat %s/%s: %w", f.stampDir, f.stampName, err)
+	}
+	if st.Mode&syscall.S_IFMT != syscall.S_IFREG || st.Uid != f.owner {
+		_ = syscall.Close(fd)
+		return -1, st, false, fmt.Errorf("%s/%s is not a regular file owned by uid %d", f.stampDir, f.stampName, f.owner)
+	}
+	return fd, st, true, nil
+}
+
+// read returns both list times, each taken from a descriptor that was opened
+// without following links and checked for its owner. A missing stamp is not an
+// error; anything unsafe is.
+func (f listAgeFiles) read() (maintenance.ListAge, error) {
+	var age maintenance.ListAge
+	dirFd, dirStat, err := openOwnedDir(f.listsDir, f.owner)
+	if err != nil {
+		return age, err
+	}
+	_ = syscall.Close(dirFd)
+	age.Dir = time.Unix(dirStat.Mtim.Unix())
+	stampFd, stampStat, found, err := f.openStamp()
+	if err != nil {
+		return maintenance.ListAge{}, err
+	}
+	if found {
+		_ = syscall.Close(stampFd)
+		age.Stamp, age.StampExists = time.Unix(stampStat.Mtim.Unix()), true
+	}
+	return age, nil
+}
+
+// restore puts both times back to age, through descriptors opened like those of
+// read. The stamp is touched only if it exists now. A stamp that did not exist
+// before the refresh (apt's success hook made it) gets the earlier directory
+// time, so it cannot be the later of the two. Both parts are tried; the errors
+// are joined.
+func (f listAgeFiles) restore(age maintenance.ListAge) error {
+	var errs []error
+	if dirFd, _, err := openOwnedDir(f.listsDir, f.owner); err != nil {
+		errs = append(errs, err)
+	} else {
+		errs = append(errs, setTimes(dirFd, age.Dir, f.listsDir))
+		_ = syscall.Close(dirFd)
+	}
+	stampFd, _, found, err := f.openStamp()
+	if err != nil {
+		errs = append(errs, err)
+	} else if found {
+		target := age.Dir
+		if age.StampExists {
+			target = age.Stamp
+		}
+		errs = append(errs, setTimes(stampFd, target, f.stampDir+"/"+f.stampName))
+		_ = syscall.Close(stampFd)
+	}
+	return errors.Join(errs...)
+}
+
+// setTimes sets the access and modification time of the open descriptor fd.
+func setTimes(fd int, t time.Time, name string) error {
+	tv := syscall.NsecToTimeval(t.UnixNano())
+	if err := syscall.Futimes(fd, []syscall.Timeval{tv, tv}); err != nil {
+		return fmt.Errorf("set times of %s: %w", name, err)
+	}
+	return nil
 }
 
 // touchAptLists is the production Worker.TouchLists.

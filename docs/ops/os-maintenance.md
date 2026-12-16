@@ -107,7 +107,20 @@ Without a configuration change, no `[post_refresh]` section is expected.
 
 ### The lists stamp and deployment
 
-After every successful refresh, the worker also sets the modification time of `/var/lib/apt/lists` to the current time. A refresh that downloads nothing leaves that time unchanged, and the agent compares apt configuration times with it. The worker opens the path with `O_NOFOLLOW|O_DIRECTORY`, requires a directory owned by root, and changes the time on that open descriptor. It changes nothing else. On failure, the run output gets a `[lists_stamp]` line and the run carries on.
+After every complete refresh, the worker also sets the modification time of `/var/lib/apt/lists` to the current time. A refresh that downloads nothing leaves that time unchanged, and the agent compares apt configuration times with it. The worker opens the path with `O_NOFOLLOW|O_DIRECTORY`, requires a directory owned by root, and changes the time on that open descriptor. It changes nothing else. On failure, the run output gets a `[lists_stamp]` line and the run carries on.
+
+### A failed refresh does not make the lists look new
+
+`apt-get update` exits 0 after a partial failure, for example when one repository is unreachable, and it moves the list age anyway. The agent reports the later of two times: `/var/lib/apt/lists` and `/var/lib/apt/periodic/update-success-stamp`, which apt's own success hook touches even when the update failed. PATCH-DASH-001 therefore scans the output of **every** refresh of a `full` or `security` run, the run's own and the post-run one, and treats it as failed when:
+
+- the command failed or was interrupted, or its output was cut at 256 KiB (a marker could be in the cut part), or
+- a line starts with `Err:`, `E:`, `Error:`, `W: Failed to fetch`, `W: Some index files failed`, `W: An error occurred during the signature verification`, or the `Warning: ...` form of those three. apt 3 prints `Warning:` and `Error:` when a host sets `APT::Output-Version "30"`.
+
+Before each refresh the worker reads both times. When the refresh failed it does not stamp, puts both times back, and adds one line to the run output: `[lists_stamp] a package list failed; list age not reset`. If the success stamp did not exist before and apt created it, it gets the earlier directory time. If the times cannot be read or put back, the output says so (`[lists_stamp] could not put the list age back: ...`). The refresh command, the outcome, the exit code and the summary do not change: Patch everything still upgrades what it can.
+
+The times are read and set through descriptors opened without following links, after an owner check, like the stamp above. They are bounded: two files, no retries, no new privilege.
+
+What this means for a host: with one repository that stays unreachable, the list age the agent reports keeps growing instead of being reset to now, although Patch everything still works. rIOt cannot know what that repository offers, so it no longer pretends to. What remains: a partly failed refresh by another program, such as `apt-daily` or a hand-run `apt-get update`, can still move these times.
 
 This behavior reaches a device only when a matching release's `install.sh` is re-run as root. Agent-only updates do not refresh the worker. See [Manual patch and reboot](../../README.md#manual-patch-and-reboot) for how the agent reads the result.
 
