@@ -24,7 +24,7 @@ Stack: Go 1.24 module `github.com/DesyncTheThird/rIOt`, standard `testing`, Pyth
 | AC-079 / C26 holds put back first, independent of limit and file | 94ba444 | `TestRunLimit_PD_AC079_HoldsPutBackFirst`, `TestStart_PD_AC079_PrerequisiteFailureStopsBeforeTheRequest` |
 | AC-065 run limit counts the last 60 min, boundary rules, all modes | 94ba444 | `TestRunLimit_PD_AC065_CountsTheLastSixtyMinutes`, `..._CountsRunsOfEveryMode`, `TestRunLimit_PD_AC065_ThirteenthStartsNoCommand` |
 | AC-066 rotation, classes, pins, order, bytes, journal line, temp files | 94ba444 | `TestRotate_PD_AC066_*` (ClassifyRecords, WorkingRepairIsClassP, PlanOrderAndPins, QuietRunsEvictOnlyOnePatchRecord, QuietRunsEvictNoPatchRecord, JournalLinePerDeletion, FreshTempFileSurvives, ByteLimitsAndPins), `TestRotate_PD_AC055_ForeignEntriesAreStillRefused` |
-| AC-071 three old runs still fit (C25, model of the previous helper's rule) | 94ba444 | `TestRotate_PD_AC071_LimitsLeaveThreeOldRuns` |
+| AC-071 / C25 three old runs still fit | 94ba444 (model), then the commit that adds the real-binary test (see Commits) | `TestRotate_PD_AC071_LimitsLeaveThreeOldRuns` (model of the old rule), `TestRollback_PD_AC071_FullHistoryThreeOldRuns` (real v2.90.0 helper, 28 records, 10455978 bytes, run-limit.json and a leftover running.json in place; three full runs complete) |
 | AC-081 parser, resolve table, fault gives 6, missing gives 12, order at start | 94ba444 | `TestRunLimit_PD_AC081_StrictParser`, `..._ResolveTable`, `..._FaultMeansSix`, `..._UnreadableForAnotherAccount`, `TestRunLimit_PD_AC081_StartOrderAndJournal`, `TestRotate_PD_AC081_PlanLimitAboveTwelveRefusesInsteadOfDeletingRecent`, `TestRotate_PD_AC081_LimitAboveTwelveDeletesNothingRecent` |
 | AC-081 doctor four states | f75ad74 | `TestDoctor_PD_AC081_FourStates` |
 | AC-081 installer (create once, keep, unsafe stops, no file without apt, literal equals default) | 95ddc7d | `test_PD_AC081_created_once_and_kept`, `..._unsafe_setting_stops_before_the_first_change`, `..._no_setting_without_detached_maintenance`, `..._a_bad_setting_on_a_host_without_detached_maintenance_is_not_judged`, `..._installer_literal_is_the_default_of_the_helper`, `TestRunLimit_PD_AC081_InstallerWritesTheDefaultOfTheHelper`, `TestRunLimit_PD_AC081_OneReaderInTheProgramSources` |
@@ -50,7 +50,7 @@ Stack: Go 1.24 module `github.com/DesyncTheThird/rIOt`, standard `testing`, Pyth
 5. `secure_file "$RUN_LIMIT"` sits where `MAINT_SUPPORTED=true` is set, not in the shared policy loop, so a host without detached maintenance never judges the file.
 6. Order at start: on the recovery path (unfinished record, holds released) prerequisites precede recovery, as before, and the setting is never read. On the normal path the run limit is checked before prerequisites, then the request is read.
 7. Rotation applies to the existing `/var/lib/riot-maintenance` only (the new directory belongs to a later slice).
-8. CI: the "previous helper build" for C8/C25 in `.github/workflows/ci.yml` was not in the brief and is NOT added. AC-071 is covered by a model of the old capacity rule (`TestRotate_PD_AC071_LimitsLeaveThreeOldRuns`), not by a real previous-release binary. This is a gap for the architect to rule on.
+8. (Resolved after the first handback.) The CI build of the previous helper is added: step "Previous helper against the worst-case history" in `test-maintenance-boundary`, tag pinned in the step's `PREVIOUS_HELPER_TAG: v2.90.0` (the only place), 6 minute step timeout. The test fails in CI when the binary or the container is missing (`RIOT_REQUIRE_PREVIOUS_HELPER=1`) and skips elsewhere with a message. The plain `go test ./internal/maintenance` steps set neither variable and skip before touching anything.
 
 ## Changed existing assertions
 
@@ -72,3 +72,28 @@ Stack: Go 1.24 module `github.com/DesyncTheThird/rIOt`, standard `testing`, Pyth
 - Journal line text for a faulty setting: `run limit setting /etc/riot-maintenance/run-limit.json is faulty: <reason>; 6 runs per hour apply`.
 - A real systemd start of the new helper after a previous-release helper was not run (no systemctl in the plain Go container, no live host). That is the part of C25 not proven by a binary.
 - Two containers named `riot_s8b_fix_*` were running on this PC during the work; they are not mine and were left alone. All `riot_s1_*` containers are gone.
+
+## C25 / AC-071 rollback test (added after the first handback)
+
+- `internal/maintenance/rollback_linux_test.go`: `TestRollback_PD_AC071_FullHistoryThreeOldRuns`.
+- The previous helper is the real binary built from tag v2.90.0, unchanged. It cannot be pointed at other tools (fixed paths `/usr/bin/apt-get`, `/usr/bin/apt-mark`, `/usr/bin/dpkg`, `/usr/bin/dpkg-query`, `/usr/bin/systemctl`, `/var/lib/riot-maintenance`, `/var/lib/riot/maintenance-request.json`). The test therefore replaces those tools with harmless stand-ins inside a disposable root Docker container, and refuses to run elsewhere (needs root, `/.dockerenv` and `RIOT_PREVIOUS_HELPER`).
+- The new code leaves the worst case through its own `Store` (`OpenStoreAt`, `Begin`, `Finish`): 15 patch records at 6 MiB, 12 quiet records at 2 MiB and the run's own record at the largest allowed size. No deletion happened (asserted). Result: 28 records, 10,455,978 bytes (limit 10,485,760).
+- `run-limit.json` (default) is in `/etc/riot-maintenance`; a damaged `running.json` is in `/var/lib/riot-maintenance-plan` (the new directory the old helper never reads; inside the old directory the old helper would refuse it, which is why the ADD keeps them apart).
+- Then three real `full` runs of the old helper. Each exits 0, writes its archive, outcome `success`.
+- The limits 28 and 10 MiB DO leave room for three old runs. A fourth old run would also start (31 records, under 32); the old helper refuses at 32 records or when records plus 2 MiB exceed 16 MiB.
+
+Output (bookworm-slim, static test binary, `--network none`):
+
+```
+=== RUN   TestRollback_PD_AC071_FullHistoryThreeOldRuns
+    rollback_linux_test.go:186: history left by the new code: 28 records, 10455978 bytes (limit after a run: 28 records, 10485760 bytes)
+    rollback_linux_test.go:230: after old run 1: 29 records, 10456654 bytes, outcome success
+    rollback_linux_test.go:230: after old run 2: 30 records, 10457330 bytes, outcome success
+    rollback_linux_test.go:230: after old run 3: 31 records, 10458006 bytes, outcome success
+--- PASS: TestRollback_PD_AC071_FullHistoryThreeOldRuns (16.72s)
+PASS
+```
+
+Same PASS on `trixie-slim` (16.76 s). With `RIOT_REQUIRE_PREVIOUS_HELPER=1` and a missing binary: FAIL. Without the variables: SKIP with a message.
+
+CI cost: about 16 s for the test run plus the one-off build of the old helper and of the test binary (estimated 1 to 2 minutes on a runner with the module cache warm), plus pulling `debian:bookworm-slim` (already pulled by the installer step). Estimated 2 to 3 minutes added to `test-maintenance-boundary`, which has a 15 minute job limit; this could not be measured on a real runner here. The step has its own `timeout-minutes: 6`.
