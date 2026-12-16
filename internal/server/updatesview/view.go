@@ -193,10 +193,10 @@ func buildHost(now time.Time, in HostInput, opts Options, left *budget) Host {
 
 	host := Host{
 		DeviceID:            in.DeviceID,
-		Hostname:            in.Hostname,
+		Hostname:            models.CleanUpdateText(in.Hostname),
 		Status:              in.Status,
 		OSFamily:            in.OSFamily,
-		OSName:              in.OSName,
+		OSName:              models.CleanUpdateText(in.OSName),
 		PackageState:        string(state.Package),
 		Reasons:             make([]string, 0, len(state.Reasons)),
 		UpdatesAt:           in.UpdatesAt,

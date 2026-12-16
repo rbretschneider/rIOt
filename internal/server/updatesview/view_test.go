@@ -328,6 +328,16 @@ func TestBuild_PD_AC019_SameNameForTwoArchitecturesHasTwoIDs(t *testing.T) {
 	assert.NotEqual(t, host.Items[0].ID, host.Items[1].ID, "[AC-019] an item ID is unique within a host")
 }
 
+func TestBuild_PD_AC054_HostAndOSNamesLoseBidirectionalControls(t *testing.T) {
+	out := Build(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), []HostInput{
+		{DeviceID: "d1", Hostname: "web\u202e10-bd", OSName: "Deb\u2066ian\n12"},
+	}, Options{})
+
+	require.Len(t, out.Hosts, 1)
+	assert.Equal(t, "web10-bd", out.Hosts[0].Hostname)
+	assert.Equal(t, "Debian12", out.Hosts[0].OSName)
+}
+
 func TestBuild_PD_AC054_HostileTextIsDataNotMarkup(t *testing.T) {
 	// The ingest cleans control and bidirectional characters. What remains, such
 	// as HTML, is passed on unchanged and rendered as a text node by the web.
