@@ -180,7 +180,7 @@ func (e *Engine) Recover() error {
 	case launchproto.StateRollback:
 		e.dropRequest()
 	default:
-		e.cleanup()
+		e.cleanupIdleStart()
 	}
 	return e.repairStatus(now)
 }
@@ -462,3 +462,15 @@ func (e *Engine) capabilityRefresh() {
 }
 
 func normalizeVersion(v string) string { return strings.TrimPrefix(strings.TrimSpace(v), "v") }
+
+// cleanupIdleStart removes leftovers when the launcher starts idle. A request
+// that is waiting is kept: it is taken at the first tick.
+func (e *Engine) cleanupIdleStart() {
+	l := e.cfg.Layout
+	if !exists(e.sp(launchproto.FilePending)) {
+		_ = os.RemoveAll(l.StagedDir)
+	}
+	for _, p := range []string{l.IncomingPath, l.IncomingPath + ".tmp", l.PreviousPath + ".tmp", l.AgentPath + ".tmp"} {
+		_ = os.Remove(p)
+	}
+}
