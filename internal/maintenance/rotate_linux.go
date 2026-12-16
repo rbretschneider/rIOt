@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"time"
@@ -28,34 +29,64 @@ type historyFile struct {
 	size int64
 }
 
+// listNames reads the history directory in batches of historyListBatch names, so
+// memory does not grow with the number of files (S1-02). It returns the names
+// that are not temporary files of atomicWrite, current.json and update.json
+// among them, and the temporary names. More than maxHistoryEntries names of the
+// first kind are refused for operator review: only root can create them. At most
+// maxTempNames temporary names are remembered; the rest is skipped in this start
+// and never causes a refusal, because riot can leave such files behind
+// (riot-agent-apply killed while it writes) but cannot remove them. Every reader
+// of the directory uses this one function.
+func (s *Store) listNames() (names, temps []string, err error) {
+	defer func() {
+		if _, seekErr := s.dir.Seek(0, 0); seekErr != nil && err == nil {
+			names, temps, err = nil, nil, seekErr
+		}
+	}()
+	for {
+		batch, readErr := s.dir.ReadDir(historyListBatch)
+		for _, e := range batch {
+			name := e.Name()
+			switch {
+			case IsTempRecordName(name):
+				if len(temps) < maxTempNames {
+					temps = append(temps, name)
+				}
+			default:
+				if len(names) >= maxHistoryEntries {
+					return nil, nil, errors.New("root state has too many entries; operator review required")
+				}
+				names = append(names, name)
+			}
+		}
+		if errors.Is(readErr, io.EOF) {
+			return names, temps, nil
+		}
+		if readErr != nil {
+			return nil, nil, readErr
+		}
+	}
+}
+
 // readHistory lists the history directory under the lock. Every entry must be
 // current.json, update.json, a temporary file of atomicWrite or a finished record
 // named after its command ID; anything else needs operator review, as before.
-// The listing is bounded. It returns the finished records and the temporary
+// The listing is bounded (listNames). It returns the finished records and the temporary
 // names.
 func (s *Store) readHistory() ([]historyFile, []string, error) {
-	entries, err := s.dir.ReadDir(-1)
+	names, temps, err := s.listNames()
 	if err != nil {
 		return nil, nil, err
 	}
-	if _, err = s.dir.Seek(0, 0); err != nil {
-		return nil, nil, err
-	}
-	if len(entries) > maxHistoryEntries {
-		return nil, nil, errors.New("root state has too many entries; operator review required")
-	}
 	var files []historyFile
-	var temps []string
-	for _, e := range entries {
-		name := e.Name()
+	for _, name := range names {
 		switch {
 		case name == "current.json":
 		case name == "update.json":
 			if _, err := readSafeAt(s.dir, name, 8192, 0, 0640); err != nil {
 				return nil, nil, err
 			}
-		case IsTempRecordName(name):
-			temps = append(temps, name)
 		default:
 			id := strings.TrimSuffix(name, ".json")
 			if !ValidCommandID(id) || name != id+".json" {
@@ -169,7 +200,7 @@ func (s *Store) removeRecord(v HistoryRecord) error {
 // root-owned, have one link and whose time lies more than an hour from now. A
 // younger one may belong to riot-agent-apply, which writes update.json without
 // the lock. A failure is a journal line, never a reason to stop: the sweep must
-// not get in the way of a run. At most maxHistoryEntries names are looked at.
+// not get in the way of a run. At most maxTempNames names are looked at.
 func (s *Store) sweepTemps(names []string, now time.Time) {
 	for _, name := range names {
 		var st unix.Stat_t

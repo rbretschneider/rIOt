@@ -409,24 +409,21 @@ func (s *Store) Begin(rec Record) error {
 // minutes, which is where the 60-minute interval is measured. Any unreadable
 // record is an error, so the caller fails closed.
 func (s *Store) LatestExtraStart(id string) (time.Time, bool, error) {
-	entries, err := s.dir.ReadDir(-1)
+	names, _, err := s.listNames()
 	if err != nil {
-		return time.Time{}, false, err
-	}
-	if _, err = s.dir.Seek(0, 0); err != nil {
 		return time.Time{}, false, err
 	}
 	var newest time.Time
 	found := false
-	for _, e := range entries {
-		if e.Name() == "current.json" || e.Name() == "update.json" || IsTempRecordName(e.Name()) {
+	for _, name := range names {
+		if name == "current.json" || name == "update.json" {
 			continue
 		}
-		recID := strings.TrimSuffix(e.Name(), ".json")
-		if !ValidCommandID(recID) || e.Name() != recID+".json" {
+		recID := strings.TrimSuffix(name, ".json")
+		if !ValidCommandID(recID) || name != recID+".json" {
 			return time.Time{}, false, errors.New("unrecognized root state entry requires operator review")
 		}
-		data, err := readSafe(filepath.Join(s.path, e.Name()), MaxRecordBytes, 0, -1)
+		data, err := readSafe(filepath.Join(s.path, name), MaxRecordBytes, 0, -1)
 		if err != nil {
 			return time.Time{}, false, err
 		}

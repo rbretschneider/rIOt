@@ -61,9 +61,15 @@ const (
 	// run that made room has added its own record, at every run limit.
 	HistoryRecordsAfterRun = HistoryPatchRecords + HistoryQuietRecords + 1
 	HistoryBytesAfterRun   = HistoryPatchBytes + HistoryQuietBytes + MaxRecordBytes
-	// maxHistoryEntries bounds the directory listing: 32 records of the previous
-	// helper, current.json, update.json and a few temporary files.
+	// The directory listing is read in batches of historyListBatch names.
+	// maxHistoryEntries bounds the names that are not temporary files: the
+	// records, current.json and update.json. More than that is refused for
+	// operator review. Temporary names never cause a refusal: at most
+	// maxTempNames are remembered per start (and swept), the rest is skipped
+	// (S1-02).
+	historyListBatch  = 256
 	maxHistoryEntries = 256
+	maxTempNames      = 1024
 )
 
 // Extra-updater step (EXTRA-UPD-001). ProtocolVersion stays 1 because it is
