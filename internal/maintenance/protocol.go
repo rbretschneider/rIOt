@@ -35,6 +35,12 @@ const (
 	WorkerBudget       = 30 * time.Minute
 	CleanupBudget      = 2 * time.Minute
 	TerminationGrace   = 90 * time.Second
+
+	// HoldTerminationGrace is the SIGTERM to SIGKILL grace of one hold command
+	// (apt-mark, dpkg-query). Those commands install nothing, so the long grace
+	// of a package run is not needed, and 10 s leaves 1:45 of the 2:00 cleanup
+	// budget for the work itself (PATCH-DASH-001 AD-006, SEC-024).
+	HoldTerminationGrace = 10 * time.Second
 )
 
 // Extra-updater step (EXTRA-UPD-001). ProtocolVersion stays 1 because it is
