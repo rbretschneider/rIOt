@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -35,6 +36,8 @@ type startRig struct {
 	limit   maintenance.RunLimit
 	next    int
 	mode    string
+	seeded  int
+	tmpl    []maintenance.Record
 }
 
 type recordingRunner struct {
@@ -75,12 +78,30 @@ func (h *recordingHolds) Changes(context.Context, maintenance.HoldSnapshot) ([]m
 	return nil, nil
 }
 
+// rigDir returns a fresh history directory. It prefers a RAM-backed file system
+// (/dev/shm) where one exists: a start makes about 30 synced writes, and on a slow
+// disk (Docker Desktop's, for one) the tests took 642 s. The product code still
+// syncs; only the disk under the test is different. Without /dev/shm the
+// directory is t.TempDir().
+func rigDir(t *testing.T) string {
+	t.Helper()
+	const tmpfsMagic = 0x01021994
+	var st syscall.Statfs_t
+	if err := syscall.Statfs("/dev/shm", &st); err == nil && st.Type == tmpfsMagic {
+		if dir, err := os.MkdirTemp("/dev/shm", "riot-start-"); err == nil {
+			t.Cleanup(func() { os.RemoveAll(dir) })
+			return dir
+		}
+	}
+	return t.TempDir()
+}
+
 func newStartRig(t *testing.T) *startRig {
 	t.Helper()
 	if os.Geteuid() != 0 {
 		t.Skip("root-owned fixture history requires the disposable root Linux environment")
 	}
-	dir := t.TempDir()
+	dir := rigDir(t)
 	if err := os.Chmod(dir, 0750); err != nil {
 		t.Fatal(err)
 	}
@@ -131,6 +152,70 @@ func (g *startRig) record(id string) []byte {
 	return data
 }
 
+// seedRuns puts n runs into the history, one minute apart, as if n starts had
+// been made, and returns the clock value of the first one. It does not make n
+// real starts, which would cost about 30 synced writes each and made these tests
+// last minutes on a slow disk. Two real starts (one that reports nothing
+// upgraded, one that reports packages upgraded) are made in a separate rig, and
+// their archives are copied with new IDs and times. The product code, with all its
+// syncs, is not touched, and the start under test still reads and rotates a
+// directory of real archives. The clock ends where runsAtMinuteSpacing leaves it.
+func (g *startRig) seedRuns(n int) time.Time {
+	g.t.Helper()
+	first := g.clock()
+	g.seedRunsAt(first, n, time.Minute)
+	g.advance(time.Duration(n) * time.Minute)
+	return first
+}
+
+// seedRunsAt writes n archives that started at first, first+step, and so on.
+func (g *startRig) seedRunsAt(first time.Time, n int, step time.Duration) {
+	g.t.Helper()
+	templates := g.templates()
+	for i := 0; i < n; i++ {
+		rec := templates[i%len(templates)]
+		at := first.Add(time.Duration(i) * step)
+		took := rec.UpdatedAt.Sub(rec.StartedAt)
+		finished := at.Add(took)
+		g.seeded++
+		rec.CommandID = fmt.Sprintf("3db2d182-61f4-4a4a-b515-2431%08x", g.seeded)
+		rec.StartedAt, rec.UpdatedAt, rec.FinishedAt = at, finished, &finished
+		data, err := json.Marshal(rec)
+		if err != nil {
+			g.t.Fatal(err)
+		}
+		if err = os.WriteFile(filepath.Join(g.dir, rec.CommandID+".json"), data, 0640); err != nil {
+			g.t.Fatal(err)
+		}
+	}
+}
+
+// templates returns the archives of two real starts, made once per rig in a
+// separate rig so that they are not part of this one's history.
+func (g *startRig) templates() []maintenance.Record {
+	g.t.Helper()
+	if g.tmpl != nil {
+		return g.tmpl
+	}
+	other := newStartRig(g.t)
+	other.mode = g.mode
+	other.runner.alternate = true
+	for i := 0; i < 2; i++ {
+		if err := other.start(); err != nil {
+			g.t.Fatalf("template run %d: %v", i+1, err)
+		}
+		other.advance(time.Minute)
+	}
+	for i := 1; i <= 2; i++ {
+		var rec maintenance.Record
+		if err := json.Unmarshal(other.record(fmt.Sprintf("3db2d182-61f4-4a4a-b515-2430%08x", i)), &rec); err != nil {
+			g.t.Fatal(err)
+		}
+		g.tmpl = append(g.tmpl, rec)
+	}
+	return g.tmpl
+}
+
 // runsAtMinuteSpacing starts n runs, one minute apart, and returns the clock
 // value of the first one.
 func (g *startRig) runsAtMinuteSpacing(n int) time.Time {
@@ -158,7 +243,7 @@ func TestRunLimit_PD_AC065_ThirteenthStartsNoCommand(t *testing.T) {
 			// Above 12 the history cannot hold that many recent records of one class
 			// (AD-006), so half of the runs report a package upgraded and half none.
 			g.runner.alternate = true
-			first := g.runsAtMinuteSpacing(limit)
+			first := g.seedRuns(limit)
 			calls, entries := len(g.runner.calls), dirEntries(t, g.dir)
 			err := g.start()
 			if !errors.Is(err, maintenance.ErrRunLimit) {
@@ -179,7 +264,7 @@ func TestRunLimit_PD_AC065_ThirteenthStartsNoCommand(t *testing.T) {
 	}
 	t.Run("[AC-065] the run still refused one second before the oldest is 60 minutes old", func(t *testing.T) {
 		g := newStartRig(t)
-		first := g.runsAtMinuteSpacing(12)
+		first := g.seedRuns(12)
 		g.now = first.Add(60*time.Minute - time.Second)
 		if err := g.start(); !errors.Is(err, maintenance.ErrRunLimit) {
 			t.Fatalf("start = %v; want the run limit", err)
@@ -187,7 +272,7 @@ func TestRunLimit_PD_AC065_ThirteenthStartsNoCommand(t *testing.T) {
 	})
 	t.Run("[AC-065] the refusal names the count, the window and the limit", func(t *testing.T) {
 		g := newStartRig(t)
-		g.runsAtMinuteSpacing(12)
+		g.seedRuns(12)
 		err := g.start()
 		if err == nil || !strings.Contains(err.Error(), "12 runs started in the last 60 minutes, the limit is 12") {
 			t.Fatalf("error = %v", err)
@@ -207,7 +292,7 @@ func dirEntries(t *testing.T, dir string) int {
 func TestRunLimit_PD_AC079_HoldsPutBackFirst(t *testing.T) {
 	unfinishedWithReleasedHolds := func(g *startRig) {
 		g.t.Helper()
-		g.runsAtMinuteSpacing(12)
+		g.seedRuns(12)
 		rec := maintenance.Record{
 			Version: 1, CommandID: "3db2d182-61f4-4a4a-b515-243000000099", Mode: "full", IncludeRebootClass: true,
 			StartedAt: g.clock(), UpdatedAt: g.clock(), Phase: "hold_release", Outcome: "running", HoldsReleased: true,
@@ -227,9 +312,6 @@ func TestRunLimit_PD_AC079_HoldsPutBackFirst(t *testing.T) {
 		want := "prerequisites,readTerminal,holds:restore"
 		if got := strings.Join(g.events, ","); got != want {
 			t.Errorf("events = %s; want %s: the holds are put back and the setting and the limit are never reached", got, want)
-		}
-		if len(g.runner.calls) != 12*7-0 && len(g.runner.calls) != 12*7 {
-			t.Logf("runner calls %d", len(g.runner.calls))
 		}
 		cur, err := g.store.Current()
 		if err != nil || !cur.Terminal() || cur.HoldsReleased || cur.Outcome != "interrupted" {
@@ -312,7 +394,7 @@ func TestRunLimit_PD_AC081_StartOrderAndJournal(t *testing.T) {
 	})
 	t.Run("[AC-081] a reached limit stops before the prerequisites and before the request is read", func(t *testing.T) {
 		g := newStartRig(t)
-		g.runsAtMinuteSpacing(12)
+		g.seedRuns(12)
 		g.events = nil
 		if err := g.start(); !errors.Is(err, maintenance.ErrRunLimit) {
 			t.Fatal(err)
