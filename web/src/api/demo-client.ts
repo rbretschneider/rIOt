@@ -128,6 +128,10 @@ export const api: ApiClient = {
   // Fleet dashboard
   getFleetHeartbeats: () => Promise.resolve(demo.getFleetHeartbeats()),
   getFleetContainers: () => Promise.resolve(demo.getFleetContainers()),
+  getFleetUpdates: (deviceId?: string) => {
+    const answer = demo.getFleetUpdates(deviceId)
+    return answer ? Promise.resolve(answer) : notFound()
+  },
 }
 
 export const authApi: AuthClient = {

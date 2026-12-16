@@ -27,6 +27,8 @@ export default function DataTable<T>({
   onSelectAll,
   allSelected,
   sort,
+  fullRow,
+  ariaLabel,
 }: {
   rows: T[]
   columns: Column<T>[]
@@ -38,6 +40,13 @@ export default function DataTable<T>({
   onSelectAll?: () => void
   allSelected?: boolean
   sort?: { key: string; direction: string }
+  /**
+   * Rows such as group headers and host status lines. When it returns content for a row, that
+   * content fills one cell that spans every column instead of the usual cells.
+   */
+  fullRow?: (row: T) => ReactNode | undefined
+  /** Accessible name of the grid. */
+  ariaLabel?: string
 }) {
   const [top, setTop] = useState(0)
   const [viewportHeight, setViewportHeight] = useState(640)
@@ -122,11 +131,12 @@ export default function DataTable<T>({
   return (
     <div
       ref={viewport}
-      className="isolate min-w-0 overflow-auto rounded-lg border border-border max-h-[68vh] [scrollbar-gutter:stable]"
+      className="isolate min-w-0 overflow-auto scrollbar-thin rounded-lg border border-border max-h-[68vh] [scrollbar-gutter:stable]"
       onScroll={(e) => setTop(e.currentTarget.scrollTop)}
     >
       <table
         role="grid"
+        aria-label={ariaLabel}
         aria-rowcount={rows.length + 1}
         aria-colcount={columnCount}
         className={`w-full text-sm whitespace-nowrap ${sized ? 'table-fixed' : ''}`}
@@ -279,27 +289,35 @@ export default function DataTable<T>({
                 }
               }}
             >
-              {onSelect && (
-                <td className="sticky left-0 z-10 bg-inherit px-3 py-2">
-                  <input
-                    type="checkbox"
-                    aria-label={`Select ${rowKey(row)}`}
-                    checked={selection?.has(rowKey(row)) ?? false}
-                    onChange={(event) =>
-                      onSelect(row, (event.nativeEvent as MouseEvent).shiftKey)
-                    }
-                  />
+              {fullRow && fullRow(row) !== undefined ? (
+                <td colSpan={columnCount} className="px-3 py-2 truncate">
+                  {fullRow(row)}
                 </td>
+              ) : (
+                <>
+                  {onSelect && (
+                    <td className="sticky left-0 z-10 bg-inherit px-3 py-2">
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${rowKey(row)}`}
+                        checked={selection?.has(rowKey(row)) ?? false}
+                        onChange={(event) =>
+                          onSelect(row, (event.nativeEvent as MouseEvent).shiftKey)
+                        }
+                      />
+                    </td>
+                  )}
+                  {columns.map((c, columnIndex) => (
+                    <td
+                      key={c.key}
+                      style={pinnedStyle(c, columnIndex)}
+                      className={`px-3 py-2 truncate ${sized ? '' : 'max-w-72'} ${c.align === 'right' ? 'text-right tabular-nums' : ''} ${c.pinned ? 'sticky z-10 bg-inherit border-r border-border' : ''}`}
+                    >
+                      {c.render(row)}
+                    </td>
+                  ))}
+                </>
               )}
-              {columns.map((c, columnIndex) => (
-                <td
-                  key={c.key}
-                  style={pinnedStyle(c, columnIndex)}
-                  className={`px-3 py-2 truncate ${sized ? '' : 'max-w-72'} ${c.align === 'right' ? 'text-right tabular-nums' : ''} ${c.pinned ? 'sticky z-10 bg-inherit border-r border-border' : ''}`}
-                >
-                  {c.render(row)}
-                </td>
-              ))}
             </tr>
           ))}
           {start + visible.length < rows.length && (

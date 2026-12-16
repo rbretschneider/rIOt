@@ -9,7 +9,7 @@ import type {
   Command, UPSInfo, WebServerInfo, USBInfo, SecurityScoreResult,
   AutomationConfig, ContainerLogEntry, DeviceProbeResult, DeviceProbeWithResultEnriched,
   FleetContainerRow, FleetHeartbeat, FleetHeartbeatsResponse, HeartbeatData,
-  AutoUpdatePolicy, ActivityResponse, ExtraUpdater,
+  AutoUpdatePolicy, ActivityResponse, ExtraUpdater, FleetUpdatesResponse, UpdateHost, UpdateItem,
 } from '../types/models'
 import type { DevicePatchInfo, PatchBadge } from './client'
 import { ApiError } from './errors'
@@ -1125,6 +1125,138 @@ export function getFleetContainers(): FleetContainerRow[] {
     update_status: c.update_status,
     auto_update_policy: demoAutoUpdateState(getAutoUpdatePolicies(host.id), c.name, c.labels),
   }))
+}
+
+// ── Fleet updates (PATCH-DASH-001) ───────────────────────────────────────────
+
+const noUpdateActions = (code: string, message: string): UpdateHost['actions'] => ({
+  security_only: { available: false, code, message },
+  selected: { available: false, code, message },
+  check: { available: false, code, message },
+})
+const HELPER_TOO_OLD = 'The maintenance helper on this host is too old. Re-run install.sh as root on this host.'
+const AGENT_TOO_OLD = 'The agent must be updated to use this action.'
+const HOST_OFFLINE = 'This host is offline.'
+
+function pkg(name: string, installed: string, available: string, source: string, extra: Partial<UpdateItem> = {}): UpdateItem {
+  return {
+    id: `pkg:${name}`, type: 'package', name, installed, available, source,
+    security: source.endsWith('-security') ? 'yes' : 'no',
+    held: false, summary: false, lists_out_of_date: false, selectable: true,
+    count: 1, security_count: source.endsWith('-security') ? 1 : 0,
+    ...extra,
+  }
+}
+
+function otherItem(id: string, type: UpdateItem['type'], name: string, extra: Partial<UpdateItem> = {}): UpdateItem {
+  return {
+    id, type, name, security: 'no', held: false, summary: false, lists_out_of_date: false,
+    selectable: false, count: 1, security_count: 0, ...extra,
+  }
+}
+
+/**
+ * The demo answer of GET /api/v1/fleet/updates. Invented hosts, one per state the page can show:
+ * a Known host with every item type, a Known host that is up to date, a Known host with only an
+ * agent item, Can't tell hosts for four different reasons (an old agent that cannot say which
+ * packages are security, stale lists, a failed package check, no data at all) and a Not supported host.
+ * Times are relative to now, like the rest of the demo data.
+ */
+export function getFleetUpdates(deviceId?: string): FleetUpdatesResponse | null {
+  const devices = getDevices()
+  const byName = (hostname: string) => devices.find(d => d.hostname === hostname)!
+  const base = (hostname: string): Pick<UpdateHost, 'device_id' | 'hostname' | 'status' | 'os_family' | 'os_name'> => {
+    const d = byName(hostname)
+    return { device_id: d.id, hostname, status: d.status, os_family: d.os_family ?? 'linux', os_name: d.os_name ?? '' }
+  }
+  const hostActions = (hostname: string): UpdateHost['actions'] =>
+    byName(hostname).status === 'offline' ? noUpdateActions('refused_offline', HOST_OFFLINE) : noUpdateActions('refused_helper_too_old', HELPER_TOO_OLD)
+  const agentItem = (hostname: string): UpdateItem => otherItem('agent', 'agent', 'rIOt agent', {
+    installed: byName(hostname).agent_version, available: '2.91.0',
+  })
+  const outdatedContainers = getContainers()
+    .filter(c => c.update_status === 'update_available')
+    .map(c => otherItem(`container:${c.id}`, 'container', c.name, { source: c.image }))
+
+  const hosts: UpdateHost[] = [
+    {
+      ...base('proxmox-01'), platform: 'proxmox_ve', package_state: 'known', reasons: [], up_to_date: false,
+      updates_at: ago(2 * MIN), lists_refreshed_at: ago(3 * HOUR), package_manager: 'apt', auto_patch: false,
+      repair_suggested: false, containers_unchecked: 1, actions: hostActions('proxmox-01'),
+      items: [
+        pkg('openssl', '3.0.15-1~deb12u1', '3.0.16-1~deb12u1', 'stable-security'),
+        pkg('libssl3', '3.0.15-1~deb12u1', '3.0.16-1~deb12u1', 'stable-security'),
+        pkg('proxmox-kernel-6.8', '6.8.12-4', '6.8.12-5', 'pve-enterprise', {
+          class: 'kernel', selectable: false, not_selectable_reason: 'kernel_family',
+          family: { id: 'proxmox-kernel', label: 'Proxmox kernel', kernel: true },
+        }),
+        pkg('curl', '7.88.1-10+deb12u7', '7.88.1-10+deb12u8', 'stable'),
+        pkg('nginx', '1.22.1-9', '1.22.1-9+deb12u1', 'stable', { held: true, selectable: false, not_selectable_reason: 'held' }),
+        otherItem('reboot', 'reboot', 'Reboot required'),
+        otherItem('release', 'release', 'Debian 13', { available: 'Debian 13' }),
+        ...outdatedContainers,
+        agentItem('proxmox-01'),
+      ],
+    },
+    {
+      ...base('k3s-worker-01'), package_state: 'known', reasons: [], up_to_date: true,
+      updates_at: ago(4 * MIN), lists_refreshed_at: ago(40 * MIN), package_manager: 'apt', auto_patch: true,
+      repair_suggested: false, containers_unchecked: 0, actions: hostActions('k3s-worker-01'), items: [],
+    },
+    {
+      // Only an agent item: Known, but not "up to date" because one item is out of date.
+      ...base('k3s-worker-02'), package_state: 'known', reasons: [], up_to_date: false,
+      updates_at: ago(9 * MIN), lists_refreshed_at: ago(2 * HOUR), package_manager: 'apt', auto_patch: false,
+      repair_suggested: false, containers_unchecked: 0, actions: hostActions('k3s-worker-02'),
+      items: [{ ...agentItem('k3s-worker-02'), installed: '2.80.0' }],
+    },
+    {
+      // Old agent: it reports totals only, and no list age, so the host is Can't tell.
+      ...base('pi-cameras'), package_state: 'cant_tell', reasons: ['list_age_unknown'], up_to_date: false,
+      updates_at: ago(6 * MIN), lists_refreshed_at: null, package_manager: 'apt', auto_patch: true,
+      repair_suggested: false, containers_unchecked: 0, actions: noUpdateActions('refused_agent_too_old', AGENT_TOO_OLD),
+      items: [
+        otherItem('summary:more', 'package', '12 more packages', { security: 'unknown', summary: true, count: 12 }),
+        otherItem('summary:security', 'package', '3 security updates; this agent does not say which', {
+          security: 'yes', summary: true, count: 0, security_count: 3,
+        }),
+        { ...agentItem('pi-cameras'), installed: '0.9.1' },
+      ],
+    },
+    {
+      // The package check failed, so the zero below is not "nothing pending".
+      ...base('pi-dns'), package_state: 'cant_tell', reasons: ['check_failed'], up_to_date: false,
+      updates_at: ago(12 * MIN), lists_refreshed_at: ago(5 * HOUR), package_manager: 'apt', auto_patch: true,
+      repair_suggested: true, containers_unchecked: 0, actions: hostActions('pi-dns'),
+      items: [otherItem('extra:dietpi', 'extra', 'DietPi', { installed: '9.20.1', available: '10.8.2' })],
+    },
+    {
+      // Stale lists: only security packages are listed, marked as coming from out-of-date lists.
+      ...base('backup-server'), package_state: 'cant_tell', reasons: ['report_old', 'lists_stale', 'list_age_old'], up_to_date: false,
+      updates_at: ago(30 * HOUR), lists_refreshed_at: ago(18 * DAY), package_manager: 'apt', auto_patch: false,
+      repair_suggested: false, containers_unchecked: 0, actions: hostActions('backup-server'),
+      items: [
+        pkg('openssh-server', '1:8.9p1-3ubuntu0.10', '1:8.9p1-3ubuntu0.11', 'jammy-security', { lists_out_of_date: true }),
+        pkg('sudo', '1.9.9-1ubuntu2.4', '1.9.9-1ubuntu2.5', 'jammy-security', { lists_out_of_date: true }),
+        otherItem('reboot', 'reboot', 'Reboot required'),
+      ],
+    },
+    {
+      // Powered off: no stored report any more, so there is nothing to count.
+      ...base('desktop-dev'), package_state: 'cant_tell', reasons: ['no_data'], up_to_date: false,
+      updates_at: null, lists_refreshed_at: null, package_manager: '', auto_patch: false,
+      repair_suggested: false, containers_unchecked: 0, actions: hostActions('desktop-dev'), items: [],
+    },
+    {
+      // A NAS appliance: its package system is not apt or dnf, so rIOt does not read it.
+      ...base('nas-synology'), package_state: 'not_supported', reasons: [], up_to_date: false,
+      updates_at: null, lists_refreshed_at: null, package_manager: '', auto_patch: false,
+      repair_suggested: false, containers_unchecked: 0, actions: hostActions('nas-synology'), items: [],
+    },
+  ]
+  if (deviceId === undefined) return { generated_at: ago(0), hosts }
+  const host = hosts.find(h => h.device_id === deviceId)
+  return host ? { generated_at: ago(0), hosts: [host] } : null
 }
 
 // ── Auto-update policies ─────────────────────────────────────────────────────

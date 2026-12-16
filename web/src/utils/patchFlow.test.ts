@@ -43,15 +43,15 @@ describe('[PATCH-FLOW-001 AC-023, AC-027] devicePatchState follows the FRD secti
     expect(devicePatchState(updates())).toMatchObject({ primary: 'none', showPatch: false, patchLabel: null })
   })
 
-  it('S2: pending packages show Patch (N)', () => {
+  it('S2: pending packages show Patch everything (N)', () => {
     expect(devicePatchState(updates({ pending_updates: 7, lists_freshness: 'fresh' }))).toMatchObject({
-      primary: 'patch', showPatch: true, patchLabel: 'Patch (7)', actionablePending: 7,
+      primary: 'patch', showPatch: true, patchLabel: 'Patch everything (7)', actionablePending: 7,
     })
   })
 
-  it('S3: pending kernel/GPU packages still show Patch (N)', () => {
+  it('S3: pending kernel/GPU packages still show Patch everything (N)', () => {
     expect(devicePatchState(updates({ pending_updates: 7, pending_reboot_class_count: 1 }))).toMatchObject({
-      primary: 'patch', patchLabel: 'Patch (7)',
+      primary: 'patch', patchLabel: 'Patch everything (7)',
     })
   })
 
@@ -74,7 +74,7 @@ describe('[PATCH-FLOW-001 AC-023, AC-027] devicePatchState follows the FRD secti
 
   it('S5: pending packages and a required reboot: Patch is primary', () => {
     expect(devicePatchState(updates({ pending_updates: 4, reboot_required: true }))).toMatchObject({
-      primary: 'patch', patchLabel: 'Patch (4)', rebootRequired: true,
+      primary: 'patch', patchLabel: 'Patch everything (4)', rebootRequired: true,
     })
   })
 
@@ -93,8 +93,8 @@ describe('[PATCH-FLOW-001 AC-023, AC-027] devicePatchState follows the FRD secti
   })
 
   it('unknown or absent freshness keeps the count display', () => {
-    expect(devicePatchState(updates({ pending_updates: 5, lists_freshness: 'unknown' })).patchLabel).toBe('Patch (5)')
-    expect(devicePatchState(updates({ pending_updates: 5 })).patchLabel).toBe('Patch (5)')
+    expect(devicePatchState(updates({ pending_updates: 5, lists_freshness: 'unknown' })).patchLabel).toBe('Patch everything (5)')
+    expect(devicePatchState(updates({ pending_updates: 5 })).patchLabel).toBe('Patch everything (5)')
   })
 
   it('no updates telemetry: nothing to do', () => {
@@ -177,7 +177,7 @@ describe('[PATCH-FLOW-001 AC-010, AC-011] patchDialogStatements', () => {
     const statements = patchDialogStatements(updates({ ...held, lists_freshness: 'stale' }), false)
     expect(statements).toHaveLength(2)
     expect(statements[1]).toBe(
-      'Package lists are out of date. Running Patch refreshes them first, so the packages installed may differ from the pending list.',
+      'Package lists are out of date. Running Patch everything refreshes them first, so the packages installed may differ from the pending list.',
     )
   })
 
