@@ -162,7 +162,7 @@ jobs:
           docker run --rm --network none \
             -e RIOT_PREVIOUS_HELPER=/t/riot-maintenance-previous -e RIOT_REQUIRE_PREVIOUS_HELPER=1 -e RIOT_REPLACE_APT_TOOLS=1 \
             --mount type=bind,src="$RUNNER_TEMP/rollback",dst=/t,readonly \
-            debian:bookworm-slim /t/maintenance.test -test.v -test.count=1 -test.run '^(TestRollback_PD_AC071_FullHistoryThreeOldRuns|TestHold_PD_AC079_RunHoldCommandUsesTheShortGrace)$'
+            debian:bookworm-slim /t/maintenance.test -test.v -test.count=1 -test.run '^(TestRollback_PD_AC071_FullHistoryThreeOldRuns|TestRollback_PD_AC071_PreviousHelperNeverSeesARealCheckRecord|TestHold_PD_AC079_RunHoldCommandUsesTheShortGrace)$'
 
   lint:
     runs-on: ubuntu-latest

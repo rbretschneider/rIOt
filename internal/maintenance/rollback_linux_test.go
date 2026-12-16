@@ -82,67 +82,7 @@ func sizedRecord(t *testing.T, rec Record, size int) Record {
 }
 
 func TestRollback_PD_AC071_FullHistoryThreeOldRuns(t *testing.T) {
-	prev := os.Getenv(rollbackHelperEnv)
-	switch {
-	case prev == "":
-		rollbackUnmet(t, "%s is not set", rollbackHelperEnv)
-	case os.Geteuid() != 0:
-		rollbackUnmet(t, "not root")
-	}
-	if _, err := os.Stat("/.dockerenv"); err != nil {
-		rollbackUnmet(t, "this host is not a Docker container; the fixture replaces /usr/bin/apt-get and more")
-	}
-	if info, err := os.Stat(prev); err != nil || !info.Mode().IsRegular() || info.Mode()&0111 == 0 {
-		rollbackUnmet(t, "%s is not an executable file (%v)", prev, err)
-	}
-
-	// 1. The package tools: stand-ins, root-owned, 0755, like the real ones.
-	for path, body := range rollbackStubs {
-		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
-			t.Fatal(err)
-		}
-		_ = os.Remove(path)
-		if err := os.WriteFile(path, []byte(body), 0755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	// 2. The agent's account and the directories the helper expects.
-	_ = exec.Command("useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", "riot").Run()
-	riot, err := user.Lookup("riot")
-	if err != nil {
-		t.Fatalf("no riot user: %v", err)
-	}
-	uid, _ := strconv.Atoi(riot.Uid)
-	gid, _ := strconv.Atoi(riot.Gid)
-	for _, d := range []struct {
-		path string
-		mode os.FileMode
-		uid  int
-		gid  int
-	}{
-		{"/var/lib/riot", 0750, uid, gid},
-		{StateDir, 0750, 0, gid},
-		{rollbackPlanDir, 0750, 0, gid},
-		{rollbackLimitDir, 0755, 0, 0},
-		{"/run/lock", 0755, 0, 0},
-		{"/var/lib/apt/lists", 0755, 0, 0},
-		{"/var/lib/apt/periodic", 0755, 0, 0},
-	} {
-		if err = os.MkdirAll(d.path, d.mode); err != nil {
-			t.Fatal(err)
-		}
-		if err = os.Chown(d.path, d.uid, d.gid); err != nil {
-			t.Fatal(err)
-		}
-		if err = os.Chmod(d.path, d.mode); err != nil {
-			t.Fatal(err)
-		}
-	}
-	entries, err := os.ReadDir(StateDir)
-	if err != nil || len(entries) != 0 {
-		t.Fatalf("the history directory must start empty in a fresh container: %v %v", entries, err)
-	}
-
+	prev, uid, gid := rollbackFixture(t, true)
 	// 3. The worst case that the new code leaves: 15 patch records at 6 MiB, 12
 	// quiet records at 2 MiB, and the run's own record at the size of the
 	// largest allowed (2 MiB), all through the new Store.
@@ -238,6 +178,76 @@ func TestRollback_PD_AC071_FullHistoryThreeOldRuns(t *testing.T) {
 	}
 }
 
+// rollbackFixture checks that this is the disposable root container, puts the
+// package stand-ins and the directories in place and returns the previous helper,
+// the uid and the gid of riot. It is the first part of the worst-case test, moved
+// here unchanged so that a second test can use it.
+func rollbackFixture(t *testing.T, wantEmpty bool) (prev string, uid, gid int) {
+	t.Helper()
+	prev = os.Getenv(rollbackHelperEnv)
+	switch {
+	case prev == "":
+		rollbackUnmet(t, "%s is not set", rollbackHelperEnv)
+	case os.Geteuid() != 0:
+		rollbackUnmet(t, "not root")
+	}
+	if _, err := os.Stat("/.dockerenv"); err != nil {
+		rollbackUnmet(t, "this host is not a Docker container; the fixture replaces /usr/bin/apt-get and more")
+	}
+	if info, err := os.Stat(prev); err != nil || !info.Mode().IsRegular() || info.Mode()&0111 == 0 {
+		rollbackUnmet(t, "%s is not an executable file (%v)", prev, err)
+	}
+
+	// 1. The package tools: stand-ins, root-owned, 0755, like the real ones.
+	for path, body := range rollbackStubs {
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.Remove(path)
+		if err := os.WriteFile(path, []byte(body), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 2. The agent's account and the directories the helper expects.
+	_ = exec.Command("useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", "riot").Run()
+	riot, err := user.Lookup("riot")
+	if err != nil {
+		t.Fatalf("no riot user: %v", err)
+	}
+	uid, _ = strconv.Atoi(riot.Uid)
+	gid, _ = strconv.Atoi(riot.Gid)
+	for _, d := range []struct {
+		path string
+		mode os.FileMode
+		uid  int
+		gid  int
+	}{
+		{"/var/lib/riot", 0750, uid, gid},
+		{StateDir, 0750, 0, gid},
+		{rollbackPlanDir, 0750, 0, gid},
+		{rollbackLimitDir, 0755, 0, 0},
+		{"/run/lock", 0755, 0, 0},
+		{"/var/lib/apt/lists", 0755, 0, 0},
+		{"/var/lib/apt/periodic", 0755, 0, 0},
+	} {
+		if err = os.MkdirAll(d.path, d.mode); err != nil {
+			t.Fatal(err)
+		}
+		if err = os.Chown(d.path, d.uid, d.gid); err != nil {
+			t.Fatal(err)
+		}
+		if err = os.Chmod(d.path, d.mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entries, err := os.ReadDir(StateDir)
+	if wantEmpty && (err != nil || len(entries) != 0) {
+		t.Fatalf("the history directory must start empty in a fresh container: %v %v", entries, err)
+	}
+
+	return prev, uid, gid
+}
+
 func writeRollbackRecord(t *testing.T, rec Record, gid int) {
 	t.Helper()
 	if err := rec.Validate(); err != nil {
@@ -277,4 +287,110 @@ func archiveTotals(t *testing.T) (int, int64) {
 		total += info.Size()
 	}
 	return count, total
+}
+
+// TestRollback_PD_AC071_PreviousHelperNeverSeesARealCheckRecord is the mix of a
+// new helper that ran Check now and a previous helper that runs afterwards (a
+// rollback of the binary only). The records are written by the real PlanStore
+// of this build, the unfinished run included. The previous helper must run a
+// `full` request to success, must not touch one byte of the new directory, and
+// must not announce version 3 (so a new agent sends no Check now to it).
+func TestRollback_PD_AC071_PreviousHelperNeverSeesARealCheckRecord(t *testing.T) {
+	prev, uid, gid := rollbackFixture(t, false)
+	for _, dir := range []string{StateDir, rollbackPlanDir} {
+		for _, name := range mustReadDir(t, dir) {
+			if err := os.Remove(filepath.Join(dir, name)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	plan, err := OpenPlanStoreAt(rollbackPlanDir, gid, existingDirHas(StateDir))
+	if err != nil {
+		t.Fatalf("open the new directory with the new code: %v", err)
+	}
+	defer plan.Close()
+	plan.journal = nil
+	done := PlanRecord{Version: PlanVersionCheck, CommandID: generatedID(2001), Mode: PlanModeCheck, StartedAt: historyNow.Add(-2 * time.Hour), UpdatedAt: historyNow.Add(-2 * time.Hour), Phase: planPhaseAccepted, Outcome: "running"}
+	if err = plan.Begin(done); err != nil {
+		t.Fatal(err)
+	}
+	end := done.StartedAt.Add(time.Minute)
+	done.UpdatedAt, done.FinishedAt, done.Phase, done.Outcome, done.Result, done.Summary = end, &end, planPhaseFinished, "success", PlanResultRefreshed, "Lists refreshed, nothing installed."
+	if err = plan.Finish(done); err != nil {
+		t.Fatal(err)
+	}
+	open := PlanRecord{Version: PlanVersionCheck, CommandID: generatedID(2002), Mode: PlanModeCheck, StartedAt: historyNow.Add(-time.Hour), UpdatedAt: historyNow.Add(-time.Hour), Phase: planPhaseRefresh, Outcome: "running"}
+	if err = plan.Begin(open); err != nil {
+		t.Fatal(err)
+	}
+	before := planDirSnapshot(t)
+	if len(before) != 2 {
+		t.Fatalf("[AC-071] the fixture must hold one finished record and running.json, got %v", before)
+	}
+
+	out, err := exec.Command(prev, "--capabilities").Output()
+	if err != nil || !strings.HasPrefix(string(out), "request-versions=1,2\n") {
+		t.Fatalf("[AC-071] the previous helper must announce versions 1,2 only: %q %v", out, err)
+	}
+
+	id := generatedID(2003)
+	request, _ := json.Marshal(Request{Version: 1, CommandID: id, Mode: "full"})
+	if err = os.WriteFile(InboxPath, request, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Chown(InboxPath, uid, gid); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(prev)
+	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/root"}
+	var log bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &log, &log
+	if err = cmd.Run(); err != nil {
+		t.Fatalf("[AC-071] the previous helper failed with real new records beside its directory: %v\n%s", err, log.String())
+	}
+	if data, rerr := os.ReadFile(filepath.Join(StateDir, id+".json")); rerr != nil {
+		t.Fatalf("[AC-071] no archive for the old run: %v", rerr)
+	} else if got, perr := parseRecord(data); perr != nil || got.Outcome != "success" {
+		t.Fatalf("[AC-071] old run record %+v %v", got, perr)
+	}
+	after := planDirSnapshot(t)
+	if len(after) != len(before) {
+		t.Fatalf("[AC-071] the previous helper changed the new directory: %v -> %v", before, after)
+	}
+	for name, data := range before {
+		if !bytes.Equal(after[name], data) {
+			t.Errorf("[AC-071] the previous helper changed %s in the new directory", name)
+		}
+	}
+	for _, e := range mustReadDir(t, StateDir) {
+		if strings.HasPrefix(e, "running") || e == generatedID(2001)+".json" || e == generatedID(2002)+".json" {
+			t.Errorf("[AC-071] an entry of the new kind appeared in the old directory: %s", e)
+		}
+	}
+}
+
+func planDirSnapshot(t *testing.T) map[string][]byte {
+	t.Helper()
+	out := map[string][]byte{}
+	for _, name := range mustReadDir(t, rollbackPlanDir) {
+		data, err := os.ReadFile(filepath.Join(rollbackPlanDir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[name] = data
+	}
+	return out
+}
+
+func mustReadDir(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	return names
 }

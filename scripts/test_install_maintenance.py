@@ -437,7 +437,7 @@ exec /usr/sbin/visudo.fixture-real "$@"
         subprocess.run(['useradd', '--system', '--no-create-home', '--shell', '/usr/sbin/nologin', 'riot'], check=False, capture_output=True)
 
     def setUp(self):
-        for path in ['/usr/local/lib/riot', '/etc/riot', '/var/lib/riot', '/var/lib/riot-maintenance', '/etc/systemd/system/riot-agent.service.d', '/etc/riot-maintenance', '/etc/systemd/system/riot-maintenance.service.d', '/boot/dietpi']:
+        for path in ['/usr/local/lib/riot', '/etc/riot', '/var/lib/riot', '/var/lib/riot-maintenance', '/var/lib/riot-maintenance-plan', '/etc/systemd/system/riot-agent.service.d', '/etc/riot-maintenance', '/etc/systemd/system/riot-maintenance.service.d', '/boot/dietpi']:
             p = Path(path)
             if p.is_symlink(): p.unlink()
             elif p.exists(): shutil.rmtree(p)
@@ -1889,6 +1889,67 @@ exec /usr/sbin/visudo.fixture-real "$@"
         # The same bytes are compared with internal/maintenance in scripts/run_limit_installer_test.go.
         text = SOURCE.read_text()
         self.assertIn("printf '" + self.RUN_LIMIT_DEFAULT.replace('\n', '\\n') + "' > \"$STAGE/run-limit.json\"", text)
+
+    # ---- PATCH-DASH-001 slice 6: the directory of the records of the new actions ----
+
+    PLAN_DIR = Path('/var/lib/riot-maintenance-plan')
+
+    def test_PD_AC053_new_record_directory_created_for_root_and_riot(self):
+        result = self.run_installer('--non-interactive')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        info = self.PLAN_DIR.stat()
+        riot_gid = int(subprocess.run(['id', '-g', 'riot'], capture_output=True, text=True).stdout)
+        self.assertEqual((info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)), (0, riot_gid, 0o750))
+        self.assertEqual(list(self.PLAN_DIR.iterdir()), [], 'the installer creates the directory and nothing in it')
+        probe = subprocess.run(['runuser', '-u', 'riot', '--', 'ls', str(self.PLAN_DIR)], capture_output=True)
+        self.assertEqual(probe.returncode, 0, 'riot can list it, so the agent can read the records')
+        probe = subprocess.run(['runuser', '-u', 'riot', '--', 'sh', '-c', 'echo x > "$1/x"', '_', str(self.PLAN_DIR)], capture_output=True)
+        self.assertNotEqual(probe.returncode, 0, 'riot must not be able to write a record')
+        old = Path('/var/lib/riot-maintenance').stat()
+        self.assertEqual((old.st_uid, old.st_gid, stat.S_IMODE(old.st_mode)), (0, riot_gid, 0o750), 'the existing directory is as it was')
+
+    def test_PD_AC053_a_second_run_keeps_what_is_in_the_new_directory(self):
+        self.assertEqual(self.run_installer('--non-interactive').returncode, 0)
+        record = self.PLAN_DIR / 'running.json'
+        record.write_bytes(b'{"kept":true}')
+        os.chmod(record, 0o640)
+        before = (record.read_bytes(), record.stat().st_ino)
+        result = self.run_installer('--non-interactive')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((record.read_bytes(), record.stat().st_ino), before, 'a re-run neither reads nor rewrites a record')
+
+    def test_PD_AC053_unsafe_new_directory_stops_before_the_first_change(self):
+        def link():
+            self.PLAN_DIR.symlink_to('/tmp')
+        def foreign_owner():
+            self.PLAN_DIR.mkdir(mode=0o750)
+            os.chown(self.PLAN_DIR, 1, 1)
+        def group_writable():
+            self.PLAN_DIR.mkdir()
+            os.chmod(self.PLAN_DIR, 0o770)
+        def a_file():
+            self.PLAN_DIR.write_bytes(b'x')
+        for name, setup in (('a symbolic link', link), ('a foreign owner', foreign_owner), ('a directory the group can write', group_writable), ('a file in its place', a_file)):
+            with self.subTest(case=name):
+                self.reinit()
+                setup()
+                result = self.run_installer('--non-interactive')
+                self.assert_refused_without_replacement(result)
+                self.assertIn('riot-maintenance-plan', result.stderr)
+
+    def test_PD_AC053_sudo_rules_are_the_golden_ones_with_the_new_directory(self):
+        self.assertEqual(self.run_installer('--non-interactive').returncode, 0)
+        self.assertEqual(Path('/etc/sudoers.d/riot-agent').read_text().count('riot-maintenance-plan'), 0, 'the new directory needs no sudo line')
+
+    def test_PD_AC053_no_new_directory_without_detached_maintenance(self):
+        real, aside = Path('/usr/bin/apt-get'), Path('/usr/bin/apt-get.aside')
+        real.rename(aside)
+        try:
+            result = self.run_installer('--non-interactive')
+        finally:
+            aside.rename(real)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(self.PLAN_DIR.exists(), 'a host without detached maintenance gets no directory')
 
     def test_EU_SEC002_write_order_optin_and_revoke(self):
         self.dietpi()
