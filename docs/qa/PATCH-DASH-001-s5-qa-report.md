@@ -157,3 +157,47 @@ Q-01 to Q-09 are fixed; the six `it.fails` demonstrations are plain `it` tests. 
 - Q-08: the three README spots use the new names (a fourth, `Patch (DietPi)`, too).
 - Q-09: the status text and the group summary carry a `title` with the full text.
 - Note: the Q-05 test's query `findByText('Up to date')` matched two elements (the pill and the summary line) and had been failing for that reason; it now uses `findAllByText`. The assertion is unchanged.
+
+---
+
+## Second round (QA, 2026-12-15, fixes ba3d6c6 and server merge bed8221)
+
+**Verdict: PASS WITH NOTES.** Q-01 to Q-10 and M48 are fixed and each fix has a named test that fails when the fix is reverted. Two small holes remain in `normalizeFleetUpdates` (Q-11, Q-12). Both need an answer that the slice-4 server never sends, so they do not block.
+
+### Runs
+- `tsc --noEmit`: exit 0. `npm run build`: exit 0. `go build ./...`: exit 0. `go test` of `updatesview` and `handlers`: ok (covers Q-10).
+- Full frontend suite: 149 files, 2651 tests passing (the engineer's 148 files and 2643 tests, plus QA's `Updates.qa2.test.tsx` with 8 tests, 2 of them `it.fails`). 0 failing, 0 skipped.
+
+### Revert checks (each fix undone alone, then restored)
+| Fix | Reverted change | Result |
+|---|---|---|
+| Q-01 | success colour without the Known-host condition | caught (2) |
+| Q-02 | Containers tile ignores unchecked containers | caught (1) |
+| Q-03 | all-clear without Known host / nothing-collected note removed | caught (2 / 1) |
+| Q-03, Q-05 | all-clear, page empty state and device empty text ignore a failed refresh | R04, R06, R07 survived the engineer's tests; now caught by QA tests |
+| Q-04 | repeated key, cut `q`, cut host list not reported | caught (2, 1, 1) |
+| Q-05 | device-page note removed | caught (1) |
+| Q-06, Q-07 | normalisation not applied; count default; Known host without items; null hosts; null reasons | caught (1, 2, 1, 1, 1) |
+| Q-09 | title on the status text | caught (1) |
+| Q-09 | title on the group summary | R18 survived; now caught by a QA test |
+| M48 | first sentence of the old-mode confirmation | caught (1) |
+
+### The edits to tests
+- `Updates.qa.test.tsx`, `it.fails` to `it`: justified, the six defects are fixed and the assertions are unchanged.
+- `findByText('Up to date')` to `findAllByText('Up to date')`: justified. The developer is right: the pill and the summary line both read "Up to date", so my query threw "multiple elements" and the `it.fails` test passed for the wrong reason (QA error). The assertion that matters (`refresh failed` appears) is unchanged, and reverting the fix (R03) now fails it for the right reason.
+- `fleetUpdates.test.ts`: adds `known: 0` to the expected `dataQuality([])`, which is the new field. Justified; no check weakened.
+- `SecurityScoreModal.label.test.tsx`: adds an assertion (M48). Strengthens.
+
+### `normalizeFleetUpdates`
+- Missing `package_state`: read as Can't tell by `hostState`; tile counts it, no green (tested).
+- Missing or null `hosts`, `reasons`, `items`: read as empty; a Known host without `items` becomes Can't tell "No update data" (tested).
+- Missing `containers_unchecked`: read as 0, so the Containers tile can be green when the field is simply absent. A choice, not a defect for this server (Go always sends it); documented by a test (note N-04).
+- **Q-11 (Low, open):** an item without `count` becomes count 0, but it stays in the list. On a Known host with `up_to_date: true` that makes `isUpToDate` true, so the pill reads "Up to date" beside a listed item. Should be: an item whose count is missing counts as 1 (or the host becomes Can't tell). Test: `Updates.qa2.test.tsx`, "does not call a Known host up to date when an item it lists has no count" (`it.fails`).
+- **Q-12 (Low, open):** a `null` answer (not `{hosts: null}`) becomes an empty fleet, so the page says "No devices yet" and the tiles read as an empty fleet instead of the error state. Neutral colour, but it is the "could not load" case reading as "nothing there". Should be: throw in `normalizeFleetUpdates` when the answer is not an object, so the query shows the error. Test: same file, "shows an error, not 'No devices yet', when the whole answer is null" (`it.fails`).
+
+### Still open
+- Q-11, Q-12 (above). Both low, both need a faulty or different server.
+- Not checked: real layout and screen reader (same limits as round one); the `title` of Q-09 is verified in the DOM only.
+
+### Tests added in this round
+`web/src/pages/Updates.qa2.test.tsx` (8 tests, "Added by QA Engineer"): device page and `/updates` after a failed refresh (4 tests), group summary title, missing `package_state`, missing `containers_unchecked`, and the two `it.fails` for Q-11 and Q-12.
