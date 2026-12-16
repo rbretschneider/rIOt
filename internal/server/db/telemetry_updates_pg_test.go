@@ -469,7 +469,7 @@ func TestRecentUpdateCommands_PD_AC073_RunAndCheckFacts(t *testing.T) {
 	// dev-2: refused for a broken package state counts.
 	env.insertOSUpdate("b1", "dev-2", "full", "succeeded", "", -3*time.Hour)
 	env.insertOSUpdate("b2", "dev-2", "selected", "failed", "refused_package_state_broken", -time.Hour)
-	// dev-3: only old or refused checks, and a run still in progress.
+	// dev-3: an old check, one with a step the agent reported as refused, a cancelled one, and a run in progress.
 	env.insertRaw(rawCommand{ID: "c1", DeviceID: "dev-3", Action: "os_check_updates", Status: "succeeded", CreatedAt: pgNow.Add(-30 * time.Minute)})
 	env.insertRaw(rawCommand{ID: "c2", DeviceID: "dev-3", Action: "os_check_updates", Status: "failed", CreatedAt: pgNow.Add(-time.Minute)})
 	env.Exec(`UPDATE commands SET step='refused_check_too_soon' WHERE id='c2'`)
@@ -490,7 +490,10 @@ func TestRecentUpdateCommands_PD_AC073_RunAndCheckFacts(t *testing.T) {
 	assert.Equal(t, UpdateRunFact{Mode: "selected", Status: "failed", Step: "refused_package_state_broken"}, *got["dev-2"].Run, "[AC-073] a refusal for a broken package state is not skipped")
 	assert.Nil(t, got["dev-2"].CheckAt)
 
-	assert.NotContains(t, got, "dev-3", "[AC-039] an old, a refused and a cancelled check do not count, and a run in progress is no finished run")
+	require.Contains(t, got, "dev-3", "[AC-039] a check whose agent-reported step says refused still counts: the limit must not rest on a step the agent writes")
+	assert.Nil(t, got["dev-3"].Run, "a run in progress is no finished run")
+	require.NotNil(t, got["dev-3"].CheckAt)
+	assert.True(t, got["dev-3"].CheckAt.Equal(pgNow.Add(-time.Minute)), "[AC-039] the old check and the cancelled one do not count; the refused-step one does")
 	assert.NotContains(t, got, "dev-4", "devices with neither fact are absent")
 }
 

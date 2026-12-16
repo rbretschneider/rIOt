@@ -209,22 +209,12 @@ func buildHost(now time.Time, in HostInput, opts Options, left *budget) Host {
 	}
 
 	report := stateIn.Report
-	var patchActions *models.PatchActionList
-	var allowPatching *bool
 	if report != nil {
 		host.PackageManager = report.PackageManager
 		host.Platform = report.Platform
 		host.ListsRefreshedAt = report.LastCheckTime
-		patchActions = report.PatchActions
-		allowPatching = report.AllowPatching
 	}
-	host.Actions = ComputeActions(ActionInput{
-		DeviceStatus:   in.Status,
-		PackageManager: host.PackageManager,
-		PatchActions:   patchActions,
-		AllowPatching:  allowPatching,
-		LastCheckAt:    in.LastCheckAt,
-	}, now)
+	host.Actions = ComputeActions(ActionInputFor(in), now)
 	host.RepairSuggested = repairSuggested(in.Run, host.PackageManager)
 
 	if state.Package != StateNotSupported && report != nil {
@@ -470,4 +460,18 @@ func packageIDWithPrefix(prefix, name string, seen map[string]int) string {
 		return fmt.Sprintf("%s%s#%d", prefix, name, n)
 	}
 	return prefix + name
+}
+
+// ActionInputFor is the one place that turns a host's stored facts into what
+// ComputeActions decides from. The fleet answer and the command endpoint both use
+// it, so what the page offers and what the endpoint accepts cannot differ
+// (PATCH-DASH-001 slice 6). A report without a time is no report.
+func ActionInputFor(in HostInput) ActionInput {
+	out := ActionInput{DeviceStatus: in.Status, LastCheckAt: in.LastCheckAt}
+	if in.UpdatesAt != nil && in.Updates != nil {
+		out.PackageManager = in.Updates.PackageManager
+		out.PatchActions = in.Updates.PatchActions
+		out.AllowPatching = in.Updates.AllowPatching
+	}
+	return out
 }

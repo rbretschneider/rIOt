@@ -7,24 +7,30 @@ import (
 	"github.com/DesyncTheThird/rIOt/internal/models"
 )
 
-// CheckInterval is the shortest gap between two Check now runs on one host
+// CheckInterval is the shortest gap between two Check now runs on one host; root
+// enforces the same number (maintenance.CheckInterval, tested equal)
 // (FR-046, DR-13).
 const CheckInterval = 10 * time.Minute
 
-// Refusal codes of the host-level rules (ADD 6.3). The request-level refusals
-// R8, R10, R17 and R6 depend on the request and are not decided here.
+// Refusal codes of the host-level rules (ADD 6.3). They are the models constants,
+// so the server, the agent and the dashboard cannot drift apart. The
+// request-level refusals R8, R10, R17 and R6 depend on the request and are not
+// decided here.
 const (
-	CodePatchingOff     = "refused_patching_off"   // R1
-	CodeAgentTooOld     = "refused_agent_too_old"  // R2
-	CodeHelperTooOld    = "refused_helper_too_old" // R3
-	CodeNotApt          = "refused_not_apt"        // R4
-	CodeOffline         = "refused_offline"        // R5
-	CodeCheckTooSoon    = "refused_check_too_soon" // R7
-	messagePatchingOff  = "Patching is turned off on this agent (commands.allow_patching: false)."
-	messageAgentTooOld  = "The agent must be updated to use this action."
-	messageHelperTooOld = "The maintenance helper on this host is too old. Re-run install.sh as root on this host."
-	messageNotApt       = "This action is only supported on apt hosts."
-	messageOffline      = "This host is offline."
+	CodePatchingOff  = models.RefusedPatchingOff  // R1
+	CodeAgentTooOld  = models.RefusedAgentTooOld  // R2
+	CodeHelperTooOld = models.RefusedHelperTooOld // R3
+	CodeNotApt       = models.RefusedNotApt       // R4
+	CodeOffline      = models.RefusedOffline      // R5
+	CodeCheckTooSoon = models.RefusedCheckTooSoon // R7
+)
+
+var (
+	messagePatchingOff  = models.RefusalMessage(models.RefusedPatchingOff, 0, nil)
+	messageAgentTooOld  = models.RefusalMessage(models.RefusedAgentTooOld, 0, nil)
+	messageHelperTooOld = models.RefusalMessage(models.RefusedHelperTooOld, 0, nil)
+	messageNotApt       = models.RefusalMessage(models.RefusedNotApt, 0, nil)
+	messageOffline      = models.RefusalMessage(models.RefusedOffline, 0, nil)
 )
 
 // Action is whether one new patch action may be started on a host right now,

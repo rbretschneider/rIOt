@@ -1342,7 +1342,7 @@ func (m *MockCommandRepo) OSUpdateCooldownActive(_ context.Context, deviceID str
 // RecentUpdateCommands mirrors the SQL: per device the newest finished os_update
 // that counts for "Repair package state" (a refused run of a new mode is skipped
 // unless the package state was broken) and the newest Check now created after
-// checkSince that was not refused, cancelled or expired.
+// checkSince that was not cancelled or expired (the step an agent reports is not read).
 func (m *MockCommandRepo) RecentUpdateCommands(_ context.Context, checkSince time.Time) (map[string]db.UpdateCommandFacts, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -1373,8 +1373,8 @@ func (m *MockCommandRepo) RecentUpdateCommands(_ context.Context, checkSince tim
 				mode = models.OSUpdateModeFull
 			}
 			facts.Run = &db.UpdateRunFact{Mode: mode, Status: c.Status, Step: c.Step}
-		case "os_check_updates":
-			if !c.CreatedAt.After(checkSince) || strings.HasPrefix(c.Step, "refused_") ||
+		case models.ActionOSCheckUpdates:
+			if !c.CreatedAt.After(checkSince) ||
 				models.CommandState(c.Status) == models.CommandCancelled || models.CommandState(c.Status) == models.CommandExpired {
 				continue
 			}

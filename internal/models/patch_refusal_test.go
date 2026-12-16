@@ -31,7 +31,6 @@ func TestRefusalMessage_PD_AC026_FrdTextsOfTheHostRefusals(t *testing.T) {
 		RefusedPatchingOff:  "Patching is turned off on this agent (commands.allow_patching: false).",
 		RefusedAgentTooOld:  "The agent must be updated to use this action.",
 		RefusedHelperTooOld: "The maintenance helper on this host is too old. Re-run install.sh as root on this host.",
-		RefusedNotApt:       "This action is only supported on apt hosts.",
 		RefusedOffline:      "This host is offline.",
 	}
 	for code, text := range want {
@@ -41,6 +40,9 @@ func TestRefusalMessage_PD_AC026_FrdTextsOfTheHostRefusals(t *testing.T) {
 		if !IsRefusalCode(code) {
 			t.Errorf("[AC-026] %s must be a known refusal code", code)
 		}
+	}
+	if got := RefusalMessage(RefusedNotApt, 0, nil); !strings.HasPrefix(got, "This action is only supported on") || !IsRefusalCode(RefusedNotApt) {
+		t.Errorf("[AC-026] R4 text: %q", got)
 	}
 }
 
