@@ -14,6 +14,9 @@ export interface Device {
   docker_auto_update_container_count: number
   auto_patch: boolean
   has_auto_update: boolean
+  /** Absent when not reported, or when the server predates DEVICE-OS-001. */
+  os_family?: 'linux' | 'windows' | 'macos'
+  os_name?: string
   hardware_profile?: HardwareProfile
   last_heartbeat?: string
   last_telemetry?: string
