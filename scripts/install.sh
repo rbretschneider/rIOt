@@ -972,6 +972,10 @@ EXTRA_POLICY_DIR=/etc/riot-maintenance
 EXTRA_POLICY=${EXTRA_POLICY_DIR}/extra-updaters.json
 EXTRA_DROPIN_DIR=/etc/systemd/system/riot-maintenance.service.d
 EXTRA_DROPIN=${EXTRA_DROPIN_DIR}/50-riot-extra-updaters.conf
+# The run limit setting (PATCH-DASH-001 AD-006): how many maintenance runs the
+# root helper admits per hour. It lives in the same root-owned directory as the
+# DietPi policy but is not an opt-in, so it is not part of extra_files_exist.
+RUN_LIMIT=${EXTRA_POLICY_DIR}/run-limit.json
 extra_files_exist() {
     [ -e "$EXTRA_POLICY" ] || [ -L "$EXTRA_POLICY" ] || [ -e "$EXTRA_DROPIN" ] || [ -L "$EXTRA_DROPIN" ]
 }
@@ -991,6 +995,21 @@ write_extra_policy() {
         printf '{"version":1,"extra_updaters":[]}\n' > "$STAGE/extra-updaters.json"
     fi
     atomic_install "$STAGE/extra-updaters.json" "$EXTRA_POLICY" 0644
+}
+# Creates the run limit setting with its default once, and never writes to an
+# existing one: not to change it, not to repair it, not to judge it. An edited
+# value stays byte for byte, and so does an invalid one; the helper treats an
+# invalid file as 6 runs per hour and `riot-agent doctor` names the fault, so
+# there is a single reader of this format and it is not this script.
+ensure_run_limit() {
+    if [ -e "$RUN_LIMIT" ] || [ -L "$RUN_LIMIT" ]; then
+        echo "==> Maintenance run limit: ${RUN_LIMIT} exists and is left unchanged; run riot-agent doctor to see the limit in force"
+        return 0
+    fi
+    prepare_extra_dir "$EXTRA_POLICY_DIR"
+    printf '{"version":1,"max_runs_per_hour":12}\n' > "$STAGE/run-limit.json"
+    atomic_install "$STAGE/run-limit.json" "$RUN_LIMIT" 0644
+    echo "==> Maintenance run limit: created ${RUN_LIMIT} (12 runs per hour; only root can change it, 6 to 24 are allowed)"
 }
 write_extra_dropin() {
     prepare_extra_dir "$EXTRA_DROPIN_DIR"
@@ -1049,6 +1068,9 @@ if [ "$OS" = linux ]; then
         command -v python3 >/dev/null 2>&1 || fail "Preinstalled Python3 is required for native package-lock-safe migration"
         secure_file "$(readlink -f "$(command -v python3)")"
         MAINT_SUPPORTED=true
+        # A link, a foreign owner or a writable run limit file stops the installer
+        # here, before the first change, as it does for the DietPi policy.
+        if [ -e "$RUN_LIMIT" ] || [ -L "$RUN_LIMIT" ]; then secure_file "$RUN_LIMIT"; fi
     fi
     # DietPi updates run inside the detached maintenance worker; without it
     # there is nothing to opt in to, so refuse before any change.
@@ -1460,6 +1482,10 @@ if [ "$OS" = linux ]; then
     atomic_install "$STAGE/$BINARY_NAME" "$RIOT_BIN" 0755
     atomic_install "$STAGE/riot-agent-apply-${SUFFIX}" "$RIOT_APPLY_BIN" 0755
     atomic_install "$STAGE/riot-maintenance-${SUFFIX}" "$MAINT_BIN" 0755
+    # The run limit setting: created once with its default, never touched again.
+    if [ "$MAINT_SUPPORTED" = true ]; then
+        ensure_run_limit
+    fi
     # DietPi opt-in, root side. Revocation empties the policy before any unit
     # change; an opt-in waits until the lengthened backstop is verified (below).
     EXTRA_MODE=none

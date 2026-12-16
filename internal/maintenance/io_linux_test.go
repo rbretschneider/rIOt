@@ -235,14 +235,19 @@ func TestRootHistory(t *testing.T) {
 			t.Fatal("root write escaped")
 		}
 	})
-	t.Run("[MAINT-RECOVERY AC-010] history capacity fails closed without deleting records", func(t *testing.T) {
+	// PATCH-DASH-001 slice 1 changed this test on purpose: the 32-record stop is
+	// replaced by rotation (AD-006), which never deletes a record of the last 60
+	// minutes. The runs here all happen at once. Twelve records may remain when a
+	// run starts, so the thirteenth run is admitted; the fourteenth finds only
+	// recent records and is refused, with nothing deleted.
+	t.Run("[MAINT-RECOVERY AC-010] history capacity fails closed without deleting a record of the last hour", func(t *testing.T) {
 		dir := trustedDir(t)
 		store, err := openStore(dir, os.Getegid())
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer store.Close()
-		for i := 0; i < MaxTerminalRecords; i++ {
+		for i := 0; i < HistoryQuietRecords+1; i++ {
 			rec := runningRecord()
 			rec.CommandID = generatedID(i)
 			if err = store.Begin(rec); err != nil {
@@ -261,7 +266,7 @@ func TestRootHistory(t *testing.T) {
 			t.Fatal(err)
 		}
 		entries, _ := os.ReadDir(dir)
-		if len(entries) != MaxTerminalRecords+1 {
+		if len(entries) != HistoryQuietRecords+2 {
 			t.Fatal("history removed", len(entries))
 		}
 	})
