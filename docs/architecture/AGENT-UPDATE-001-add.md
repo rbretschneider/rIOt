@@ -124,7 +124,7 @@ If `launcher.json` is unreadable it is renamed to `launcher.json.bad` (one copy)
 **Rationale.** Task Scheduler's "restart on failure" does not reliably react to a killed process; the minute trigger does not depend on the exit code. **Consequences.** After a launcher kill on Windows the agent is back within about one minute.
 
 ### AD-009: Folder checks
-**Decision.** Checked: program folder, launcher folder, the launcher, current and previous files, and every ancestor. Any error means unsafe. The result is the first offending path. It runs at launcher start (capability) and before every swap.
+**Decision.** Checked: program folder, launcher folder, the launcher, current and previous files, and every ancestor. Any error means unsafe. The result is the first offending path. It runs at launcher start (capability) and before every swap. A missing agent file is not unsafe: on a first install or a move it appears with the first swap, and its folder is checked in any case.
 
 | Rule | macOS | Windows |
 |---|---|---|

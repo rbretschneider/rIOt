@@ -9,13 +9,15 @@ import (
 )
 
 // requiredPaths must exist after an install; optionalPaths are checked when
-// they exist (AD-009, SEC-001, SEC-006).
+// they exist (AD-009, SEC-001, SEC-006). The agent is optional: on a first
+// install or a move it only appears with the first swap, and its folder is
+// checked in any case.
 func requiredPaths(l launchproto.Layout) []string {
-	return []string{l.RootDir, l.ProgramDir, l.LauncherPath, l.AgentPath, l.LauncherDir, l.LogDir, l.DataRoot}
+	return []string{l.RootDir, l.ProgramDir, l.LauncherPath, l.LauncherDir, l.LogDir, l.DataRoot}
 }
 
 func optionalPaths(l launchproto.Layout) []string {
-	p := []string{l.PreviousPath, l.IncomingPath, l.StagedDir, l.BackupDir, l.ConfigPath, filepath.Dir(l.ConfigPath)}
+	p := []string{l.AgentPath, l.PreviousPath, l.IncomingPath, l.StagedDir, l.BackupDir, l.ConfigPath, filepath.Dir(l.ConfigPath)}
 	if l.GOOS == "windows" {
 		// SEC-001: every direct entry of %ProgramData%\riot follows the strict rule.
 		if es, err := os.ReadDir(l.DataRoot); err == nil {
