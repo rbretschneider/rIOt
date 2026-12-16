@@ -1,0 +1,70 @@
+name: E2E self-update
+
+# AGENT-UPDATE-001. Runs the real riot-agent, riot-launcher and installer
+# scripts under launchd (macOS) and Task Scheduler (Windows) against a stub
+# server, with a test key pair made inside each job.
+#
+# Reusable: called by ci.yml (only when relevant paths changed) and by
+# release.yml (always). Security rules of the review (SEC-009):
+#   - read-only token, no secrets, no `secrets: inherit`
+#   - checkout without persisted credentials
+#   - GitHub-hosted runners only
+#   - the test key never leaves the job and nothing built here is published
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    name: e2e ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macos
+            os: macos-latest
+          - name: windows
+            os: windows-latest
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          # No restored build cache: every binary is built in this job.
+          cache: false
+
+      - name: Fixture and guard unit tests
+        shell: bash
+        run: |
+          go test -count=1 ./test/...
+          go test -count=1 -run InstallSelfUpdate ./scripts/
+
+      - name: Cross-build check of the launcher and the end-to-end tests
+        shell: bash
+        run: |
+          go build ./cmd/riot-agent ./cmd/riot-launcher
+          go vet -tags e2e_selfupdate ./test/...
+
+      - name: End-to-end tests
+        shell: bash
+        env:
+          RIOT_E2E_INSTALL: "1"
+        # The tests print their progress and, on failure, the launcher and
+        # agent logs and the state files.
+        run: go test -tags e2e_selfupdate -count=1 -timeout 40m -v ./test/e2e/selfupdate/ 2>&1 | tee e2e.log
+
+      - name: Assert that the scenarios really ran
+        if: success()
+        shell: bash
+        run: |
+          # A guard refusal prints SKIP and exits 0; that must never pass here.
+          if grep -q '^SKIP' e2e.log; then echo "::error::the end-to-end tests were skipped"; exit 1; fi
+          grep -q -- '--- PASS: TestSelfUpdate ' e2e.log || { echo "::error::TestSelfUpdate did not pass"; exit 1; }

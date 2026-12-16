@@ -173,3 +173,91 @@ jobs:
           go-version: "1.24"
       - name: Vet
         run: go vet ./...
+
+  # AGENT-UPDATE-001: the cross-platform packages of the self-update story run
+  # their own tests and vet on the two systems they are built for. The package
+  # list is explicit, so a new Linux-only package cannot break these jobs.
+  test-cross-platform:
+    name: test-cross-platform (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+      - name: Vet
+        shell: bash
+        run: |
+          go vet ./internal/launcher/... ./internal/launchproto/... ./internal/trustpath/... ./internal/startentry/... ./internal/releasekey/... ./cmd/riot-launcher/... ./test/...
+          go vet -tags e2e_selfupdate ./test/...
+      - name: Test launcher, protocol, folder checks, start entries, release key
+        shell: bash
+        run: go test -count=1 ./internal/launcher/... ./internal/launchproto/... ./internal/trustpath/... ./internal/startentry/... ./internal/releasekey/... ./test/e2e/guard/... ./test/e2e/stubserver/...
+      - name: Installer script tests
+        shell: bash
+        run: go test -count=1 -run 'InstallSelfUpdate|SelfUpdateDocs|MaintenanceReleaseChecksums' ./scripts/
+      - name: Test the agent
+        # Passes on Windows. On macOS it has not been proven yet, so a failure
+        # is reported but does not block until the first green run.
+        continue-on-error: ${{ matrix.os == 'macos-latest' }}
+        shell: bash
+        run: go test -count=1 ./internal/agent/...
+
+  # Decides whether the end-to-end self-update tests are needed: only when files
+  # that can change their outcome changed in the pull request.
+  e2e-changes:
+    runs-on: ubuntu-latest
+    outputs:
+      relevant: ${{ steps.diff.outputs.relevant }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: diff
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git diff --name-only "origin/${BASE_REF}...HEAD" > changed.txt
+          echo "changed files:"; cat changed.txt
+          if grep -Eq '^(cmd/riot-agent/|cmd/riot-launcher/|internal/agent/|internal/launcher/|internal/launchproto/|internal/trustpath/|internal/startentry/|internal/releasekey/|scripts/install-macos\.sh$|scripts/install-windows\.ps1$|scripts/stamp-installers\.sh$|test/e2e/|\.github/workflows/|go\.mod$)' changed.txt; then
+            echo "relevant=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "relevant=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  e2e:
+    needs: e2e-changes
+    if: needs.e2e-changes.outputs.relevant == 'true'
+    uses: ./.github/workflows/e2e-selfupdate.yml
+    permissions:
+      contents: read
+
+  # One check that is always present. It passes when the end-to-end tests
+  # passed or were not needed. Make THIS the required check on main: the
+  # matrix jobs inside `e2e` do not exist when the tests are skipped.
+  e2e-selfupdate:
+    needs: [e2e-changes, e2e]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Decide
+        env:
+          CHANGES: ${{ needs.e2e-changes.result }}
+          RELEVANT: ${{ needs.e2e-changes.outputs.relevant }}
+          E2E: ${{ needs.e2e.result }}
+        run: |
+          echo "e2e-changes=$CHANGES relevant=$RELEVANT e2e=$E2E"
+          [ "$CHANGES" = "success" ] || { echo "::error::could not decide whether the end-to-end tests are needed"; exit 1; }
+          if [ "$RELEVANT" = "true" ]; then
+            [ "$E2E" = "success" ] || { echo "::error::the end-to-end tests did not pass ($E2E)"; exit 1; }
+          else
+            [ "$E2E" = "skipped" ] || { echo "::error::unexpected result of an unneeded run ($E2E)"; exit 1; }
+          fi
