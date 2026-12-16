@@ -862,8 +862,10 @@ func TestPostRefreshV2_DR_AC025_OutputAndSummaryBounds(t *testing.T) {
 	if !rec.OutputTruncated || !strings.Contains(rec.Output, "[output truncated; see system journal]") {
 		t.Errorf("[AC-025] output must carry the truncation flag and marker")
 	}
-	if !strings.HasSuffix(rec.Output, "ENDTAIL\n") {
-		t.Errorf("[AC-025] output must end with the [post_refresh] content, ends %q", rec.Output[len(rec.Output)-40:])
+	// A failed post-run refresh also leaves the AD-007 line, always last
+	// (PATCH-DASH-001 AC-067); the [post_refresh] content comes right before it.
+	if !strings.HasSuffix(rec.Output, "ENDTAIL\n"+listAgeNotReset) {
+		t.Errorf("[AC-025] output must end with the [post_refresh] content and the list-age line, ends %q", rec.Output[len(rec.Output)-80:])
 	}
 	if len(rec.Summary) > 4096 {
 		t.Errorf("[AC-025] summary is %d bytes, over 4096", len(rec.Summary))
