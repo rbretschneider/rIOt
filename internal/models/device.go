@@ -29,6 +29,14 @@ type Device struct {
 	OSFamily        string            `json:"os_family,omitempty"`
 	OSName          string            `json:"os_name,omitempty"`
 	HardwareProfile *HardwareProfile  `json:"hardware_profile,omitempty"`
+	// SelfUpdate and SelfUpdateReason are the capability the agent reported at
+	// registration (AGENT-UPDATE-001 AD-012); they are not sent to clients.
+	SelfUpdate       string `json:"-"`
+	SelfUpdateReason string `json:"-"`
+	// ManualUpdate and ManualUpdateReason are computed from them and OSFamily by
+	// ComputeManualUpdate wherever a device row is read.
+	ManualUpdate       bool   `json:"manual_update"`
+	ManualUpdateReason string `json:"manual_update_reason"`
 	LastHeartbeat   *time.Time        `json:"last_heartbeat,omitempty"`
 	LastTelemetry   *time.Time        `json:"last_telemetry,omitempty"`
 	CreatedAt       time.Time         `json:"created_at"`
