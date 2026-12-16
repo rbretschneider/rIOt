@@ -5,7 +5,7 @@ package maintenance
 import "testing"
 
 func TestUnwired_PD_S8_OldCommandCheckRefusesEveryNewCommand(t *testing.T) {
-	plan := planArgv{Tokens: []string{"aa", "bb:i386"}, ListFiles: []string{"/var/lib/apt/lists/x_Packages.lz4"}, MarkTokens: []string{"aa"}}
+	plan := planArgv{Tokens: []string{"aa", "bb:i386"}, Confirmed: true, Installed: true, ListFiles: []string{"/var/lib/apt/lists/x_Packages.lz4"}, MarkTokens: []string{"aa"}}
 	inst, _ := installCommand(plan.Tokens)
 	proof, _ := proofCommand(plan.Tokens)
 	dl, _ := downloadCommand(plan.Tokens)

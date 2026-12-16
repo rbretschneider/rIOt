@@ -24,6 +24,7 @@ var planLibraryFiles = []string{
 	"aptplan.go", "aptstate.go", "families.go", "aptindex.go", "planargv.go",
 	"aptlock_linux.go", "aptlock_other.go", "reader_linux.go", "reader_other.go",
 	"dpkgjournal_linux.go", "dpkgjournal_other.go",
+	"aptconfig.go", "pins.go", "section.go", "section_linux.go", "section_other.go",
 }
 
 func libraryNames(t *testing.T) map[string]string {

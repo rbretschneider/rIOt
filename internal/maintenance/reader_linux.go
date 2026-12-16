@@ -152,14 +152,23 @@ func readAutoMarks(native string) (*autoMarks, error) {
 }
 
 func readAutoMarksAt(path, native string) (*autoMarks, error) {
+	text, err := readExtendedStatesTextAt(path)
+	if err != nil {
+		return nil, err
+	}
+	return parseExtendedStates(text, native)
+}
+
+// readExtendedStatesTextAt is the text of the marks file; a missing file is "".
+func readExtendedStatesTextAt(path string) (string, error) {
 	data, err := readSafeMode(path, MaxExtendedStatesBytes, 0, -1, 0644)
 	if errors.Is(err, os.ErrNotExist) {
-		return parseExtendedStates("", native)
+		return "", nil
 	}
 	if err != nil {
-		return nil, refuse(PlanRefusePlanUnverified, "extended_states cannot be read: %v", err)
+		return "", refuse(PlanRefusePlanUnverified, "extended_states cannot be read: %v", err)
 	}
-	return parseExtendedStates(string(data), native)
+	return string(data), nil
 }
 
 // readOSRelease reads /etc/os-release, which is usually a link to
@@ -170,14 +179,24 @@ func readOSRelease() (osRelease, error) {
 }
 
 func readOSReleaseAt(path, fallback string) (osRelease, error) {
+	text, err := readOSReleaseTextAt(path, fallback)
+	if err != nil {
+		return osRelease{}, err
+	}
+	return parseOSRelease(text)
+}
+
+// readOSReleaseTextAt is the text of os-release; the fallback is read only when
+// the file is missing or is the usual link (S8-12).
+func readOSReleaseTextAt(path, fallback string) (string, error) {
 	data, err := readSafeMode(path, MaxOSReleaseBytes, 0, -1, 0644)
 	if err != nil && osReleaseMayFallBack(path, err) {
 		data, err = readSafeMode(fallback, MaxOSReleaseBytes, 0, -1, 0644)
 	}
 	if err != nil {
-		return osRelease{}, r13("os-release cannot be read: %v", err)
+		return "", r13("os-release cannot be read: %v", err)
 	}
-	return parseOSRelease(string(data))
+	return string(data), nil
 }
 
 // osReleaseLinkTarget is what Debian, Ubuntu and Raspberry Pi OS link

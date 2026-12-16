@@ -107,7 +107,7 @@ func TestPlanArgv_PD_AC060_CatFileOnlyForListFiles(t *testing.T) {
 }
 
 func TestPlanArgv_PD_AC060_CommandAllowedIsEqualityWithTheRebuiltList(t *testing.T) {
-	plan := planArgv{Tokens: []string{"aa", "bb:i386"}, ListFiles: []string{"/var/lib/apt/lists/x_Packages.lz4"}, MarkTokens: []string{"aa"}}
+	plan := planArgv{Tokens: []string{"aa", "bb:i386"}, Confirmed: true, Installed: true, ListFiles: []string{"/var/lib/apt/lists/x_Packages.lz4"}, MarkTokens: []string{"aa"}}
 	inst, _ := installCommand(plan.Tokens)
 	proof, _ := proofCommand(plan.Tokens)
 	dl, _ := downloadCommand(plan.Tokens)
@@ -177,5 +177,42 @@ func TestArchive_PD_AC033_UbuntuRowIgnoresCodenameWhenItNamesASuite(t *testing.T
 	t3.Codename = "trixie"
 	if d.matches(t3) {
 		t.Error("[AC-033] the Debian row needs the -security codename")
+	}
+}
+
+// Download and install are allowed only for a confirmed plan, and apt-mark only
+// after the install ran (C28): an unconfirmed target can only be simulated.
+// Covers AC-060
+func TestPlanArgv_PD_AC060_DownloadInstallAndMarksNeedTheirStep(t *testing.T) {
+	tokens := []string{"aa", "bb:i386"}
+	proof, _ := proofCommand(tokens)
+	dl, _ := downloadCommand(tokens)
+	inst, _ := installCommand(tokens)
+	mark, _ := markAutoCommand([]string{"aa"})
+	for name, tc := range map[string]struct {
+		plan  planArgv
+		allow []planCommand
+		deny  []planCommand
+	}{
+		"nothing known":       {planArgv{}, nil, []planCommand{proof, dl, inst, mark}},
+		"tokens, unconfirmed": {planArgv{Tokens: tokens, MarkTokens: []string{"aa"}}, []planCommand{proof}, []planCommand{dl, inst, mark}},
+		"confirmed":           {planArgv{Tokens: tokens, Confirmed: true, MarkTokens: []string{"aa"}}, []planCommand{proof, dl, inst}, []planCommand{mark}},
+		"installed":           {planArgv{Tokens: tokens, Confirmed: true, Installed: true, MarkTokens: []string{"aa"}}, []planCommand{proof, dl, inst, mark}, nil},
+	} {
+		for _, c := range tc.allow {
+			if !planCommandAllowed(tc.plan, c.Path, c.Args) {
+				t.Errorf("[AC-060] %s: %s was refused", name, argvJoin(c))
+			}
+		}
+		for _, c := range tc.deny {
+			if planCommandAllowed(tc.plan, c.Path, c.Args) {
+				t.Errorf("[AC-060] %s: %s was allowed", name, argvJoin(c))
+			}
+		}
+	}
+	for _, c := range []planCommand{aptConfigCommand(), noPinsPlanCommand()} {
+		if !planCommandAllowed(planArgv{}, c.Path, c.Args) {
+			t.Errorf("[AC-060] the fixed command %s was refused", argvJoin(c))
+		}
 	}
 }

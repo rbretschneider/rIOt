@@ -56,7 +56,7 @@ func TestPlanArgv_PD_AC060_QA_EveryListIsPinnedLiterally(t *testing.T) {
 		if c.got.Path != c.path || strings.Join(c.got.Args, "\x00") != strings.Join(c.args, "\x00") {
 			t.Errorf("[AC-060] %s: %s %q, want %s %q", c.name, c.got.Path, c.got.Args, c.path, c.args)
 		}
-		if !planCommandAllowed(planArgv{Tokens: toks, MarkTokens: toks, ListFiles: []string{"/var/lib/apt/lists/a_Packages"}}, c.got.Path, c.got.Args) {
+		if !planCommandAllowed(planArgv{Tokens: toks, Confirmed: true, Installed: true, MarkTokens: toks, ListFiles: []string{"/var/lib/apt/lists/a_Packages"}}, c.got.Path, c.got.Args) {
 			t.Errorf("[AC-060] %s is not allowed by its own plan", c.name)
 		}
 	}

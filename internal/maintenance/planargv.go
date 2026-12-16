@@ -27,6 +27,7 @@ const (
 	dpkgPath      = "/usr/bin/dpkg"
 	dpkgQueryPath = "/usr/bin/dpkg-query"
 	aptHelperPath = "/usr/lib/apt/apt-helper"
+	aptConfigPath = "/usr/bin/apt-config"
 )
 
 // planCommand is a program path and its complete argument list.
@@ -187,6 +188,20 @@ func stateQueryCommand() planCommand {
 // auditCommand is `dpkg --audit`; the existing CommandAllowed knows it as well.
 func auditCommand() planCommand { return planCommand{Path: dpkgPath, Args: []string{"--audit"}} }
 
+// aptConfigCommand prints apt's configuration for the directory rule (C34).
+func aptConfigCommand() planCommand {
+	return planCommand{Path: aptConfigPath, Args: []string{"dump"}}
+}
+
+// noPinsPlanCommand is the plan of F with every pin switched off: evidence 3 of the
+// pin rule (AD-013). The three options give an empty preferences file, an empty
+// preferences directory and no default release.
+func noPinsPlanCommand() planCommand {
+	args := append([]string{"-s"}, hardenedOptions()...)
+	args = append(args, "-o", "Dir::Etc::preferences=/dev/null", "-o", "Dir::Etc::preferencesparts=/dev/null", "-o", "APT::Default-Release=", "dist-upgrade")
+	return planCommand{Path: aptGetPath, Args: args}
+}
+
 // nativeArchCommand prints the native architecture.
 func nativeArchCommand() planCommand {
 	return planCommand{Path: dpkgPath, Args: []string{"--print-architecture"}}
@@ -196,7 +211,12 @@ func nativeArchCommand() planCommand {
 // the lists files of the counted and dropped indexes, and the tokens whose
 // automatic mark is put back.
 type planArgv struct {
-	Tokens     []string
+	// Tokens are the tokens of T. They allow the simulation P; download and install
+	// only once Confirmed is set, which the section does after P equalled T.
+	Tokens    []string
+	Confirmed bool
+	// Installed is set when the install ran; only then may marks be put back.
+	Installed  bool
 	ListFiles  []string
 	MarkTokens []string
 }
@@ -216,20 +236,26 @@ func planCommandAllowed(plan planArgv, path string, args []string) bool {
 func (p planArgv) allCommands() []planCommand {
 	cmds := []planCommand{
 		StrictRefreshCommand(), fullPlanCommand(), indexTargetsCommand(), checkCommand(),
-		stateQueryCommand(), auditCommand(), nativeArchCommand(),
+		stateQueryCommand(), auditCommand(), nativeArchCommand(), aptConfigCommand(), noPinsPlanCommand(),
 	}
 	for _, f := range p.ListFiles {
 		if c, err := catFileCommand(f); err == nil {
 			cmds = append(cmds, c)
 		}
 	}
-	for _, build := range []func([]string) (planCommand, error){proofCommand, downloadCommand, installCommand} {
+	builders := []func([]string) (planCommand, error){proofCommand}
+	if p.Confirmed {
+		builders = append(builders, downloadCommand, installCommand)
+	}
+	for _, build := range builders {
 		if c, err := build(p.Tokens); err == nil {
 			cmds = append(cmds, c)
 		}
 	}
-	if c, err := markAutoCommand(p.MarkTokens); err == nil {
-		cmds = append(cmds, c)
+	if p.Installed {
+		if c, err := markAutoCommand(p.MarkTokens); err == nil {
+			cmds = append(cmds, c)
+		}
 	}
 	return cmds
 }
