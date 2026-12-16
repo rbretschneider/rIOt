@@ -110,7 +110,7 @@ func TestApt_PD_AC075_NoPinsOptionsSwitchOffEveryPin(t *testing.T) {
 
 func targetsOf(t *testing.T, s *Section, fp *FullPlan, names []string) (*Target, error) {
 	t.Helper()
-	return s.TargetSelected(fp, names)
+	return s.TargetSelected(context.Background(), fp, names)
 }
 
 // A pinned member of a family blocks Patch selected, and the refusal says "pinned".
@@ -156,7 +156,7 @@ func TestApt_PD_AC075_PinnedMemberSecurityOnly(t *testing.T) {
 			if err != nil {
 				t.Fatalf("ReadSecurityLists: %v", err)
 			}
-			tg, err := s.TargetSecurity(sl)
+			tg, err := s.TargetSecurity(context.Background(), sl)
 			if err != nil {
 				t.Fatalf("TargetSecurity: %v", err)
 			}
@@ -217,7 +217,7 @@ func TestApt_PD_AC080_SectionRunsAgainstRealApt(t *testing.T) {
 		t.Fatalf("EarlyCheck: %v", err)
 	}
 	s, fp := w.sectionPlan(t)
-	tg, err := s.TargetSelected(fp, []string{"plain-b"})
+	tg, err := s.TargetSelected(ctx, fp, []string{"plain-b"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +262,7 @@ func TestApt_PD_AC033_SectionSecurityOnly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadSecurityLists: %v", err)
 	}
-	tg, err := s.TargetSecurity(sl)
+	tg, err := s.TargetSecurity(ctx, sl)
 	if err != nil {
 		t.Fatal(err)
 	}

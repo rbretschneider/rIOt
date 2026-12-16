@@ -160,6 +160,11 @@ type Section struct {
 
 	argv      planArgv
 	installed bool // Install ran once
+
+	// The plan without pins runs at most once per section, whichever target step asks.
+	noPinsRan  bool
+	noPinsPlan *simPlan
+	noPinsErr  error
 	budget    *listBudget
 
 	checked *CheckedState
@@ -552,7 +557,7 @@ func (l *SecurityLists) Sources() string {
 }
 
 // pins builds the pin oracle of one target step (AD-013).
-func (s *Section) pins(cs *CheckedState, counted, dropped *indexOffers) pinOracle {
+func (s *Section) pins(ctx context.Context, cs *CheckedState, counted, dropped *indexOffers) pinOracle {
 	return &pinEvidence{
 		state:   cs.state,
 		cmp:     s.cfg.Compare,
@@ -563,11 +568,16 @@ func (s *Section) pins(cs *CheckedState, counted, dropped *indexOffers) pinOracl
 			if cs.config.DefaultReleaseScoped || !cs.pins.Known {
 				return nil, refuse(PlanRefusePlanUnverified, "the pins of this host cannot be switched off for a plan")
 			}
-			out, err := ranOK(s.run(context.Background(), noPinsPlanCommand(), CommandLimits{Timeout: limitNoPins, Grace: planGraceQuick}, nil))
-			if err != nil {
-				return nil, err
+			if !s.noPinsRan {
+				s.noPinsRan = true
+				out, err := ranOK(s.run(ctx, noPinsPlanCommand(), CommandLimits{Timeout: limitNoPins, Grace: planGraceQuick}, nil))
+				if err != nil {
+					s.noPinsErr = err
+				} else {
+					s.noPinsPlan, s.noPinsErr = parseFullPlan(out)
+				}
 			}
-			return parseFullPlan(out)
+			return s.noPinsPlan, s.noPinsErr
 		},
 	}
 }
@@ -579,7 +589,7 @@ func (s *Section) targetInput(fp *FullPlan, pins pinOracle) targetInput {
 // TargetSelected builds T for Patch selected from the names of the request (R8 to
 // R10, R16, R17). The names are only compared with the state and F; the tokens
 // come from apt.
-func (s *Section) TargetSelected(fp *FullPlan, names []string) (*Target, error) {
+func (s *Section) TargetSelected(ctx context.Context, fp *FullPlan, names []string) (*Target, error) {
 	if fp == nil {
 		return nil, s.own(nil)
 	}
@@ -589,7 +599,7 @@ func (s *Section) TargetSelected(fp *FullPlan, names []string) (*Target, error) 
 	if err := checkSelectionEarly(fp.cs.state, s.cfg.Classify, names); err != nil {
 		return nil, err
 	}
-	t, err := selectedTarget(s.targetInput(fp, s.pins(fp.cs, nil, nil)), names)
+	t, err := selectedTarget(s.targetInput(fp, s.pins(ctx, fp.cs, nil, nil)), names)
 	if err != nil {
 		return nil, err
 	}
@@ -597,7 +607,7 @@ func (s *Section) TargetSelected(fp *FullPlan, names []string) (*Target, error) 
 }
 
 // TargetSecurity builds T for Security only from the lists (R13, R16, R17).
-func (s *Section) TargetSecurity(sl *SecurityLists) (*Target, error) {
+func (s *Section) TargetSecurity(ctx context.Context, sl *SecurityLists) (*Target, error) {
 	if sl == nil {
 		return nil, s.own(nil)
 	}
@@ -605,7 +615,7 @@ func (s *Section) TargetSecurity(sl *SecurityLists) (*Target, error) {
 		return nil, err
 	}
 	t, err := securityTarget(securityInput{
-		targetInput: s.targetInput(sl.fp, s.pins(sl.fp.cs, sl.counted, sl.dropped)),
+		targetInput: s.targetInput(sl.fp, s.pins(ctx, sl.fp.cs, sl.counted, sl.dropped)),
 		Selection:   sl.selection, Counted: sl.counted, Dropped: sl.dropped,
 	})
 	if err != nil {

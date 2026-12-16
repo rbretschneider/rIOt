@@ -177,7 +177,7 @@ func runToTarget(t *testing.T, h *scriptHost, cfg SectionConfig) (*Section, *Tar
 	if err != nil {
 		t.Fatalf("PlanFull: %v", err)
 	}
-	tg, err := s.TargetSelected(fp, []string{"foo"})
+	tg, err := s.TargetSelected(context.Background(), fp, []string{"foo"})
 	if err != nil {
 		t.Fatalf("TargetSelected: %v", err)
 	}
@@ -232,10 +232,22 @@ func TestSection_PD_AC080_RunThroughAllSteps(t *testing.T) {
 		t.Errorf("[AC-080] a second Close: %v", err)
 	}
 	// Order: the directory rule first, then the plan, proof, download, install.
-	wantOrder := []planCommand{aptConfigCommand(), fullPlanCommand()}
-	for i, c := range wantOrder {
-		if h.ran[i] != c.Path+" "+strings.Join(c.Args, " ") {
-			t.Errorf("[AC-080] command %d = %s, want %s", i, h.ran[i], argvJoin(c))
+	index := func(c planCommand) int {
+		for i, r := range h.ran {
+			if r == argvJoin(c) {
+				return i
+			}
+		}
+		return -1
+	}
+	proof, _ := proofCommand([]string{"foo"})
+	chain := []planCommand{aptConfigCommand(), stateQueryCommand(), auditCommand(), fullPlanCommand(), proof, downloadOf(t, "foo"), installOf(t, "foo"), checkCommand()}
+	last := -1
+	for _, c := range chain {
+		if i := index(c); i <= last {
+			t.Errorf("[AC-080] %s ran at %d, after the step before it at %d", argvJoin(c), i, last)
+		} else {
+			last = i
 		}
 	}
 }
@@ -248,7 +260,7 @@ func TestSection_PD_AC080_NoExportedWayToAnInstall(t *testing.T) {
 	// build.
 	fset := token.NewFileSet()
 	var takers []string
-	for _, path := range goFilesOf(t, ".") {
+	for _, path := range planLibraryFiles {
 		f, err := parser.ParseFile(fset, path, nil, 0)
 		if err != nil {
 			t.Fatal(err)
@@ -389,13 +401,13 @@ func TestSection_PD_AC080_RemovalAndUnfinishedStopBothTargets(t *testing.T) {
 	if RefusalCode(err) != PlanRefuseRemovalDowngrade || fp != nil {
 		t.Fatalf("[AC-047] PlanFull = %v, %v, want R12 and no plan", fp, err)
 	}
-	if _, err := s.TargetSelected(fp, []string{"foo"}); RefusalCode(err) != PlanRefusePlanUnverified {
+	if _, err := s.TargetSelected(ctx, fp, []string{"foo"}); RefusalCode(err) != PlanRefusePlanUnverified {
 		t.Errorf("[AC-080] TargetSelected without a plan: %v, want R16", err)
 	}
 	if _, err := s.ReadSecurityLists(ctx, fp); RefusalCode(err) != PlanRefusePlanUnverified {
 		t.Errorf("[AC-080] ReadSecurityLists without a plan: %v, want R16", err)
 	}
-	if _, err := s.TargetSecurity(nil); RefusalCode(err) != PlanRefusePlanUnverified {
+	if _, err := s.TargetSecurity(ctx, nil); RefusalCode(err) != PlanRefusePlanUnverified {
 		t.Errorf("[AC-080] TargetSecurity without lists: %v, want R16", err)
 	}
 	_ = s.Close()
@@ -468,9 +480,9 @@ func TestSection_PD_AC080_ForeignOrEmptyStepIsRefused(t *testing.T) {
 		"RestoreMarks empty":      func() error { _, err := s.RestoreMarks(ctx, &InstallAttempt{}); return err },
 		"PlanFull nil":            func() error { _, err := s.PlanFull(ctx, nil); return err },
 		"PlanFull empty":          func() error { _, err := s.PlanFull(ctx, &CheckedState{}); return err },
-		"TargetSelected nil":      func() error { _, err := s.TargetSelected(nil, []string{"foo"}); return err },
-		"TargetSelected empty":    func() error { _, err := s.TargetSelected(&FullPlan{}, []string{"foo"}); return err },
-		"TargetSecurity empty":    func() error { _, err := s.TargetSecurity(&SecurityLists{}); return err },
+		"TargetSelected nil":      func() error { _, err := s.TargetSelected(ctx, nil, []string{"foo"}); return err },
+		"TargetSelected empty":    func() error { _, err := s.TargetSelected(ctx, &FullPlan{}, []string{"foo"}); return err },
+		"TargetSecurity empty":    func() error { _, err := s.TargetSecurity(ctx, &SecurityLists{}); return err },
 		"ReadSecurityLists empty": func() error { _, err := s.ReadSecurityLists(ctx, &FullPlan{}); return err },
 		"Download of a Target": func() error {
 			_, err := s.Download(ctx, &ConfirmedTarget{sec: s, target: tg})
@@ -788,5 +800,79 @@ func TestSection_PD_AC080_EveryRunnerIsPrivate(t *testing.T) {
 				t.Errorf("[AC-080] %s declares exported %s", filepath.Base(path), fd.Name.Name)
 			}
 		}
+	}
+}
+
+// Covers AC-075
+func TestSection_PD_AC075_PlanWithoutPinsRunsAtMostOncePerSection(t *testing.T) {
+	ctx := context.Background()
+	h, cfg := secWorld(t)
+	h.pins = PinFacts{Known: true, Any: true}
+	h.fallback = nil
+	h.set(stateQueryCommand(), PlanOutput{Stdout: "grub-fix\tamd64\t1\tinstall\tinstalled\nshim-fix\tamd64\t1\tinstall\tinstalled\n"})
+	moveGrub := "Inst grub-fix [1] (2 Debian:stable [amd64])\nConf grub-fix (2 Debian:stable [amd64])\n"
+	h.set(fullPlanCommand(), PlanOutput{Stdout: "1 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n" + moveGrub})
+	h.set(noPinsPlanCommand(), PlanOutput{Stdout: "2 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n" + moveGrub +
+		"Inst shim-fix [1] (2 Debian:stable [amd64])\nConf shim-fix (2 Debian:stable [amd64])\n"})
+	s, err := OpenSection(ctx, h, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	cs, err := s.ReadState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fp, err := s.PlanFull(ctx, cs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		_, err := s.TargetSelected(ctx, fp, []string{"grub-fix"})
+		r := wantRefusal(t, err, PlanRefuseIncompleteFamily)
+		if len(r.Groups) == 0 || r.Groups[0].Reason != GroupPinned || !hasString(r.Groups[0].Names, "shim-fix") {
+			t.Errorf("[AC-075] groups %+v, want shim-fix pinned", r.Groups)
+		}
+	}
+	runs := 0
+	for _, r := range h.ran {
+		if r == argvJoin(noPinsPlanCommand()) {
+			runs++
+		}
+	}
+	if runs != 1 {
+		t.Errorf("[AC-075] the plan without pins ran %d times in one section, want once", runs)
+	}
+}
+
+// Covers AC-075
+func TestSection_PD_AC075_NoPinsOnTheHostNeedsNoExtraPlan(t *testing.T) {
+	ctx := context.Background()
+	h, cfg := secWorld(t)
+	h.fallback = nil
+	h.set(stateQueryCommand(), PlanOutput{Stdout: "grub-fix\tamd64\t1\tinstall\tinstalled\nshim-fix\tamd64\t1\tinstall\tinstalled\n"})
+	moveGrub := "Inst grub-fix [1] (2 Debian:stable [amd64])\nConf grub-fix (2 Debian:stable [amd64])\n"
+	h.set(fullPlanCommand(), PlanOutput{Stdout: "1 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n" + moveGrub})
+	s, err := OpenSection(ctx, h, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	cs, _ := s.ReadState(ctx)
+	fp, err := s.PlanFull(ctx, cs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// shim-fix is current, nothing pins it: the family is complete with grub-fix alone.
+	if tg, err := s.TargetSelected(ctx, fp, []string{"grub-fix"}); err != nil || len(tg.Tokens()) != 1 {
+		t.Errorf("[AC-075] host without pins: %v, %v", tg, err)
+	}
+	if h.did(noPinsPlanCommand()) {
+		t.Errorf("[AC-075] the plan without pins ran on a host that has no pin")
+	}
+	// An unreadable preferences directory: not known, so the family is incomplete.
+	h.pins = PinFacts{}
+	if _, err := s.TargetSelected(ctx, fp, []string{"grub-fix"}); RefusalCode(err) != PlanRefuseIncompleteFamily {
+		t.Errorf("[AC-075] unreadable preferences: %v, want R17", err)
 	}
 }

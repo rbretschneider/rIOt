@@ -284,7 +284,7 @@ func TestApt_PD_AC061_ForeignCacheParentIsNeverOpened(t *testing.T) {
 					t.Fatalf("EarlyCheck: %v", err)
 				}
 				s, fp := w.sectionPlan(t)
-				tg, err := s.TargetSelected(fp, []string{"plain-b"})
+				tg, err := s.TargetSelected(ctx, fp, []string{"plain-b"})
 				if err != nil {
 					t.Fatal(err)
 				}
