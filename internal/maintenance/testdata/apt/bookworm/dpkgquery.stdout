@@ -1,0 +1,17 @@
+apt	amd64	2.6.2	install	installed
+arch-chg	amd64	1	install	installed
+auto-f	all	1	install	installed
+both-d	all	1	install	installed
+dep-user	all	1	install	installed
+dpkg	amd64	1.21.23	install	installed
+gone-pkg	all	1	install	installed
+held-e	all	1	install	installed
+libc6	amd64	2.36-9+deb12u14	install	installed
+ms	amd64	1	install	installed
+ms	i386	1	install	installed
+plain-b	all	1	install	installed
+rm-old	all	1	install	installed
+sec-a	all	1	install	installed
+zfs-dkms	all	1	install	installed
+zfsutils-linux	all	1	install	installed
+zz-user	all	1	install	installed
