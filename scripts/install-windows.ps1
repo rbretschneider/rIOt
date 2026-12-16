@@ -477,13 +477,13 @@ function Stop-Entry {
         [void](Invoke-Native $script:Schtasks @('/End', '/TN', $script:TaskName) 60)
     }
     for ($i = 0; $i -lt 45; $i++) {
-        if ((Get-RiotProcesses).Count -eq 0) { return $true }
+        if (@(Get-RiotProcesses).Count -eq 0) { return $true }
         if ($i -eq 30) {
             foreach ($p in (Get-RiotProcesses)) { try { $p.Kill() } catch { } }
         }
         Start-Sleep -Seconds 1
     }
-    return ((Get-RiotProcesses).Count -eq 0)
+    return (@(Get-RiotProcesses).Count -eq 0)
 }
 
 function Start-Entry {

@@ -713,3 +713,15 @@ func TestInstallSelfUpdate_QA_DoNotCloseNoticeAndOverallLimit(t *testing.T) {
 		t.Error("macOS: the overall limit must be checked before the change")
 	}
 }
+
+// In strict mode a function that returns no item or one item has no Count.
+// The result must be wrapped in @() first (found by the Windows e2e job).
+func TestInstallSelfUpdate_WindowsCountsOnlyWrappedResults(t *testing.T) {
+	bad := regexp.MustCompile(`(?:^|[^@])\([A-Z][A-Za-z]+-[A-Za-z]+[^()]*\)\.Count`)
+	if m := bad.FindString(codeLines(winScript(t))); m != "" {
+		t.Errorf("%q fails in strict mode with fewer than two results; write @(...).Count", m)
+	}
+	if !bad.MatchString("if ((Get-RiotProcesses).Count -eq 0)") || bad.MatchString("if (@(Get-RiotProcesses).Count -eq 0)") {
+		t.Error("the pattern of this test is wrong")
+	}
+}
