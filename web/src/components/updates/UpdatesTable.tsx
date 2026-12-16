@@ -92,7 +92,9 @@ function GroupHeader({ host, total, showHostLink }: { host: UpdateHost; total: n
         <span>{host.hostname}</span>
       )}
       <HostStateBadge host={host} />
-      <span className="min-w-0 truncate text-xs font-normal text-text-muted">{hostSummary(host)}</span>
+      <span className="min-w-0 truncate text-xs font-normal text-text-muted" title={hostSummary(host)}>
+        {hostSummary(host)}
+      </span>
       <span className="ml-auto shrink-0 text-xs font-normal text-text-muted">{total === 1 ? '1 item' : `${total} items`}</span>
     </span>
   )

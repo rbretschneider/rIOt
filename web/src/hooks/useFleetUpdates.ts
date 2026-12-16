@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { api } from '../api/client'
+import { normalizeFleetUpdates } from '../utils/fleetUpdates'
 
 /** Where the fleet updates answer is cached. The page, the tiles and the device table share it. */
 export const FLEET_UPDATES_KEY = 'fleet-updates'
@@ -20,7 +21,7 @@ interface Options {
 export function useFleetUpdates({ deviceId, wsConnected = false, enabled = true }: Options = {}) {
   return useQuery({
     queryKey: [FLEET_UPDATES_KEY, deviceId ?? 'all'],
-    queryFn: () => api.getFleetUpdates(deviceId),
+    queryFn: async () => normalizeFleetUpdates(await api.getFleetUpdates(deviceId)),
     refetchInterval: wsConnected ? 120_000 : 60_000,
     enabled,
   })

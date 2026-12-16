@@ -44,6 +44,8 @@ export const EMPTY_FILTER: UpdatesFilter = {
 export interface IgnoredValue {
   param: string
   value: string
+  /** Absent: a value this dashboard does not know. "repeated": a key given again. "cut": longer than allowed. */
+  reason?: 'repeated' | 'cut'
 }
 
 const MAX_Q = 200
@@ -94,12 +96,23 @@ export function parseUpdatesState(search: string): { filter: UpdatesFilter; igno
 
   const hosts: string[] = []
   for (const value of split(p.get('host'))) {
-    if (!hosts.includes(value) && hosts.length < MAX_HOSTS) hosts.push(value.slice(0, MAX_VALUE))
+    if (hosts.includes(value)) continue
+    if (hosts.length < MAX_HOSTS) hosts.push(value.slice(0, MAX_VALUE))
+    else if (!ignored.some(i => i.param === 'host' && i.reason === 'cut')) ignored.push({ param: 'host', value: `more than ${MAX_HOSTS} hosts`, reason: 'cut' })
   }
+
+  // Only the first of a repeated key is read; say so instead of showing a smaller view silently.
+  for (const key of ['q', 'type', 'flag', 'host', 'state', 'sort', 'group']) {
+    const later = p.getAll(key).slice(1)
+    if (later.length > 0) ignored.push({ param: key, value: later.join(' ').slice(0, MAX_VALUE), reason: 'repeated' })
+  }
+
+  const rawQ = (p.get('q') ?? '').trim()
+  if (rawQ.length > MAX_Q) ignored.push({ param: 'q', value: `longer than ${MAX_Q} characters`, reason: 'cut' })
 
   return {
     filter: {
-      q: (p.get('q') ?? '').trim().slice(0, MAX_Q),
+      q: rawQ.slice(0, MAX_Q),
       type: known('type', p.get('type'), TYPE_VALUES, ignored),
       flag: known('flag', p.get('flag'), FLAG_VALUES, ignored),
       host: hosts,
@@ -139,7 +152,20 @@ export function hasActiveFilter(filter: UpdatesFilter): boolean {
 
 /** The notice text for the ignored values of the URL. */
 export function ignoredNotice(ignored: readonly IgnoredValue[]): string {
-  const shown = ignored.slice(0, 5).map(i => `${i.param}=${i.value}`)
-  const more = ignored.length > shown.length ? ` and ${ignored.length - shown.length} more` : ''
-  return `Ignored unknown filter ${ignored.length === 1 ? 'value' : 'values'} in the link: ${shown.join(', ')}${more}.`
+  const unknown = ignored.filter(i => !i.reason)
+  const repeated = ignored.filter(i => i.reason === 'repeated')
+  const cut = ignored.filter(i => i.reason === 'cut')
+  const sentences: string[] = []
+  if (unknown.length > 0) {
+    const shown = unknown.slice(0, 5).map(i => `${i.param}=${i.value}`)
+    const more = unknown.length > shown.length ? ` and ${unknown.length - shown.length} more` : ''
+    sentences.push(`Ignored unknown filter ${unknown.length === 1 ? 'value' : 'values'} in the link: ${shown.join(', ')}${more}.`)
+  }
+  if (repeated.length > 0) {
+    sentences.push(`Ignored a repeated key in the link (only the first is used): ${repeated.map(i => `${i.param}=${i.value}`).join(', ')}.`)
+  }
+  if (cut.length > 0) {
+    sentences.push(`Cut a value in the link: ${cut.map(i => `${i.param} (${i.value})`).join(', ')}.`)
+  }
+  return sentences.join(' ')
 }

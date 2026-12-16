@@ -144,3 +144,16 @@ FAIL: Q-01, Q-02 and Q-05 are each a way for a surface the owner decides from to
 - Real timing: 11,000 items were measured in jsdom only (about 0.1 s to the first rows); a browser was not used.
 - A live server and the Go handler end to end (no live host was contacted; the Go tests were not run because no Go file changed).
 - The demo pages by eye; the demo build compiles and its data tests pass.
+
+## Fixed after QA (senior dev, 2026-12-15)
+
+Q-01 to Q-09 are fixed; the six `it.fails` demonstrations are plain `it` tests. Q-10 is left to the server fix. Full frontend suite: 148 files, 2643 tests passing; `tsc` and `npm run build` clean.
+
+- Q-01, Q-02: a zero is green only with at least one Known host, no Can't tell host, and (Containers tile) no unchecked containers.
+- Q-03: `/updates` shows the all-clear only with a Known host and no failed refresh. With only Not supported hosts it says "rIOt collects no package data on these systems".
+- Q-04: repeated keys and a cut search text (and a host list cut at 50) are named in the notice.
+- Q-05: the device page shows the failed-refresh note; its empty-state "Everything is up to date" is not shown while a refresh has failed.
+- Q-06, Q-07: the answer is normalised once in `useFleetUpdates` (`normalizeFleetUpdates`); a Known host without its items becomes Can't tell. No error boundary was added.
+- Q-08: the three README spots use the new names (a fourth, `Patch (DietPi)`, too).
+- Q-09: the status text and the group summary carry a `title` with the full text.
+- Note: the Q-05 test's query `findByText('Up to date')` matched two elements (the pill and the summary line) and had been failing for that reason; it now uses `findAllByText`. The assertion is unchanged.

@@ -3025,7 +3025,7 @@ Certain failing checks can be fixed directly from the modal:
 | Finding | Button | Command Sent | Requires |
 |---|---|---|---|
 | Automatic updates not configured | **Enable** | `enable_auto_updates` — installs and configures `unattended-upgrades` (Debian/Ubuntu) or `dnf-automatic` (RHEL/Fedora) | `commands.allow_patching: true` |
-| Pending security updates | **Patch Now** | `os_update` with `mode: security` | `commands.allow_patching: true` |
+| Pending security updates | **Upgrade without adding packages (not security-only)** | `os_update` with `mode: security` | `commands.allow_patching: true` |
 | Pending package updates | **Update All** | `os_update` with `mode: full` | `commands.allow_patching: true` |
 
 Fix buttons only appear when the device is online and connected. Each button requires confirmation before executing.
@@ -3324,7 +3324,7 @@ The dialog also says what happens to pending kernel and GPU driver updates. It s
 | Box ticked | Kernel and GPU driver updates will be installed. The host reboots after the run if a reboot is required. |
 | Box unticked, rIOt holds are not active | Kernel and GPU driver updates will be installed. A reboot will be needed afterwards, and rIOt will not reboot the host. |
 | A reboot is already required (any box state) | A reboot is already required on this host. With the box ticked, the host reboots after the run. |
-| Package lists are stale | Package lists are out of date. Running Patch refreshes them first, so the packages installed may differ from the pending list. |
+| Package lists are stale | Package lists are out of date. Running Patch everything refreshes them first, so the packages installed may differ from the pending list. |
 
 **When the box is disabled.** The dialog shows the reason in text beside the box:
 
@@ -3464,7 +3464,7 @@ The feature is opt-in per device and is not part of any release until the releas
 
 ### What you get
 
-- **Device page.** An **Other updaters** list shows DietPi next to the apt updates: installed version, available version, status, the reason in words when the state is unknown, and each notice. The **Patch everything** button names a pending, enabled DietPi update, for example `Patch (3 + DietPi)` or `Patch (DietPi)`.
+- **Device page.** An **Other updaters** list shows DietPi next to the apt updates: installed version, available version, status, the reason in words when the state is unknown, and each notice. The **Patch everything** button names a pending, enabled DietPi update, for example `Patch everything (3 + DietPi)` or `Patch everything (DietPi)`.
 - **Patch dialog.** When a DietPi update is pending and enabled, the dialog shows **Apply DietPi update in this run**. The box is ticked every time the dialog opens. Unticking it sends `exclude_extra_updaters: true` for that run. The dialog states the version change, that DietPi runs after apt and may take up to 40 minutes. It also says DietPi stops and restarts the services it manages (for example CUPS or VPN software) and runs `apt-get autopurge`, which removes packages apt considers no longer needed. A major upgrade adds a note that the kernel or firmware may change and a reboot is likely.
 - **Fleet.** A host whose only waiting update is a DietPi update appears in the Pending OS Patches panel, with a row such as "DietPi 10.8.2". Bulk patch includes it. Automatic patching fires for it when DietPi is enabled and pending, even with no apt updates.
 - **Result.** The command result starts with both parts, for example `apt: succeeded; dietpi: succeeded`. A DietPi step that started and did not succeed (`failed`, `timed_out` or `interrupted`) makes the whole command `failed`. A step that rIOt refused before it started does not: the command stays `success`, the first line names the skip, for example `apt: succeeded; dietpi: skipped (unsafe_dietpi_path)`, and the badge reports the refusal ([details](#refused-updates-blocked-and-needs-you)).

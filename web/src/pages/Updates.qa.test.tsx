@@ -22,9 +22,7 @@ import {
 import type { FleetUpdatesResponse, UpdateHost } from '../types/models'
 
 // Added by QA Engineer (PATCH-DASH-001 slice 5). Probes of what the engineer's tests do not cover.
-// Tests marked it.fails demonstrate a defect that is still open (Q-01 to Q-06 in
-// docs/qa/PATCH-DASH-001-s5-qa-report.md). They pass while the defect exists and turn red once it is
-// fixed, which is the cue to change them to plain it().
+// Tests that were it.fails demonstrations (Q-01 to Q-06) are plain it() since the fixes after QA.
 
 vi.mock('../api/client', () => ({
   api: { getFleetUpdates: vi.fn() },
@@ -129,7 +127,7 @@ describe('[PATCH-DASH-001 AC-017] URL state with odd values', () => {
     expect(screen.getByRole('searchbox')).toHaveValue('cu,rl & "x"')
   })
 
-  it.fails('does not drop a repeated key silently (the second type= is ignored without a notice)', async () => {
+  it('does not drop a repeated key silently (the second type= is ignored without a notice)', async () => {
     vi.mocked(api.getFleetUpdates).mockResolvedValue(fleet())
     showPage('/updates?type=reboot&type=package')
     await screen.findByTestId('updates-total')
@@ -188,7 +186,7 @@ describe('[PATCH-DASH-001 FR-006 FR-014] an answer with missing or unknown field
     expect(screen.getByTestId('update-all-items-link')).toHaveTextContent('1 outdated item')
   })
 
-  it.fails('never prints NaN when an item arrives without count fields', async () => {
+  it('never prints NaN when an item arrives without count fields', async () => {
     const broken = host('partial', { items: [{ id: 'p', type: 'package', name: 'curl', security: 'no', held: false, summary: false, lists_out_of_date: false, selectable: false } as never] })
     vi.mocked(api.getFleetUpdates).mockResolvedValue(answer(broken))
     const { container } = showTiles()
@@ -199,7 +197,7 @@ describe('[PATCH-DASH-001 FR-006 FR-014] an answer with missing or unknown field
 })
 
 describe('[PATCH-DASH-001 FR-006] a zero must not read as healthy when it is not', () => {
-  it.fails('shows no success colour when every host is Not supported', async () => {
+  it('shows no success colour when every host is Not supported', async () => {
     vi.mocked(api.getFleetUpdates).mockResolvedValue(answer(notSupportedHost('winbox'), notSupportedHost('macbox', { os_family: 'macos' })))
     const { container } = showTiles()
     await screen.findByTestId('update-tile-security')
@@ -207,7 +205,7 @@ describe('[PATCH-DASH-001 FR-006] a zero must not read as healthy when it is not
     expect(container.querySelector('.text-success-fg')).toBeNull()
   })
 
-  it.fails('shows no success colour on the Containers tile while containers could not be checked', async () => {
+  it('shows no success colour on the Containers tile while containers could not be checked', async () => {
     vi.mocked(api.getFleetUpdates).mockResolvedValue(answer(host('boxes', { containers_unchecked: 4 }), upToDateHost('clean')))
     showTiles()
     const tile = await screen.findByTestId('update-tile-containers')
@@ -215,7 +213,7 @@ describe('[PATCH-DASH-001 FR-006] a zero must not read as healthy when it is not
     expect(tile.querySelector('.text-success-fg')).toBeNull()
   })
 
-  it.fails('does not say "Everything rIOt can check is up to date" when nothing can be checked', async () => {
+  it('does not say "Everything rIOt can check is up to date" when nothing can be checked', async () => {
     vi.mocked(api.getFleetUpdates).mockResolvedValue(answer(notSupportedHost('winbox')))
     showPage('/updates')
     await screen.findByRole('grid')
@@ -225,12 +223,12 @@ describe('[PATCH-DASH-001 FR-006] a zero must not read as healthy when it is not
 })
 
 describe('[PATCH-DASH-001 AC-017] a failed refresh after a good load', () => {
-  it.fails('says so on the device page, not only on the tiles and the updates page', async () => {
+  it('says so on the device page, not only on the tiles and the updates page', async () => {
     vi.mocked(api.getFleetUpdates)
       .mockResolvedValueOnce(answer(upToDateHost('clean')))
       .mockRejectedValue(new Error('HTTP 500'))
     const { queryClient } = renderWithProviders(<DeviceUpdates deviceId="dev-clean" />, { timeZone: clock })
-    await screen.findByText('Up to date')
+    await screen.findAllByText('Up to date')
     await queryClient.refetchQueries({ queryKey: ['fleet-updates'] })
     // Defect finding Q-05: the device page keeps showing "Up to date" with no notice that the refresh failed.
     expect(await screen.findByText(/refresh failed/i)).toBeInTheDocument()

@@ -79,7 +79,8 @@ function UpdatesContent({
   const hostRows = effective.type.length > 0 && effective.type.every(t => t === 'status')
   const statusRowCount = matched.filter(r => r.kind === 'status').length
   const filtered = hasActiveFilter(effective)
-  const everythingCurrent = !filtered && hosts.length > 0 && quality.cantTell === 0 && hosts.every(h => hostState(h) === 'not_supported' || isUpToDate(h))
+  // The all-clear needs at least one host that could say, and no failed refresh behind it.
+  const everythingCurrent = !filtered && !refreshFailed && quality.known > 0 && quality.cantTell === 0 && hosts.every(h => hostState(h) === 'not_supported' || isUpToDate(h))
   const hiddenCantTell = filtered && effective.type.length > 0 && !effective.type.includes('status') && quality.cantTell > 0
 
   const toggleSort = (key: SortKey) =>
@@ -144,7 +145,7 @@ function UpdatesContent({
               Clear filters
             </Button>
           </EmptyState>
-        ) : hosts.every(isUpToDate) ? (
+        ) : !refreshFailed && hosts.every(isUpToDate) ? (
           <EmptyState
             title="Everything is up to date"
             description="Every host reports recent package data and nothing is waiting."
@@ -160,6 +161,11 @@ function UpdatesContent({
           {everythingCurrent && matched.every(r => r.kind === 'status') && (
             <p className="text-sm text-success-fg" data-testid="updates-all-current">
               Everything rIOt can check is up to date.
+            </p>
+          )}
+          {!filtered && quality.known === 0 && quality.cantTell === 0 && quality.notSupported > 0 && (
+            <p className="text-sm text-text-muted" data-testid="updates-nothing-collected">
+              rIOt collects no package data on these systems, so there is nothing to compare.
             </p>
           )}
           <UpdatesTable rows={rows} filter={effective} onSort={toggleSort} label="Outdated items" />

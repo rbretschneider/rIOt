@@ -43,23 +43,25 @@ export function tileCaveat(tile: TileModel, quality: DataQuality, ageNow: number
   return lines
 }
 
-function valueClass(tile: TileModel, quality: DataQuality, hostCount: number): string {
+function valueClass(tile: TileModel, quality: DataQuality): string {
   if (tile.value > 0) {
     if (tile.key === 'security') return 'text-danger-fg'
     if (tile.key === 'cant_tell') return 'text-warn-fg'
     return 'text-info-fg'
   }
-  // Zero reads as good news only when no host is hiding something and the fleet is not empty.
-  return quality.cantTell === 0 && hostCount > 0 ? 'text-success-fg' : 'text-text'
+  // Zero reads as good news only when at least one host could say and none is hiding something.
+  // Containers that could not be checked hide outdated ones, so they also keep that tile neutral.
+  const hiding = quality.cantTell > 0 || (tile.key === 'containers' && quality.containersUnchecked > 0)
+  return quality.known > 0 && !hiding ? 'text-success-fg' : 'text-text'
 }
 
-function Tile({ tile, quality, hostCount, ageNow }: { tile: TileModel; quality: DataQuality; hostCount: number; ageNow: number }) {
+function Tile({ tile, quality, ageNow }: { tile: TileModel; quality: DataQuality; ageNow: number }) {
   const caveat = tileCaveat(tile, quality, ageNow)
   return (
     <li className="relative min-w-0 rounded-lg border border-border bg-raised p-4 focus-within:ring-2 focus-within:ring-accent" data-testid={`update-tile-${tile.key}`}>
       <Link to={tile.href} className="block rounded outline-none after:absolute after:inset-0 after:content-['']" data-testid={`update-tile-link-${tile.key}`}>
         <span className="block text-sm text-text-muted">{tile.label}</span>
-        <span className={`block text-2xl font-bold ${valueClass(tile, quality, hostCount)}`}>{totalText(tile.value, quality, tile.key === 'cant_tell')}</span>
+        <span className={`block text-2xl font-bold ${valueClass(tile, quality)}`}>{totalText(tile.value, quality, tile.key === 'cant_tell')}</span>
       </Link>
       {caveat.map(line => (
         <p key={line} className="mt-1 text-xs text-text-muted">
@@ -102,7 +104,7 @@ function TilesBody({ hosts, generatedAt, refreshFailed }: { hosts: UpdateHost[];
     <div className="space-y-2">
       <ul className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
         {tiles.map(tile => (
-          <Tile key={tile.key} tile={tile} quality={quality} hostCount={hosts.length} ageNow={ageNow} />
+          <Tile key={tile.key} tile={tile} quality={quality} ageNow={ageNow} />
         ))}
       </ul>
       <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-text-muted">

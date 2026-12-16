@@ -90,3 +90,7 @@ The stderr noise in the suite is the same files and counts as before, apart from
 - Check at phone width, with the keyboard only, and with a screen reader: tile links, `aria-pressed` filters, the `aria-live` total line.
 - Older tests that do not mock `getFleetUpdates` render the tiles' error panel quietly; that is test setup, not a product defect.
 - The commit trailer uses `Claude Opus 5.5` as the task instruction names.
+
+## Fixed after QA
+
+QA findings Q-01 to Q-09 and mutation M48 were fixed in the same branch (see the "Fixed after QA" note in `docs/qa/PATCH-DASH-001-s5-qa-report.md`). New: `normalizeFleetUpdates` and `DataQuality.known` in `utils/fleetUpdates.ts`, `reason` on ignored URL values, `title` on cut status text. New tests: `utils/fleetUpdates.normalize.test.ts` (9), `pages/Updates.afterqa.test.tsx` (6). Final run: 148 files, 2643 tests passing; `tsc` and production build clean.

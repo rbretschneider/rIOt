@@ -61,7 +61,9 @@ export function HostStatusText({ host }: { host: UpdateHost }) {
   const { now } = useTimePreference()
   useMinuteTick()
   const sentences = statusSentences(host, now())
-  return <span>{sentences.join(' · ')}</span>
+  const text = sentences.join(' · ')
+  // The windowed table keeps one line per row and cuts a long one; the title carries the whole text.
+  return <span title={text}>{text}</span>
 }
 
 /**

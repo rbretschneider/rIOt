@@ -1,4 +1,4 @@
-import type { UpdateHost, UpdateItem, UpdateItemType, UpdatePackageState, UpdateStateReason } from '../types/models'
+import type { FleetUpdatesResponse, UpdateHost, UpdateItem, UpdateItemType, UpdatePackageState, UpdateStateReason } from '../types/models'
 import {
   EMPTY_FILTER,
   updatesHref,
@@ -51,6 +51,38 @@ export const STATE_LABELS: Record<UpdatePackageState, string> = {
  */
 export function hostState(host: UpdateHost): UpdatePackageState {
   return host.package_state === 'known' || host.package_state === 'not_supported' ? host.package_state : 'cant_tell'
+}
+
+const count = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) ? value : 0)
+
+function normalizeItem(item: UpdateItem): UpdateItem {
+  return { ...item, count: count(item.count), security_count: count(item.security_count) }
+}
+
+function normalizeHost(host: UpdateHost): UpdateHost {
+  const itemsMissing = !Array.isArray(host.items)
+  const reasons = Array.isArray(host.reasons) ? host.reasons : []
+  const base = {
+    ...host,
+    reasons,
+    items: itemsMissing ? [] : host.items.map(normalizeItem),
+    containers_unchecked: count(host.containers_unchecked),
+  }
+  // A host whose item list is missing has not said it is up to date: it cannot tell.
+  if (itemsMissing && hostState(host) === 'known') {
+    return { ...base, package_state: 'cant_tell', reasons: reasons.length > 0 ? reasons : ['no_data'], up_to_date: false }
+  }
+  return base
+}
+
+/**
+ * Read once, where the answer enters the client (useFleetUpdates): a missing list is an empty list,
+ * a missing count is 0, and a Known host without its items is Can't tell. Everything after this
+ * can rely on the shape, and nothing can print NaN or blank the page.
+ */
+export function normalizeFleetUpdates(data: FleetUpdatesResponse): FleetUpdatesResponse {
+  const hosts = Array.isArray(data?.hosts) ? data.hosts : []
+  return { ...data, hosts: hosts.filter(h => h !== null && typeof h === 'object').map(normalizeHost) }
 }
 
 /** What an item contributes to a total when the security flag filter is not what matched it. */
@@ -196,6 +228,8 @@ export const TILE_FILTERS: Record<TileKey, UpdatesFilter> = {
 export const NOT_SUPPORTED_FILTER: UpdatesFilter = withFilter({ type: ['status'], state: ['not_supported'] })
 
 export interface DataQuality {
+  /** Hosts whose state is Known: the only ones that make a zero mean "nothing is out of date". */
+  known: number
   /** Hosts whose state is Can't tell. */
   cantTell: number
   notSupported: number
@@ -207,14 +241,16 @@ export interface DataQuality {
 }
 
 export function dataQuality(hosts: readonly UpdateHost[]): DataQuality {
+  let known = 0
   let cantTell = 0
   let notSupported = 0
   let withoutReport = 0
   let oldest: { at: string; ms: number } | null = null
   let containersUnchecked = 0
   for (const host of hosts) {
-    containersUnchecked += Math.max(0, host.containers_unchecked)
+    containersUnchecked += Math.max(0, count(host.containers_unchecked))
     const state = hostState(host)
+    if (state === 'known') known++
     if (state === 'not_supported') notSupported++
     if (state !== 'cant_tell') continue
     cantTell++
@@ -225,7 +261,7 @@ export function dataQuality(hosts: readonly UpdateHost[]): DataQuality {
       oldest = { at: host.updates_at!, ms }
     }
   }
-  return { cantTell, notSupported, oldestReportAt: oldest?.at ?? null, withoutReport, containersUnchecked }
+  return { known, cantTell, notSupported, oldestReportAt: oldest?.at ?? null, withoutReport, containersUnchecked }
 }
 
 /**

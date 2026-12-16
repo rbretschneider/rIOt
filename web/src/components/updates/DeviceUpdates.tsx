@@ -12,7 +12,7 @@ import type { UpdateHost } from '../../types/models'
 // host's state and both ages even when nothing is pending. Held packages, the hold-enforcement
 // warning and the extra-updater list stay with the page that owns them.
 
-function HostTable({ host }: { host: UpdateHost }) {
+function HostTable({ host, refreshFailed }: { host: UpdateHost; refreshFailed: boolean }) {
   const [filter, setFilter] = useState<UpdatesFilter>(EMPTY_FILTER)
   // The state above says why a host cannot tell; a second status row here would only repeat it.
   const matched = useMemo(() => matchingRows([host], filter).filter(r => r.kind === 'item'), [host, filter])
@@ -23,6 +23,11 @@ function HostTable({ host }: { host: UpdateHost }) {
 
   return (
     <div className="space-y-3">
+      {refreshFailed && (
+        <p role="status" className="rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-sm text-warn-fg">
+          The latest refresh failed. This is the last successful load, so its state may be out of date.
+        </p>
+      )}
       <HostStateDetails host={host} />
       {hostState(host) !== 'not_supported' && (
         <>
@@ -39,7 +44,7 @@ function HostTable({ host }: { host: UpdateHost }) {
                     Clear filters
                   </Button>
                 </>
-              ) : isUpToDate(host) ? (
+              ) : isUpToDate(host) && !refreshFailed ? (
                 <p>Everything is up to date on this host.</p>
               ) : (
                 <p>No outdated items are known. The state above says why.</p>
@@ -64,7 +69,7 @@ export function DeviceUpdates({ deviceId, wsConnected = false }: { deviceId: str
     >
       {data =>
         data.hosts[0] ? (
-          <HostTable host={data.hosts[0]} />
+          <HostTable host={data.hosts[0]} refreshFailed={query.isError} />
         ) : (
           <p className="text-sm text-text-muted">The server returned no update entry for this device.</p>
         )

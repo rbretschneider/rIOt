@@ -424,7 +424,7 @@ describe('[PATCH-DASH-001 AC-019] one item of every type has one row with all co
 describe('[PATCH-DASH-001 AC-017] data that cannot be read is never counted as zero', () => {
   it('has no total of its own: callers must have the data to call itemTotal', () => {
     expect(itemTotal([], EMPTY_FILTER)).toBe(0)
-    expect(dataQuality([])).toEqual({ cantTell: 0, notSupported: 0, oldestReportAt: null, withoutReport: 0, containersUnchecked: 0 })
+    expect(dataQuality([])).toEqual({ known: 0, cantTell: 0, notSupported: 0, oldestReportAt: null, withoutReport: 0, containersUnchecked: 0 })
     expect(totalText(0, dataQuality([]))).toBe('0')
   })
 })

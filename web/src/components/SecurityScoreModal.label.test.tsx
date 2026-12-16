@@ -38,6 +38,10 @@ describe('[PATCH-DASH-001 AC-035] the old security mode is never labelled "Secur
     render(<SecurityScoreModal score={score} onClose={() => {}} canCommand onRunCommand={run} />)
     await userEvent.click(screen.getByRole('button', { name: SECURITY_MODE_LABEL }))
     expect(screen.getByText(/It is not security-only/)).toBeInTheDocument()
+    expect(
+      screen.getByText(/This upgrades installed packages without adding new ones\./),
+      'the first sentence of the old-mode confirmation',
+    ).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Yes' }))
     expect(run).toHaveBeenCalledWith('os_update', { mode: 'security' })
   })
