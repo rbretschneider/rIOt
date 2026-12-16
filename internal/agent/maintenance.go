@@ -409,7 +409,7 @@ func (a *Agent) reserveMaintenanceHost(ctx context.Context) {
 		entries := a.inflight.All()
 		for i := len(entries) - 1; i >= 0; i-- {
 			entry := entries[i]
-			if entry.Marker.Action == models.ActionOSUpdate {
+			if entry.Marker.Action == models.ActionOSUpdate || entry.Marker.Action == models.ActionOSCheckUpdates {
 				id = entry.ID
 				break
 			}

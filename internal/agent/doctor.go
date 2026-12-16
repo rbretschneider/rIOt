@@ -311,6 +311,7 @@ func Doctor(configPath string) {
 	// Reads only the helper's --capabilities answer; no package manager runs.
 	if runtime.GOOS == "linux" && commandExists("apt-get") {
 		reportPatchActions(&Agent{config: cfg}, runtime.GOOS, 10*time.Second)
+		reportPlanRecords(maintenance.PlanStateDir)
 	}
 
 	// ── Maintenance Run Limit (PATCH-DASH-001 AD-006, FR-066) ──

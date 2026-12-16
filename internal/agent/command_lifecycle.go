@@ -197,7 +197,7 @@ func (a *Agent) submitCommand(payload models.CommandPayload, via string) {
 	// FR-019 / C-4: the marker is durable before the command starts.
 	marker := inflightMarker{Action: payload.Action, Target: markerTarget(payload), StartedAt: a.clock().Now(), RebootIfRequired: payload.Action == models.ActionOSUpdate && rebootAuthorized(payload)}
 	if err := a.inflight.Put(id, marker); err != nil {
-		if isDockerMutation(payload.Action) || payload.Action == models.ActionOSUpdate || payload.Action == models.ActionAgentUpdate {
+		if isDockerMutation(payload.Action) || payload.Action == models.ActionOSUpdate || payload.Action == models.ActionOSCheckUpdates || payload.Action == models.ActionAgentUpdate {
 			slog.Error("command: in-flight marker unavailable, refusing to run", "id", id, "action", payload.Action, "error", err)
 			if rerr := a.inflight.Remove(id); rerr != nil {
 				slog.Warn("command: could not discard unwritable marker", "id", id, "error", rerr)
@@ -557,7 +557,7 @@ func (a *Agent) completeCommand(cr *cmdRun, res commandExecResult) {
 
 	if err := a.out.Add(result); err != nil {
 		slog.Error("command: result not persisted, held in memory", "id", cr.id, "error", err)
-		if cr.action == models.ActionOSUpdate || cr.action == models.ActionAgentUpdate {
+		if cr.action == models.ActionOSUpdate || cr.action == models.ActionOSCheckUpdates || cr.action == models.ActionAgentUpdate {
 			return
 		}
 	}
@@ -638,6 +638,9 @@ func (a *Agent) recoverInterruptedCommands(ctx context.Context) {
 	for _, entry := range a.inflight.All() {
 		m := entry.Marker
 		if m.Action == models.ActionOSUpdate && a.recoverMaintenanceCommand(entry.ID, m) {
+			continue
+		}
+		if m.Action == models.ActionOSCheckUpdates && a.recoverCheckCommand(entry.ID, m) {
 			continue
 		}
 		if m.Action == models.ActionAgentUpdate && a.recoverSignedAgentUpdate(entry.ID, m) {

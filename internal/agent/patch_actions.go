@@ -243,3 +243,46 @@ func (a *Agent) planRunningBlocker(m *maintenanceClient, record maintenance.Reco
 	}
 	return "a new-style maintenance record could not be read; run os_update to recover"
 }
+
+// recoverCheckCommand picks up a Check now that was running when the agent
+// stopped, as recoverMaintenanceCommand does for os_update: when the helper wrote
+// a record for the ID, or its unit is still running, the result is observed and
+// reported instead of "restarted". Otherwise it returns false and the generic
+// recovery reports the restart. A finished result is never re-requested.
+func (a *Agent) recoverCheckCommand(id string, marker inflightMarker) bool {
+	m := a.maintenance()
+	if !m.present() {
+		return false
+	}
+	seams := m.check.orDefault()
+	known := false
+	if _, err := seams.planTerminal(id); err == nil {
+		known = true
+	} else if run, rerr := seams.planRunning(); rerr == nil && run.Parsed && run.Record.CommandID == id {
+		known = true
+	}
+	if !known {
+		if active, err := m.active(a.commandContext()); err != nil || !active {
+			return false
+		}
+	}
+	if a.out.Has(id) {
+		_ = a.inflight.Remove(id)
+		return true
+	}
+	if _, _, ok := a.locks.TryLockAll([]string{models.TargetKeyHost}, id, models.ActionOSCheckUpdates); !ok {
+		return true
+	}
+	a.cmdWG.Add(1)
+	go func() {
+		defer a.cmdWG.Done()
+		cr := a.newCmdRun(models.CommandPayload{CommandID: id, Action: models.ActionOSCheckUpdates})
+		defer cr.cancel()
+		cr.start = marker.StartedAt
+		res := a.observeCheck(cr.ctx, id, seams)
+		a.completeCommand(cr, res)
+		a.locks.Unlock([]string{models.TargetKeyHost}, id)
+		a.triggerTelemetry()
+	}()
+	return true
+}
