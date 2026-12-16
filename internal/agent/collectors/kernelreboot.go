@@ -217,6 +217,11 @@ func compareDebVersion(a, b string) int {
 	return verrevcmp(revisionA, revisionB)
 }
 
+// CompareDebVersion is compareDebVersion for packages outside collectors. The
+// maintenance helper cannot import this package, so it takes the function as a
+// parameter (PATCH-DASH-001 AD-013, ADD 12.4 rule 5).
+func CompareDebVersion(a, b string) int { return compareDebVersion(a, b) }
+
 // splitEpoch returns the all-digit text before the first ':' and the rest.
 // Without a valid epoch it returns ("", v).
 func splitEpoch(v string) (epoch, rest string) {
