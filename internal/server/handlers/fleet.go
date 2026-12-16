@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
 	"sort"
@@ -267,18 +268,56 @@ func (t *dispatchTally) dispatch(ctx context.Context, h *Handlers, req commands.
 	}
 }
 
+// maxBulkPatchBody bounds the bulk-patch body, whose largest valid form is one
+// short key and value.
+const maxBulkPatchBody = 4 << 10
+
+// bulkPatchMode reads the body of bulk-patch (PATCH-DASH-001 AD-008, SEC-019).
+// The only valid bodies are an empty object, which means full, and an object
+// whose one key is exactly mode with a known string value. A misspelt key, an
+// extra key, null, or a mode that is not a string from the list is refused, so
+// a typo can never patch the whole fleet. An empty mode means full. The whole
+// body is parsed, so text after the object is refused too.
+func bulkPatchMode(body io.Reader) (string, bool) {
+	data, err := io.ReadAll(body)
+	if err != nil {
+		return "", false
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil || fields == nil {
+		return "", false
+	}
+	if len(fields) == 0 {
+		return models.OSUpdateModeFull, true
+	}
+	raw, ok := fields[models.ParamMode]
+	if !ok || len(fields) != 1 {
+		return "", false
+	}
+	var value interface{}
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return "", false
+	}
+	mode, isString := value.(string)
+	if !isString {
+		return "", false
+	}
+	if mode == "" {
+		return models.OSUpdateModeFull, true
+	}
+	if !models.IsOSUpdateMode(mode) {
+		return "", false
+	}
+	return mode, true
+}
+
 // BulkPatchDevices handles POST /api/v1/fleet/bulk-patch.
 // Sends os_update command to online devices that have pending OS patches.
 func (h *Handlers) BulkPatchDevices(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Mode string `json:"mode"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, `{"error":"invalid request body"}`, http.StatusBadRequest)
+	mode, ok := bulkPatchMode(http.MaxBytesReader(w, r.Body, maxBulkPatchBody))
+	if !ok {
+		dockerError(w, http.StatusBadRequest, "invalid_request")
 		return
-	}
-	if req.Mode == "" {
-		req.Mode = "full"
 	}
 
 	// Get lightweight telemetry summaries to find devices with pending patches
@@ -310,11 +349,11 @@ func (h *Handlers) BulkPatchDevices(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		tally.dispatch(r.Context(), h,
-			dockerDispatchRequest(r, d.ID, models.ActionOSUpdate, map[string]interface{}{"mode": req.Mode}),
+			dockerDispatchRequest(r, d.ID, models.ActionOSUpdate, map[string]interface{}{"mode": mode}),
 			"bulk patch: dispatch command")
 	}
 
-	slog.Info("bulk patch", "mode", req.Mode, "sent", tally.sent, "queued", tally.queued,
+	slog.Info("bulk patch", "mode", mode, "sent", tally.sent, "queued", tally.queued,
 		"skipped", tally.skipped, "conflicts", tally.conflicts)
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"sent":      tally.sent,

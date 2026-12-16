@@ -277,6 +277,14 @@ func (r *CommandRepo) ListActive(ctx context.Context, deviceID, targetKey string
 	return scanCommands(rows)
 }
 
+// newOSUpdateModeList names the modes that never replace a Patch everything in
+// the badge and whose harmless outcomes never start the cooldown
+// (PATCH-DASH-001 AD-008). Constants only, never request data.
+const newOSUpdateModeList = `'` + models.OSUpdateModeSecurityOnly + `','` + models.OSUpdateModeSelected + `'`
+
+// cooldownFreeStatusList names the commands that never ran to a result.
+var cooldownFreeStatusList = models.SQLStatusList(models.CommandCancelled, models.CommandExpired)
+
 // finishedOSUpdateStatusList names the outcomes that count as a finished
 // os_update run. Expired and cancelled commands never ran to a result, so they
 // are not outcomes.
@@ -287,10 +295,13 @@ var finishedOSUpdateStatusList = models.SQLStatusList(
 // that finished as succeeded, failed or timed_out. Devices with no such
 // command are absent from the map. One statement serves the whole fleet;
 // DISTINCT ON (device_id) matches idx_commands_device (device_id, created_at
-// DESC) and uses no join, so no column name can be ambiguous.
+// DESC) and uses no join, so no column name can be ambiguous. Runs of the new
+// modes (security_only, selected) are left out, so a later harmless run can
+// never replace a failed Patch everything (PATCH-DASH-001 SEC-009).
 func (r *CommandRepo) LatestFinishedOSUpdates(ctx context.Context) (map[string]models.Command, error) {
 	rows, err := r.db.Pool.Query(ctx, `SELECT DISTINCT ON (device_id) `+commandColumns+` FROM commands
 		WHERE action = 'os_update' AND status IN (`+finishedOSUpdateStatusList+`)
+		  AND COALESCE(params->>'mode', 'full') NOT IN (`+newOSUpdateModeList+`)
 		ORDER BY device_id, created_at DESC`)
 	if err != nil {
 		return nil, err
@@ -305,6 +316,27 @@ func (r *CommandRepo) LatestFinishedOSUpdates(ctx context.Context) (map[string]m
 		out[c.DeviceID] = c
 	}
 	return out, nil
+}
+
+// OSUpdateCooldownActive reports whether the device has an os_update created
+// after since that counts for the automatic-patch cooldown. One statement
+// selects by device, action and time, so no number of other rows can push a
+// real run out of view. A run of a new mode (security_only, selected) does not
+// count when it was cancelled or expired, was refused (step refused_...), found
+// nothing to do or failed in its download. The mode condition means no step an
+// agent reports can take a full run out of the cooldown (PATCH-DASH-001 AD-008,
+// SEC-009). EXISTS stops at the first row, and idx_commands_device serves it.
+func (r *CommandRepo) OSUpdateCooldownActive(ctx context.Context, deviceID string, since time.Time) (bool, error) {
+	var active bool
+	err := r.db.Pool.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM commands
+		WHERE device_id = $1 AND action = 'os_update' AND created_at > $2
+		  AND NOT (COALESCE(params->>'mode', 'full') IN (`+newOSUpdateModeList+`)
+		    AND (status IN (`+cooldownFreeStatusList+`)
+		      OR left(step, 8) = 'refused_'
+		      OR step IN ('nothing_to_do', 'security_left_out', 'download_failed')))
+	)`, deviceID, since).Scan(&active)
+	return active, err
 }
 
 // ClaimQueued is the heartbeat delivery claim: one statement moves up to limit

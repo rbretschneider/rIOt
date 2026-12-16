@@ -177,6 +177,10 @@ type CommandRepository interface {
 	// finished as succeeded, failed or timed_out. Expired, cancelled and
 	// unfinished commands are ignored; devices with none are absent.
 	LatestFinishedOSUpdates(ctx context.Context) (map[string]models.Command, error)
+	// OSUpdateCooldownActive reports whether the device has an os_update created
+	// after since that counts for the automatic-patch cooldown. Runs of the new
+	// modes that were cancelled, expired, refused or did nothing do not count.
+	OSUpdateCooldownActive(ctx context.Context, deviceID string, since time.Time) (bool, error)
 	// ClaimQueued atomically moves up to limit queued, unexpired commands of the
 	// device to dispatched (heartbeat delivery), ordered by created_at.
 	ClaimQueued(ctx context.Context, deviceID string, now time.Time, limit int) ([]models.Command, error)
