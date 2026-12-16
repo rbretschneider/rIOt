@@ -645,6 +645,20 @@ The file is root:root, mode 0644, one link, at most 512 bytes, exactly these two
 
 **Hold time.** The hold and unhold commands get a 10 s termination grace (they shared the package-run grace before), so within the 2 min cleanup budget a slow host has 1 min 45 s of work time.
 
+### Check now (PATCH-DASH-001, slice 6)
+
+Check now refreshes the package lists of one apt host and installs nothing. It is the command `os_check_updates`. Nothing in the dashboard, the schedule or the automatic patching runs it by itself: an automatic run still sends only `full`.
+
+- **What root does.** The helper accepts request version 3 with mode `check` and runs exactly one command: `apt-get -o Acquire::Retries=0 -o APT::Update::Error-Mode=any update`. It changes no package, hold or configuration. If any list fails, the run is `failed`, the list age is not reset, and the output says so. The refresh is allowed only through a separate allow function for Check; the allow list of `full`, `security` and `repair` does not know it.
+- **Where the records are.** Check records live in their own directory, `/var/lib/riot-maintenance-plan` (root:riot, mode 0750), not in `/var/lib/riot-maintenance`. A previous helper never finds a new entry in the old directory, and nothing in the new directory, damaged or missing, can stop `full`, `security` or `repair`. After a run the new directory holds at most 29 records and 8 MiB. A Check record is always quiet, with at most 24 KiB of output and 192 KiB per record. A damaged entry counts as one run at its file time towards the run limit; at most 256 names are read, and more than that stops the start.
+- **Time.** 10 s prerequisites, 5 min refresh, 15 s to stop it, 15 s to finish: 5 min 40 s in all, against a root budget of 6 min, the agent's 9 min, the server's 15 min deadline and a 30 min queue.
+- **Once in 10 minutes.** The server refuses a second Check now within 10 minutes of the last one for the host (HTTP 429 with `Retry-After`, "Checked recently. Try again in N minutes."). It counts commands by their creation time and ignores any step an agent reports. The root side enforces the run limit of 12 per hour (setting in `/etc/riot-maintenance/run-limit.json`, see above); every start of Check counts towards it.
+- **Refusals.** Patching off on the agent, an old agent or helper, a host without apt, an offline host, another package operation running and the run limit each refuse with a plain sentence, and nothing is refreshed. The dashboard shows the server's own text next to the disabled button.
+- **Another program's refresh.** One case remains: if another program on the host runs a partly failed refresh, old lists can still look new. Check now cannot see that.
+- **Capabilities.** `riot-maintenance --capabilities` now prints `request-versions=1,2,3`. An older helper prints `1,2` and an older agent ignores the third value.
+
+**Operator steps.** Re-run `install.sh` as root on each apt host once. It creates `/var/lib/riot-maintenance-plan` and installs the new helper; the sudoers rules are unchanged. An agent that is old needs only an agent update (the dashboard says so); a helper that is old needs the installer (the dashboard says so). Going back to the previous helper is safe: it never reads the new directory, which can stay in place.
+
 ## Validation gate and remaining operational risks
 
 QA exercised real Linux locks/process groups, observer death, signed installer/visudo/OpenSSL/systemd-analyze checks and isolated actual apt recovery/removal-refusal fixtures. Those containers did **not** run systemd as PID 1. Before production enablement, record a disposable supported systemd host's versions and test actual fixed-unit activation, harmless maintenance surviving agent stop/restart, same-UUID reconnect/result delivery, apply/boot refusal during active/deactivating cleanup, and runtime/TERM/KILL cgroup cleanup. Unit syntax validation does not establish those service lifecycle properties. See the [QA report](../qa/MAINT-RECOVERY-001-qa-report.md).
