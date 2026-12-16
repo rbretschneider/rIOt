@@ -190,6 +190,9 @@ func (a *Agent) collectAll(ctx context.Context) models.FullTelemetryData {
 				// Updaters outside apt (EXTRA-UPD-001): the collector detected them;
 				// the agent adds the facts only it knows (config, helper, root policy).
 				a.stampExtraReadiness(ctx, v.ExtraUpdaters)
+				// Which of the new patch actions the helper and this agent support
+				// (PATCH-DASH-001 AD-010). No package manager runs for it.
+				a.stampPatchActions(ctx, v)
 			}
 		case []models.ServiceInfo:
 			data.Services = v

@@ -1,0 +1,10 @@
+Listing...
+foreign/stable,stable 2.0 i386 [upgradable from: 1.0]
+g++/stable 2.0 amd64 [upgradable from: 1.0]
+heldpkg/stable 2.0 amd64 [upgradable from: 1.0]
+libfoo++1/stable 2.0 amd64 [upgradable from: 1.0]
+name-security/stable 2.0 amd64 [upgradable from: 1.0]
+plain/stable 2.0 amd64 [upgradable from: 1.0]
+sec-only/stable-security 2.0 amd64 [upgradable from: 1.0]
+twosrc/stable,stable-security 2.0 amd64 [upgradable from: 1.0]
+unk/unknown 2.0 amd64 [upgradable from: 1.0]
