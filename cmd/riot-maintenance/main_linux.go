@@ -101,9 +101,6 @@ func runWith(args []string, stdout io.Writer) error {
 	defer store.Close()
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
-	if err = maintenance.CheckPrerequisites(ctx); err != nil {
-		return err
-	}
 	worker := maintenance.Worker{
 		Store:   store,
 		Runner:  maintenance.ExecRunner{},
@@ -123,9 +120,55 @@ func runWith(args []string, stdout io.Writer) error {
 		},
 	}
 	wireListAge(&worker)
+	return start(ctx, store, &worker, productionSeams())
+}
+
+// startStore is the part of the root state that the start order uses.
+type startStore interface {
+	maintenance.RecordStore
+	CheckRunLimit(now time.Time, limit int) error
+}
+
+// startSeams are the effects of a start that tests replace.
+type startSeams struct {
+	readLimit     func() maintenance.RunLimit
+	prerequisites func(context.Context) error
+	readTerminal  func(id string) (maintenance.Record, error)
+	readInbox     func() (maintenance.Request, error)
+	now           func() time.Time
+	journal       func(line string)
+}
+
+func productionSeams() startSeams {
+	return startSeams{
+		readLimit:     maintenance.ReadRunLimit,
+		prerequisites: maintenance.CheckPrerequisites,
+		readTerminal:  maintenance.ReadTerminal,
+		readInbox:     maintenance.ReadInbox,
+		now:           time.Now,
+		journal:       func(line string) { fmt.Fprintln(os.Stderr, "maintenance:", line) },
+	}
+}
+
+// start is the order of a start after the lock and the store (PATCH-DASH-001
+// AD-006), and it matters:
+//
+//  1. An unfinished run, or one with released holds, is recovered as before: the
+//     prerequisites, the holds put back, the record closed, the request refused.
+//     No run starts. This comes first because a reached run limit must never keep
+//     kernel and GPU holds off for up to an hour, and it never reads the setting,
+//     so a fault in the setting cannot reach it.
+//  2. The run limit setting is read and the run limit is checked. A fault in the
+//     setting goes to the journal only: the run's output and records stay as they
+//     were. A refused run writes no record.
+//  3. Only then the prerequisites and the request.
+func start(ctx context.Context, store startStore, worker *maintenance.Worker, seams startSeams) error {
 	prior, err := store.Current()
 	if err == nil && (!prior.Terminal() || prior.HoldsReleased) {
-		if archived, archiveErr := maintenance.ReadTerminal(prior.CommandID); archiveErr == nil && archived.Terminal() && !archived.HoldsReleased {
+		if err = seams.prerequisites(ctx); err != nil {
+			return err
+		}
+		if archived, archiveErr := seams.readTerminal(prior.CommandID); archiveErr == nil && archived.Terminal() && !archived.HoldsReleased {
 			if err = store.Save(archived); err != nil {
 				return err
 			}
@@ -137,7 +180,23 @@ func runWith(args []string, stdout io.Writer) error {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("read previous status: %w", err)
 	}
-	req, err := maintenance.ReadInbox()
+	limit := seams.readLimit()
+	if limit.Fault != nil && limit.Origin == maintenance.RunLimitFromFault {
+		seams.journal(limit.FaultLogLine())
+	}
+	value := limit.Value
+	if limit.Origin == maintenance.RunLimitUnreadable {
+		// Root is never "unreadable" (it treats a refusal as a fault), but a value of
+		// zero must never mean "no limit" or "no run": use the fault value.
+		value = maintenance.RunLimitFaultValue
+	}
+	if err = store.CheckRunLimit(seams.now(), value); err != nil {
+		return err
+	}
+	if err = seams.prerequisites(ctx); err != nil {
+		return err
+	}
+	req, err := seams.readInbox()
 	if err != nil {
 		return err
 	}

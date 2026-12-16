@@ -1424,7 +1424,11 @@ exec /usr/sbin/visudo.fixture-real "$@"
     def assert_nothing_recorded(self):
         self.assertFalse(EXTRA_POLICY.exists(), 'no policy file may be created')
         self.assertFalse(EXTRA_DROPIN.exists(), 'no drop-in may be created')
-        self.assertFalse(Path('/etc/riot-maintenance').exists())
+        # PATCH-DASH-001 slice 1 (12.4 rule 30): the directory now exists on every apt
+        # host, because the installer creates the run limit setting in it. It still
+        # holds nothing else: no policy file, and no unit drop-in directory.
+        names = {p.name for p in Path('/etc/riot-maintenance').glob('*')}
+        self.assertLessEqual(names, {'run-limit.json'}, 'only the run limit setting may exist in /etc/riot-maintenance')
         self.assertFalse(Path('/etc/systemd/system/riot-maintenance.service.d').exists())
 
     def installed_order(self):
@@ -1748,14 +1752,143 @@ exec /usr/sbin/visudo.fixture-real "$@"
                 shutil.rmtree(stale)
         twice = self.measured_run(opted_in_already, lambda: self.run_installer('--non-interactive'))
         live = lambda paths: {p for p in paths if not p.startswith('/var/backups')}
+        # PATCH-DASH-001 slice 1 (12.4 rule 30): /etc/riot-maintenance exists on every
+        # apt host now, so an opt-in no longer adds that directory.
         self.assertEqual(sorted(live(opted[0]) - live(plain[0])),
-                         ['/etc/riot-maintenance', '/etc/riot-maintenance/extra-updaters.json', '/etc/systemd/system/riot-maintenance.service.d', '/etc/systemd/system/riot-maintenance.service.d/50-riot-extra-updaters.conf'],
-                         'an opt-in creates exactly the policy, the drop-in and their two directories')
+                         ['/etc/riot-maintenance/extra-updaters.json', '/etc/systemd/system/riot-maintenance.service.d', '/etc/systemd/system/riot-maintenance.service.d/50-riot-extra-updaters.conf'],
+                         'an opt-in creates exactly the policy, the drop-in and the drop-in directory')
         self.assertEqual(live(twice[0]), live(opted[0]), 'a repeated run creates no further path outside the one backup it always makes')
         kept = [p for p in twice[1] if p.endswith('etc/riot-maintenance') or '/riot-maintenance/' in p or p.endswith('riot-maintenance.service.d') or '/riot-maintenance.service.d/' in p]
-        self.assertEqual(len(kept), 4, 'the backup of an opted-in host holds the two files and their two directories: %r' % kept)
+        self.assertEqual(len(kept), 5, 'the backup of an opted-in host holds the policy, the run limit setting, the drop-in and their two directories: %r' % kept)
         self.assertEqual(EXTRA_POLICY.stat().st_size, len(POLICY_ON), 'NFR-002: the policy is one small fixed-size record')
         self.assertEqual(opted[3], plain[3], 'no extra network request')
+
+    # ---- PATCH-DASH-001 slice 1: the run limit setting ----------------------------
+
+    RUN_LIMIT = Path('/etc/riot-maintenance/run-limit.json')
+    RUN_LIMIT_DEFAULT = '{"version":1,"max_runs_per_hour":12}\n'
+
+    def run_limit_identity(self):
+        info = self.RUN_LIMIT.stat()
+        return self.RUN_LIMIT.read_bytes(), info.st_ino, info.st_mtime_ns, info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode), info.st_nlink
+
+    def place_run_limit(self, content, mode=0o644):
+        self.RUN_LIMIT.parent.mkdir(parents=True, exist_ok=True)
+        self.RUN_LIMIT.parent.chmod(0o755)
+        self.RUN_LIMIT.write_bytes(content)
+        self.RUN_LIMIT.chmod(mode)
+
+    def test_PD_AC081_created_once_and_kept(self):
+        with self.subTest(case='a host without the file gets exactly the default, root-owned, 0644, one link'):
+            result = self.run_installer('--non-interactive')
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            content, _, _, uid, gid, mode, links = self.run_limit_identity()
+            self.assertEqual(content, self.RUN_LIMIT_DEFAULT.encode())
+            self.assertEqual((uid, gid, mode, links), (0, 0, 0o644, 1))
+            info = self.RUN_LIMIT.parent.stat()
+            self.assertEqual((info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)), (0, 0, 0o755))
+            self.assertIn('Maintenance run limit: created', result.stdout)
+            self.assertFalse(EXTRA_POLICY.exists(), 'the setting is not an opt-in: no policy file')
+            self.assertFalse(EXTRA_DROPIN.exists(), 'the setting is not an opt-in: no drop-in')
+            probe = subprocess.run(['runuser', '-u', 'riot', '--', 'sh', '-c', 'echo x >> "$1"', '_', str(self.RUN_LIMIT)], capture_output=True)
+            self.assertNotEqual(probe.returncode, 0, 'riot must not be able to write the setting')
+            self.assertTrue(os.access(self.RUN_LIMIT, os.R_OK))
+            probe = subprocess.run(['runuser', '-u', 'riot', '--', 'cat', str(self.RUN_LIMIT)], capture_output=True)
+            self.assertEqual(probe.stdout, self.RUN_LIMIT_DEFAULT.encode(), 'riot can read it, so the agent can answer in words')
+        with self.subTest(case='a second run leaves the created file byte for byte, on the same inode'):
+            before = self.run_limit_identity()
+            result = self.run_installer('--non-interactive')
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(self.run_limit_identity(), before)
+            self.assertIn('left unchanged', result.stdout)
+            self.assertIn('riot-agent doctor', result.stdout)
+        for name, content, mode in (
+            ('an edited value', b'{"version":1,"max_runs_per_hour":8}\n', 0o644),
+            ('an edited value with other spacing', b'{ "version": 1, "max_runs_per_hour": 20 }', 0o644),
+            ('a value out of range', b'{"version":1,"max_runs_per_hour":99}\n', 0o644),
+            ('broken JSON', b'{"version":1,', 0o644),
+            ('binary garbage', b'\xff\x00\xfe', 0o644),
+            ('an empty file', b'', 0o644),
+            ('a file of mode 0600', b'{"version":1,"max_runs_per_hour":7}\n', 0o600),
+        ):
+            with self.subTest(case=name + ' stays byte for byte and is never judged'):
+                self.reinit()
+                self.place_run_limit(content, mode)
+                before = self.run_limit_identity()
+                result = self.run_installer('--non-interactive')
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(self.run_limit_identity(), before)
+                self.assertIn('left unchanged', result.stdout)
+                self.assertNotIn('max_runs_per_hour', result.stdout + result.stderr, 'the installer does not read the value')
+                self.assertNotIn('created', result.stdout.split('Maintenance run limit', 1)[-1].split('\n', 1)[0])
+        with self.subTest(case='the file is created when only the policy directory exists'):
+            self.reinit()
+            EXTRA_POLICY.parent.mkdir(parents=True, exist_ok=True)
+            result = self.run_installer('--non-interactive')
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(self.RUN_LIMIT.read_bytes(), self.RUN_LIMIT_DEFAULT.encode())
+
+    def test_PD_AC081_unsafe_setting_stops_before_the_first_change(self):
+        def link():
+            self.RUN_LIMIT.parent.mkdir(parents=True, exist_ok=True)
+            self.RUN_LIMIT.symlink_to('/etc/passwd')
+        def foreign_owner():
+            self.place_run_limit(self.RUN_LIMIT_DEFAULT.encode())
+            os.chown(self.RUN_LIMIT, 1, 1)
+        def group_writable():
+            self.place_run_limit(self.RUN_LIMIT_DEFAULT.encode(), 0o664)
+        def world_writable():
+            self.place_run_limit(self.RUN_LIMIT_DEFAULT.encode(), 0o666)
+        def directory():
+            self.RUN_LIMIT.mkdir(parents=True)
+        def pipe():
+            self.RUN_LIMIT.parent.mkdir(parents=True, exist_ok=True)
+            os.mkfifo(self.RUN_LIMIT, 0o644)
+        for name, setup, message in (
+            ('a symbolic link', link, 'Unsafe privileged file'),
+            ('a foreign owner', foreign_owner, 'Unsafe privileged file'),
+            ('a file writable by the group', group_writable, 'Writable privileged file'),
+            ('a file writable by everyone', world_writable, 'Writable privileged file'),
+            ('a directory in its place', directory, 'Unsafe privileged file'),
+            ('a pipe in its place', pipe, 'Unsafe privileged file'),
+        ):
+            with self.subTest(case=name):
+                self.reinit()
+                setup()
+                result = self.run_installer('--non-interactive')
+                self.assert_refused_without_replacement(result)
+                self.assertIn(message, result.stderr)
+                self.assertIn(str(self.RUN_LIMIT), result.stderr)
+        with self.subTest(case='a link is not followed: its target is untouched'):
+            self.assertEqual(Path('/etc/passwd').read_bytes().startswith(b'root:'), True)
+
+    def test_PD_AC081_no_setting_without_detached_maintenance(self):
+        real, aside = Path('/usr/bin/apt-get'), Path('/usr/bin/apt-get.aside')
+        real.rename(aside)
+        try:
+            result = self.run_installer('--non-interactive')
+        finally:
+            aside.rename(real)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('detached apt maintenance: false', result.stdout)
+        self.assertFalse(self.RUN_LIMIT.exists(), 'a host without detached maintenance gets no setting')
+        self.assertNotIn('Maintenance run limit', result.stdout)
+
+    def test_PD_AC081_a_bad_setting_on_a_host_without_detached_maintenance_is_not_judged(self):
+        self.place_run_limit(self.RUN_LIMIT_DEFAULT.encode(), 0o666)
+        real, aside = Path('/usr/bin/apt-get'), Path('/usr/bin/apt-get.aside')
+        real.rename(aside)
+        try:
+            result = self.run_installer('--non-interactive')
+        finally:
+            aside.rename(real)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(stat.S_IMODE(self.RUN_LIMIT.stat().st_mode), 0o666, 'the installer left the file alone')
+
+    def test_PD_AC081_installer_literal_is_the_default_of_the_helper(self):
+        # The same bytes are compared with internal/maintenance in scripts/run_limit_installer_test.go.
+        text = SOURCE.read_text()
+        self.assertIn("printf '" + self.RUN_LIMIT_DEFAULT.replace('\n', '\\n') + "' > \"$STAGE/run-limit.json\"", text)
 
     def test_EU_SEC002_write_order_optin_and_revoke(self):
         self.dietpi()
