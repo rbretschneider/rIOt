@@ -605,6 +605,11 @@ func (h *Handlers) Telemetry(w http.ResponseWriter, r *http.Request) {
 		h.noteClamp(deviceID, clampKindSnapshot, sentAt, receivedAt)
 	}
 
+	// The updates section is untrusted agent text: cut and clean it before the
+	// size check, storage and broadcast. It never rejects the report
+	// (PATCH-DASH-001 AD-011).
+	limitUpdatesSection(snap.Data.Updates)
+
 	// Extract logs BEFORE storing the snapshot so they don't bloat the JSONB blob.
 	// Logs are stored in their own tables, not in the telemetry snapshot.
 	deviceLogs := snap.Data.Logs

@@ -339,6 +339,60 @@ func (r *CommandRepo) OSUpdateCooldownActive(ctx context.Context, deviceID strin
 	return active, err
 }
 
+// checkNowAction is the action name of Check now. The action itself arrives
+// with its own slice (PATCH-DASH-001 slice 6); the fleet updates answer already
+// reads its rows so that the 10-minute limit shows in it.
+const checkNowAction = "os_check_updates"
+
+// RecentUpdateCommands implements CommandRepository; see the interface. One
+// statement, two LATERAL lookups per device on idx_commands_device, each
+// stopping at its first row. Only the mode, status, step and time are read: no
+// result text, no output and no parameters beyond the mode leave the database.
+// A refused run of a new mode is skipped, except the one refused because the
+// package state is broken, so a harmless refusal never hides a failed run.
+func (r *CommandRepo) RecentUpdateCommands(ctx context.Context, checkSince time.Time) (map[string]UpdateCommandFacts, error) {
+	rows, err := r.db.Pool.Query(ctx, `SELECT d.id, run.mode, run.status, run.step, chk.created_at
+		FROM devices d
+		LEFT JOIN LATERAL (
+			SELECT COALESCE(params->>'mode', 'full') AS mode, status, step FROM commands
+			WHERE device_id = d.id AND action = 'os_update' AND status IN (`+finishedOSUpdateStatusList+`)
+			  AND NOT (COALESCE(params->>'mode', 'full') IN (`+newOSUpdateModeList+`)
+			    AND left(step, 8) = 'refused_' AND step <> 'refused_package_state_broken')
+			ORDER BY created_at DESC LIMIT 1) run ON true
+		LEFT JOIN LATERAL (
+			SELECT created_at FROM commands
+			WHERE device_id = d.id AND action = '`+checkNowAction+`' AND created_at > $1
+			  AND status NOT IN (`+cooldownFreeStatusList+`) AND left(step, 8) <> 'refused_'
+			ORDER BY created_at DESC LIMIT 1) chk ON true
+		WHERE run.status IS NOT NULL OR chk.created_at IS NOT NULL`, checkSince)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := map[string]UpdateCommandFacts{}
+	for rows.Next() {
+		var id string
+		var mode, status, step *string
+		var checkAt *time.Time
+		if err := rows.Scan(&id, &mode, &status, &step, &checkAt); err != nil {
+			return nil, err
+		}
+		facts := UpdateCommandFacts{CheckAt: checkAt}
+		if status != nil {
+			facts.Run = &UpdateRunFact{Status: *status}
+			if mode != nil {
+				facts.Run.Mode = *mode
+			}
+			if step != nil {
+				facts.Run.Step = *step
+			}
+		}
+		out[id] = facts
+	}
+	return out, rows.Err()
+}
+
 // ClaimQueued is the heartbeat delivery claim: one statement moves up to limit
 // queued, unexpired commands of the device to dispatched and stamps their
 // deadline. FOR UPDATE SKIP LOCKED plus the repeated outer guard make each

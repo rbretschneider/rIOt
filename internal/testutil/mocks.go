@@ -308,6 +308,10 @@ type MockTelemetryRepo struct {
 	// is invoked. Tests for AD-011 assert this is NOT set after calling the
 	// FleetContainers handler.
 	GetAllLatestSnapshotsCalled bool
+	// FleetUpdateInputs is what GetFleetUpdateInputs returns (PATCH-DASH-001),
+	// and FleetUpdateInputsCalls the device ID of every call.
+	FleetUpdateInputs      []db.FleetUpdateInput
+	FleetUpdateInputsCalls []string
 	// Now, when set, makes the "latest" reads ignore snapshots stamped more than
 	// models.TelemetryFutureTolerance ahead of it (SEC C-3).
 	Now func() time.Time
@@ -472,6 +476,23 @@ func (m *MockTelemetryRepo) GetGPUDeviceIDs(_ context.Context) ([]string, error)
 		}
 	}
 	return ids, nil
+}
+
+// GetFleetUpdateInputs returns FleetUpdateInputs, limited to deviceID when it
+// is not empty. It records the calls so a test can prove which query served a
+// request.
+func (m *MockTelemetryRepo) GetFleetUpdateInputs(_ context.Context, deviceID string) ([]db.FleetUpdateInput, error) {
+	m.FleetUpdateInputsCalls = append(m.FleetUpdateInputsCalls, deviceID)
+	if m.Err != nil {
+		return nil, m.Err
+	}
+	out := []db.FleetUpdateInput{}
+	for _, in := range m.FleetUpdateInputs {
+		if deviceID == "" || in.DeviceID == deviceID {
+			out = append(out, in)
+		}
+	}
+	return out, nil
 }
 
 // FleetContainerLeaderboardFixture allows tests to set up the fixture data for
@@ -1316,6 +1337,59 @@ func (m *MockCommandRepo) OSUpdateCooldownActive(_ context.Context, deviceID str
 		return true, nil
 	}
 	return false, nil
+}
+
+// RecentUpdateCommands mirrors the SQL: per device the newest finished os_update
+// that counts for "Repair package state" (a refused run of a new mode is skipped
+// unless the package state was broken) and the newest Check now created after
+// checkSince that was not refused, cancelled or expired.
+func (m *MockCommandRepo) RecentUpdateCommands(_ context.Context, checkSince time.Time) (map[string]db.UpdateCommandFacts, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.begin("RecentUpdateCommands"); err != nil {
+		return nil, err
+	}
+	out := map[string]db.UpdateCommandFacts{}
+	var runAt = map[string]time.Time{}
+	var checkAt = map[string]time.Time{}
+	for _, c := range m.Commands {
+		facts := out[c.DeviceID]
+		switch c.Action {
+		case models.ActionOSUpdate:
+			switch models.CommandState(c.Status) {
+			case models.CommandSucceeded, models.CommandFailed, models.CommandTimedOut:
+			default:
+				continue
+			}
+			if isNewOSUpdateMode(c) && strings.HasPrefix(c.Step, "refused_") && c.Step != "refused_package_state_broken" {
+				continue
+			}
+			if prev, ok := runAt[c.DeviceID]; ok && !c.CreatedAt.After(prev) {
+				continue
+			}
+			runAt[c.DeviceID] = c.CreatedAt
+			mode, _ := c.Params[models.ParamMode].(string)
+			if mode == "" {
+				mode = models.OSUpdateModeFull
+			}
+			facts.Run = &db.UpdateRunFact{Mode: mode, Status: c.Status, Step: c.Step}
+		case "os_check_updates":
+			if !c.CreatedAt.After(checkSince) || strings.HasPrefix(c.Step, "refused_") ||
+				models.CommandState(c.Status) == models.CommandCancelled || models.CommandState(c.Status) == models.CommandExpired {
+				continue
+			}
+			if prev, ok := checkAt[c.DeviceID]; ok && !c.CreatedAt.After(prev) {
+				continue
+			}
+			checkAt[c.DeviceID] = c.CreatedAt
+			at := c.CreatedAt
+			facts.CheckAt = &at
+		default:
+			continue
+		}
+		out[c.DeviceID] = facts
+	}
+	return out, nil
 }
 
 func (m *MockCommandRepo) ListActive(_ context.Context, deviceID, targetKey string) ([]models.Command, error) {
