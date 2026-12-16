@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
+	"strconv"
 	"time"
 
 	"github.com/DesyncTheThird/rIOt/internal/models"
@@ -287,6 +290,144 @@ func (r *TelemetryRepo) GetGPUDeviceIDs(ctx context.Context) ([]string, error) {
 		ids = append(ids, id)
 	}
 	return ids, rows.Err()
+}
+
+// Bounds of fleetUpdateInputsSQL. fleetUpdateLookback is how many of a device's
+// newest snapshots are looked at for a section that the newest snapshot dropped
+// (storage quota, PATCH-DASH-001 AD-009); fleetUpdateContainerCap is how many
+// outdated containers one device lists.
+const (
+	fleetUpdateLookback     = 200
+	fleetUpdateContainerCap = 200
+)
+
+// The same bounds as text, for the query: the planner must see the numbers.
+var (
+	fleetUpdateLookbackSQL     = strconv.Itoa(fleetUpdateLookback)
+	fleetUpdateContainerCapSQL = strconv.Itoa(fleetUpdateContainerCap)
+)
+
+// fleetUpdateNames renders a list of names cut in SQL: at most 1,000 entries of
+// at most 128 characters, or an empty list when expr is not an array.
+func fleetUpdateNames(expr string) string {
+	return `COALESCE((SELECT jsonb_agg(left(n,128) ORDER BY ord) FROM jsonb_array_elements_text(
+ CASE WHEN jsonb_typeof(` + expr + `)='array' THEN ` + expr + ` ELSE '[]'::jsonb END) WITH ORDINALITY AS names(n,ord) WHERE ord<=1000),'[]'::jsonb)`
+}
+
+// fleetUpdateReportSQL is the allowlisted, cut projection of a stored updates
+// section (v.u). It has the shape of models.UpdateInfo, and nothing else of the
+// snapshot leaves the database. Package rows are cut to 1,000 with texts of at
+// most 128 characters; the held lists likewise (AD-009, AD-011).
+var fleetUpdateReportSQL = `jsonb_build_object(
+ 'package_manager', left(v.u->>'package_manager',32),
+ 'pending_updates', v.u->'pending_updates',
+ 'pending_security_count', v.u->'pending_security_count',
+ 'pending_kernel_update', v.u->'pending_kernel_update',
+ 'pending_reboot_class_count', v.u->'pending_reboot_class_count',
+ 'reboot_required', v.u->'reboot_required',
+ 'last_check_time', v.u->'last_check_time',
+ 'lists_freshness', left(v.u->>'lists_freshness',16),
+ 'allow_patching', v.u->'allow_patching',
+ 'check_failed', v.u->'check_failed',
+ 'platform', left(v.u->>'platform',32),
+ 'patch_actions', CASE WHEN jsonb_typeof(v.u->'patch_actions')='array' THEN v.u->'patch_actions' END,
+ 'release_upgrade', CASE WHEN jsonb_typeof(v.u->'release_upgrade')='object' THEN jsonb_build_object(
+   'status', left(v.u->'release_upgrade'->>'status',16), 'name', left(v.u->'release_upgrade'->>'name',128)) END,
+ 'extra_updaters', CASE WHEN jsonb_typeof(v.u->'extra_updaters')='array' THEN v.u->'extra_updaters' END,
+ 'held_packages', ` + fleetUpdateNames("v.u->'held_packages'") + `,
+ 'other_holds', CASE WHEN jsonb_typeof(v.u->'other_holds')='object' THEN jsonb_build_object(
+   'status', left(v.u->'other_holds'->>'status',16), 'total', v.u->'other_holds'->'total',
+   'packages', ` + fleetUpdateNames("v.u->'other_holds'->'packages'") + `) END,
+ 'updates', COALESCE((SELECT jsonb_agg(jsonb_build_object(
+   'name', left(p->>'name',128), 'current_ver', left(p->>'current_ver',128), 'new_ver', left(p->>'new_ver',128),
+   'is_security', p->'is_security', 'class', left(p->>'class',16), 'source', left(p->>'source',128),
+   'security', left(p->>'security',8)) ORDER BY ord)
+   FROM jsonb_array_elements(CASE WHEN jsonb_typeof(v.u->'updates')='array' THEN v.u->'updates' ELSE '[]'::jsonb END)
+   WITH ORDINALITY AS pk(p,ord) WHERE ord<=1000),'[]'::jsonb))`
+
+// fleetUpdateInputsSQL: one statement. Per device and section it looks at the
+// newest snapshots, at most fleetUpdateLookback, newest first, and takes the
+// first one that has the section, so a snapshot trimmed by the storage quota
+// does not hide the last known state. The ordered index scan on
+// (device_id, timestamp DESC) feeds the lookup lazily: when the newest snapshot
+// has the section, one row is read and its data column is opened once. The
+// section is extracted in a subquery with OFFSET 0, which stops the planner
+// from repeating the extraction at every use. The limits are written into the
+// text as numbers, because the planner must see them to choose the ordered
+// scan. A host that cannot have the section is not looked at: Windows and macOS
+// have no package data, and a host without Docker has no containers.
+var fleetUpdateInputsSQL = `SELECT d.id, d.hostname, d.status, d.os_family, d.os_name, COALESCE(d.agent_version,''), d.auto_patch,
+ up.ts, up.report, dk.outdated, dk.outdated_total, dk.unchecked
+FROM devices d
+LEFT JOIN LATERAL (
+ SELECT x.timestamp AS ts, ` + fleetUpdateReportSQL + ` AS report
+ FROM (SELECT timestamp, data FROM telemetry_snapshots
+       WHERE device_id=d.id AND d.os_family NOT IN ('windows','macos') AND ` + notFutureDatedSQL + `
+       ORDER BY timestamp DESC LIMIT ` + fleetUpdateLookbackSQL + `) x
+ CROSS JOIN LATERAL (SELECT x.data->'updates' AS u OFFSET 0) v
+ WHERE jsonb_typeof(v.u)='object'
+ ORDER BY x.timestamp DESC LIMIT 1) up ON true
+LEFT JOIN LATERAL (
+ SELECT
+  (SELECT jsonb_agg(jsonb_build_object('id',left(c->>'id',128),'name',left(c->>'name',128),'image',left(c->>'image',512)) ORDER BY ord)
+   FROM (SELECT c, ord FROM jsonb_array_elements(w.arr) WITH ORDINALITY AS e(c,ord)
+         WHERE c->>'update_status'='update_available' ORDER BY ord LIMIT ` + fleetUpdateContainerCapSQL + `) o) AS outdated,
+  (SELECT count(*) FROM jsonb_array_elements(w.arr) AS e(c) WHERE c->>'update_status'='update_available') AS outdated_total,
+  (SELECT count(*) FROM jsonb_array_elements(w.arr) AS e(c)
+   WHERE c->>'state'='running' AND COALESCE(c->>'update_status','') IN ('','check_failed')) AS unchecked
+ FROM (SELECT timestamp, data FROM telemetry_snapshots
+       WHERE device_id=d.id AND d.docker_available AND ` + notFutureDatedSQL + `
+       ORDER BY timestamp DESC LIMIT ` + fleetUpdateLookbackSQL + `) y
+ CROSS JOIN LATERAL (SELECT y.data->'docker' AS dk OFFSET 0) v
+ CROSS JOIN LATERAL (SELECT CASE WHEN jsonb_typeof(v.dk->'containers')='array' THEN v.dk->'containers' ELSE '[]'::jsonb END AS arr OFFSET 0) w
+ WHERE jsonb_typeof(v.dk)='object'
+ ORDER BY y.timestamp DESC LIMIT 1) dk ON true
+WHERE ($1 = '' OR d.id = $1)
+ORDER BY lower(d.hostname), d.id`
+
+// GetFleetUpdateInputs implements TelemetryRepository; see the interface.
+func (r *TelemetryRepo) GetFleetUpdateInputs(ctx context.Context, deviceID string) ([]FleetUpdateInput, error) {
+	rows, err := r.db.Pool.Query(ctx, fleetUpdateInputsSQL, deviceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []FleetUpdateInput{}
+	for rows.Next() {
+		var in FleetUpdateInput
+		var report, outdated []byte
+		var outdatedTotal, unchecked *int
+		if err := rows.Scan(&in.DeviceID, &in.Hostname, &in.Status, &in.OSFamily, &in.OSName, &in.AgentVersion, &in.AutoPatch,
+			&in.UpdatesAt, &report, &outdated, &outdatedTotal, &unchecked); err != nil {
+			return nil, err
+		}
+		if len(report) > 0 {
+			var u models.UpdateInfo
+			if err := json.Unmarshal(report, &u); err != nil {
+				// One unreadable report must not hide every other host. This one
+				// then has no report, which reads as "can't tell", never as zero.
+				slog.Warn("fleet updates: stored report unreadable", "device_id", in.DeviceID, "error", err.Error())
+				in.UpdatesAt = nil
+			} else {
+				u.LimitReported()
+				in.Updates = &u
+			}
+		}
+		if len(outdated) > 0 {
+			if err := json.Unmarshal(outdated, &in.Containers.Outdated); err != nil {
+				return nil, fmt.Errorf("decode containers of device %s: %w", in.DeviceID, err)
+			}
+		}
+		if outdatedTotal != nil {
+			in.Containers.OutdatedTotal = *outdatedTotal
+		}
+		if unchecked != nil {
+			in.Containers.Unchecked = *unchecked
+		}
+		out = append(out, in)
+	}
+	return out, rows.Err()
 }
 
 // GetFleetContainerLeaderboard returns a slim container projection per device

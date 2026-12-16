@@ -40,6 +40,7 @@
 - **Signed, fail-closed agent auto-update** — agents install new versions automatically, but only after verifying an ed25519 signature on the release checksums against a public key compiled into the agent; anything unsigned or unverifiable is refused and the running version keeps working. The `riot` user holds no arbitrary-root sudo rule (see [Agent Auto-Update and Release Signing](#agent-auto-update-and-release-signing))
 - **Uptime probes** — unified Probes page showing server probes (HTTP, DNS, ping/ICMP — run by the server) and device probes (shell, HTTP, port check, file check, container exec — run by agents) in two separate sections; per-device probe assertion templates for response validation; full history and status tracking for both types
 - **Fleet management** — agent version overview, bulk update, and patch status across devices
+- **Updates page and tiles** — the Devices page shows five tiles (**Security updates**, **Package updates**, **Reboots needed**, **Containers outdated**, **Can't tell**) and a link with the count of every outdated item. Each tile opens **Updates** (Infrastructure in the navigation) with its filter applied. The page lists one row per outdated item (server, item, installed, available, type, source, flags), with search, filters, sorting and grouping kept in the URL, and the device page shows the same table for one device. Old or missing data is never shown as "up to date" ([details](#fleet-updates-page))
 - **Bounded apt recovery** — independent signed maintenance worker repairs interrupted configuration and attempts one no-removal dependency repair before updates; repair-only mode is available through the existing API. Explicit root migration required; see [OS maintenance](docs/ops/os-maintenance.md)
 - **Remote commands** — send commands to agents from the dashboard: Docker start/stop/restart/update, OS patching, enable automatic updates, agent update, system reboot, system shutdown (with per-command permission controls); all commands generate informational events with container context for full audit trail; command output capture with per-device activity log
 - **Command lifecycle** — every command is tracked by ID through queued, dispatched, acknowledged, running, and verifying to a final state, and the dashboard shows the real state and current step; queued commands expire instead of firing days late and can be cancelled; agents keep final results in a durable outbox and deliver them over HTTP when the WebSocket is down ([details](#command-lifecycle))
@@ -57,7 +58,7 @@
 - **Reboot-class package gating** — optionally hold GPU driver and kernel packages at the OS level (`apt-mark hold` / dnf5 `excludepkgs`) so they can only be applied during a maintenance window, followed by an automatic reboot, preventing out-of-band driver/kernel upgrades from breaking GPU containers mid-day; two-sided opt-in, off by default, with reboot-required detection and GPU-container blast-radius visibility ([details](#reboot-class-package-gating))
 - **Patch badge** — each device shows one badge, **Auto**, **Manual**, **Blocked** or **Needs you**, with a four-line explanation (automatic patching, reboot, what needs you, data age). **Needs you** appears only when updates are pending or a reboot is required and nothing will apply them, or when rIOt refused an update for a reason only you can fix. **Blocked** (amber) means rIOt refused an update for a reason you cannot act on. A setting alone, such as "auto-patch off" on a host with nothing pending, is shown as neutral information under **Manual**. A reboot date is shown as an estimate in the server's display zone, or as Unknown when it cannot be predicted ([details](#patch-badge), [time zone](#time-display))
 - **DietPi updates in the patch flow** — opt in per device with `commands.allow_extra_updaters: [dietpi]` and a root re-run of `install.sh`. The maintenance worker then runs DietPi's own `dietpi-update` after apt during a patch, and the dashboard shows DietPi updates next to apt updates. No sudoers line is added ([details](#dietpi-updates))
-- **Manual patch with an opt-in reboot** — the Patch confirmation offers **Reboot automatically if the patch requires it**. "Reboot needed" always means a reboot is required now, never that a pending kernel update will need one later. Package lists that are older than the apt configuration show "Package lists out of date" instead of a phantom update count ([details](#manual-patch-and-reboot))
+- **Manual patch with an opt-in reboot** — the **Patch everything** confirmation offers **Reboot automatically if the patch requires it**. "Reboot needed" always means a reboot is required now, never that a pending kernel update will need one later. Package lists that are older than the apt configuration show "Package lists out of date" instead of a phantom update count ([details](#manual-patch-and-reboot))
 - **Reboots and shutdowns wait for the package manager** — every agent-initiated reboot and every shutdown on a dpkg host waits up to 10 minutes for a running `apt`/`dpkg` to finish. If the lock stays held, or its state cannot be determined, the reboot or shutdown is skipped and reported, never forced. The shutdown result is truthful: a shutdown that sudo refuses reports `failed`. On a Linux host set up by the installer, remote shutdown is opt-in (SHUTDOWN-SUDO-001). The installer adds the one `systemctl poweroff` sudo rule only when you answer yes to "Allow remote shutdown from dashboard?" or when `commands.allow_shutdown` is `true` and you re-run `install.sh` as root ([how to enable it](#shutdown-on-linux-and-the-sudo-rule)). Upgrade the server before the agents ([details](#reboots-and-the-dpkg-lock))
 - **Expected activity** — an update, restart, stack action, patch, reboot, shutdown or agent update that you or a schedule starts no longer raises a "container died" or "device offline" alert. rIOt records the disruption as an `info` event that names the action and who started it, shows what each device is doing on the Devices page, and raises one alert that names the action only when something is still down afterwards. Every window is bounded, the powered-off state after a shutdown is quiet, and no agent change is needed ([details](#expected-activity))
 - **Dead man's switch** — optional agent heartbeat to external healthcheck services (e.g., Healthchecks.io)
@@ -679,7 +680,7 @@ New installs via `install.sh` include all rules automatically.
 | `disk` | Block devices, mounted filesystems with usage, disk I/O metrics (reads/writes, bytes, queue depth); pool and union filesystems are automatically identified and displayed in a separate "Storage Pools" card section on the device detail page — detected by filesystem type (ZFS, Btrfs, bcachefs, mergerfs, unionfs, Unraid `shfs`/`fuse.shfs`) or by device path (mdraid arrays `/dev/md*`, LVM and device-mapper volumes `/dev/mapper/*` and `/dev/dm-*`; Docker device-mapper and live-boot overlays are excluded) |
 | `network` | Interfaces, IPs, MACs, state, bytes tx/rx, default gateway, DNS servers |
 | `os_info` | OS name/version, kernel, uptime, timezone, locale, init system |
-| `updates` | Package manager, pending updates, security updates, kernel update status, unattended-upgrades status; classifies each pending update as `gpu_driver` / `kernel` / standard and detects reboot-required state (on apt: `/var/run/reboot-required`, or an installed kernel newer than the running one; on dnf: `dnf needs-restarting -r`); on apt it also reports whether the package lists are `fresh`, `stale` or `unknown` (`lists_freshness`); on a DietPi host it also reports DietPi as an extra updater (`extra_updaters`, read-only, no new collector name needed) — see [Reboot-Class Package Gating](#reboot-class-package-gating), [Manual patch and reboot](#manual-patch-and-reboot) and [DietPi updates](#dietpi-updates) |
+| `updates` | Package manager, pending updates, security updates, kernel update status, unattended-upgrades status; classifies each pending update as `gpu_driver` / `kernel` / standard and detects reboot-required state (on apt: `/var/run/reboot-required`, or an installed kernel newer than the running one; on dnf: `dnf needs-restarting -r`); on apt it also reports whether the package lists are `fresh`, `stale` or `unknown` (`lists_freshness`); on a DietPi host it also reports DietPi as an extra updater (`extra_updaters`, read-only, no new collector name needed); since PATCH-DASH-001 each pending package also carries its installed version (`current_ver`), its source (`source`: the apt suite or the dnf repository) and `security` (`yes`, `no`, or absent when not known), and the report carries `last_check_time`, `check_failed`, `platform` and `patch_actions` — see [Updates report details](#updates-report-details), [Reboot-Class Package Gating](#reboot-class-package-gating), [Manual patch and reboot](#manual-patch-and-reboot) and [DietPi updates](#dietpi-updates) |
 | `services` | systemd services — name, state, enabled, PID, memory usage |
 | `processes` | Top 15 by CPU, top 15 by memory — PID, name, CPU %, memory %, user |
 | `docker` | Docker containers — name, image, status, ports, CPU/mem stats, `riot.*` labels, real-time events, image update detection |
@@ -694,6 +695,22 @@ New installs via `install.sh` include all rules automatically.
 | `gpu` | NVIDIA GPU runtime metrics — temperature, utilization %, memory used/total, fan speed, power draw/limit, per GPU (requires `nvidia-smi`; Linux-only; see [GPU Monitoring](#gpu-monitoring)) |
 
 **Note:** The `usb` and `hardware` collectors are Linux-only. They read from sysfs (`/sys/bus/usb/devices/`, `/sys/bus/pci/devices/`, `/sys/block/`, `/sys/class/tty/`) and use the system ID databases (shipped with `usbutils` or `hwdata`) to resolve vendor/product names. No additional packages are required for basic hardware info. **SMART disk health** requires separately installed `smartmontools`. The installer grants fixed SMART read commands for discovered disks; re-run the reviewed installer when adding disks. SMART scans run every 4 hours by default (configurable via `collectors.smart_interval` in agent YAML).
+
+#### Updates report details
+
+The `updates` collector needs no new collector name and no `collector.enabled` change. Every field below is optional: an older server ignores it, and an older agent simply does not send it. The agent runs no additional package-manager command for any of them, takes no package lock and needs no root.
+
+| Field | Meaning |
+|---|---|
+| `updates[].current_ver` | apt: the installed version, from `[upgradable from: …]`. Empty when apt did not print it. dnf: always empty |
+| `updates[].source` | apt: the suite text of the row, for example `stable-security`, or `stable,stable-security` when several archives offer the same version. dnf: the repository. Absent when the suite is `unknown` or empty |
+| `updates[].security` | `yes` when a suite ends in `-security` (apt) or dnf lists the package under `--security`; `no` when every suite is known and none is a security suite; absent when not known. `is_security` stays for older servers and is true exactly when `security` is `yes`. A package whose *name* contains `-security` no longer counts |
+| `last_check_time` | apt: the package-list refresh time that the `lists_freshness` decision uses (the later of the lists directory and the success stamp); absent when the lists directory cannot be read. dnf: the time of a `dnf check-update` that exited 0 or 100 |
+| `check_failed` | `true` when `apt list --upgradable` or `dnf check-update` failed (any dnf exit except 0 and 100, or a command that could not run). An empty list is then not a zero |
+| `platform` | `proxmox_ve` when `pve-manager` is installed, read from the package list the collector already reads |
+| `patch_actions` | The new patch actions (`check`, `security_only`, `selected`) that the installed maintenance helper accepts and this agent version can send. `[]` means none; a missing key means an older agent. It is `[]` on every host today, because this agent sends none of them yet. `riot-agent doctor` has a **Patch Actions** section that shows the helper side |
+
+Bounds, applied by the agent before it sends: at most 1,000 package rows, security updates first when there are more (`pending_updates` and `pending_security_count` still carry the full totals); `name`, `current_ver`, `new_ver` and `source` lose control, format (including bidirectional) and line-separator characters and are cut to 128 characters; held lists keep 1,000 names of 128 characters. One pending package adds about 60 bytes to a report (measured on 200 realistic rows: 12.4 KB more per report); at the limits a report adds at most about 650 KB for rows and 256 KiB for each held list.
 
 **Note:** Existing agent installs use a whitelist from the installer — new collectors like `hardware`, `container_logs`, and `gpu` are **not** picked up automatically. You must add the collector name to `collectors.enabled` in each agent's `/etc/riot/agent.yaml` and restart the agent.
 
@@ -2001,6 +2018,7 @@ All endpoints are under `/api/v1/`. Agent endpoints require the `X-rIOt-Key` hea
 | `POST` | `/api/v1/fleet/bulk-patch` | Bulk patch devices. The body is `{}` (full) or exactly `{"mode":"full"\|"security"\|"repair"}`; any other key or value is `400` and no command is created. The response adds `conflicts`, as for bulk-update |
 | `GET` | `/api/v1/activity` | What each device is doing right now, computed by the server from commands and device state. See [Activity endpoint](#activity-endpoint) |
 | `GET` | `/api/v1/fleet/heartbeats` | 60-minute heartbeat history for every device in one request (query: `window`, e.g. `?window=60m`); used by the fleet dashboard |
+| `GET` | `/api/v1/fleet/updates` | Every pending update of every host in one answer: per host `package_state` (`known`, `cant_tell`, `not_supported`), `reasons`, `up_to_date`, `updates_at`, `lists_refreshed_at`, `package_manager`, `auto_patch`, `repair_suggested`, `containers_unchecked`, `actions` (`security_only`, `selected`, `check`, each with `available` and a refusal `code`) and `items` (packages, "N more packages" summaries, reboot, release upgrade, extra updaters, outdated containers, agent), every item with `count` and `security_count`. Add `?device=<id>` for one host (`404` `device_not_found`). Capped at 20,000 package rows and 5,000 containers in all. Administrator session only |
 | `GET` | `/api/v1/fleet/containers` | Flat list of all containers across the fleet with CPU, memory, restart count, update status, Compose stack name, and auto-update state (`auto_update_policy`: `target`, `enabled`, optional `covered_by`; omitted when policies cannot be loaded); used by the fleet dashboard leaderboard and the Containers table |
 | `GET` | `/api/v1/security/overview` | Security overview |
 | `GET` | `/api/v1/security/devices` | Per-device security details |
@@ -3007,7 +3025,7 @@ Certain failing checks can be fixed directly from the modal:
 | Finding | Button | Command Sent | Requires |
 |---|---|---|---|
 | Automatic updates not configured | **Enable** | `enable_auto_updates` — installs and configures `unattended-upgrades` (Debian/Ubuntu) or `dnf-automatic` (RHEL/Fedora) | `commands.allow_patching: true` |
-| Pending security updates | **Patch Now** | `os_update` with `mode: security` | `commands.allow_patching: true` |
+| Pending security updates | **Upgrade without adding packages (not security-only)** | `os_update` with `mode: security` | `commands.allow_patching: true` |
 | Pending package updates | **Update All** | `os_update` with `mode: full` | `commands.allow_patching: true` |
 
 Fix buttons only appear when the device is online and connected. Each button requires confirmation before executing.
@@ -3202,9 +3220,63 @@ The error response is unchanged: `500 {"error":"failed to get telemetry"}`.
 
 ---
 
+## Fleet updates page
+
+PATCH-DASH-001 (slice 5, web only; no agent, server or root change). The server answers `GET /api/v1/fleet/updates` and the dashboard reads it. This slice only reads: it adds no patch, check or repair button. **Patch everything**, **Review Patches** and **Update All Devices** work as before.
+
+### The tiles
+
+The Devices page replaces the old "OS Updates" card with five tiles and one link. Every number is computed by the one function the Updates page uses, over the same data, so a tile and the page it opens always state the same number.
+
+| Tile | Counts | Opens |
+|---|---|---|
+| **Security updates** | Pending packages flagged security, including those read from out-of-date lists (marked) | `/updates?type=package&flag=security` |
+| **Package updates** | All pending packages, security, kernel and held ones included | `/updates?type=package` |
+| **Reboots needed** | Hosts whose last known report says a reboot is required. A pending kernel alone does not count | `/updates?type=reboot` |
+| **Containers outdated** | Containers with an update available. Containers that could not be checked are stated on the tile | `/updates?type=container` |
+| **Can't tell** | Hosts whose package state cannot be confirmed (see below). Hosts that are not supported are a separate link on the tile | `/updates?type=status&state=cant_tell` |
+
+Under the tiles, **N outdated items across all hosts** opens `/updates` unfiltered. It also counts release upgrades, extra updaters (DietPi) and outdated agents, which have no tile. If the numbers cannot be loaded, the tiles show an error with **Retry**, never zeros.
+
+### What a host's state means
+
+- **Known**: recent, complete package data. Only a Known host with nothing outdated reads **Up to date**. A Known host that has only an agent or container item reads as that item (for example "1 rIOt agent update"), not as "0 updates".
+- **Can't tell**: the data is missing, old or incomplete. The row says why, in words, and all reasons are shown: "No update data", "Last report 3 days ago", "Package lists out of date", "Package lists last refreshed 60 days ago", "Package list age not reported", "Package check failed". A number from such a host is the last known one and reads "0 known" when it is zero. A sleeping host or an agent that is older than this release is normal and shows here. The ages are marked "(old)" when they are over 24 hours (report) or 7 days (package lists).
+- **Not supported**: Windows, macOS or another system whose package manager rIOt does not read. It reads "Not supported: rIOt does not collect package updates on this system" and never reads as up to date.
+
+A tile that includes last known data from hosts that cannot tell says how many hosts those are and the age of the oldest report, and shows no success colour.
+
+### The Updates page
+
+Open **Updates** under Infrastructure in the navigation. One row per outdated item: server, item, installed version, available version, type (package, reboot, OS release, extra updater, container, rIOt agent), source and flags (Security, Kernel, GPU driver, Held, family, lists out of date). A value an older agent does not send reads **Not reported**. Container and agent rows link to the existing container and device pages, where the update buttons already are.
+
+Search, filters (type, flag, server, host state), sorting by every column and **Group by server** are kept in the URL, so reload, back and a shared link give the same view:
+
+| Parameter | Values |
+|---|---|
+| `q` | Search text (at most 200 characters), matched against server, item, versions, source and type |
+| `type` | Comma separated: `package`, `reboot`, `release`, `extra`, `container`, `agent`, `status` (the status rows of hosts that cannot tell or are not supported) |
+| `flag` | Comma separated, any of: `security`, `reboot_class`, `held` |
+| `host` | Comma separated device IDs |
+| `state` | Comma separated: `known`, `cant_tell`, `not_supported` |
+| `sort` | `<column>:asc` or `<column>:desc`, with column `server`, `item`, `installed`, `available`, `type`, `source` or `flags` |
+| `group` | `server` |
+
+A value the dashboard does not know is ignored and named in a notice above the table. The page states how many rows there are; the table draws only the rows in view. "Nothing matches this filter", "Everything is up to date" and "Couldn't load updates" are three different messages, and "Everything is up to date" never appears while a host cannot tell. The page refreshes every 60 seconds (120 seconds with a live WebSocket). Every text that comes from an agent is shown as plain text.
+
+### The device page
+
+The **Updates** section of the device page replaces the old "Pending Updates" table with the same table for that device, plus the host state and both ages, also when nothing is pending. The hold-enforcement warning, the **Other updaters** list (DietPi) and the **Held by rIOt** list stay.
+
+### Names
+
+The device page **Patch** button is now **Patch everything**; what it does is unchanged. In the security score window, the button for the old `security` mode, which runs a plain upgrade that adds no packages and is not security-only, now reads **Upgrade without adding packages (not security-only)**.
+
+---
+
 ## Manual patch and reboot
 
-The device page **Patch** button patches one device. This section covers what "reboot needed" means, the **Reboot automatically if the patch requires it** option on the Patch confirmation, and the **Package lists out of date** label that replaces a phantom update count.
+The device page **Patch everything** button (called **Patch** before PATCH-DASH-001) patches one device. This section covers what "reboot needed" means, the **Reboot automatically if the patch requires it** option on the Patch confirmation, and the **Package lists out of date** label that replaces a phantom update count.
 
 Before this change, three things misled operators. The badge asked for a reboot while the kernel was still only pending. A patch run that rewrote apt configuration left a count of updates that did not exist. And the operator could not authorize the reboot a patch needed as part of the patch itself.
 
@@ -3237,7 +3309,7 @@ Two effects follow:
 
 ### The Patch confirmation
 
-Open the device page and click **Patch**. The confirmation contains one checkbox: **Reboot automatically if the patch requires it**.
+Open the device page and click **Patch everything**. The confirmation contains one checkbox: **Reboot automatically if the patch requires it**.
 
 - The box is unchecked every time the dialog opens. rIOt never remembers it, per device or per session.
 - Ticking the box does three things for this one run: the run installs pending kernel and GPU driver updates that rIOt otherwise holds, the agent checks after the run whether a reboot is required, and the agent reboots only if one is.
@@ -3252,7 +3324,7 @@ The dialog also says what happens to pending kernel and GPU driver updates. It s
 | Box ticked | Kernel and GPU driver updates will be installed. The host reboots after the run if a reboot is required. |
 | Box unticked, rIOt holds are not active | Kernel and GPU driver updates will be installed. A reboot will be needed afterwards, and rIOt will not reboot the host. |
 | A reboot is already required (any box state) | A reboot is already required on this host. With the box ticked, the host reboots after the run. |
-| Package lists are stale | Package lists are out of date. Running Patch refreshes them first, so the packages installed may differ from the pending list. |
+| Package lists are stale | Package lists are out of date. Running Patch everything refreshes them first, so the packages installed may differ from the pending list. |
 
 **When the box is disabled.** The dialog shows the reason in text beside the box:
 
@@ -3279,11 +3351,11 @@ A command causes at most one reboot. It cannot loop: each reboot needs a new, ti
 
 ### When only a reboot is needed
 
-When a device has zero pending updates, `reboot_required` is true and the package lists are not stale, the device page header shows **Reboot now** as the primary action instead of **Patch**. It opens the same confirmation as the Power menu reboot.
+When a device has zero pending updates, `reboot_required` is true and the package lists are not stale, the device page header shows **Reboot now** as the primary action instead of **Patch everything**. It opens the same confirmation as the Power menu reboot.
 
 If the agent has `commands.allow_reboot: false`, **Reboot now** is disabled. Visible text says to reboot the host outside rIOt.
 
-When updates are pending and a reboot is also required, **Patch** stays the primary action. The dialog says a reboot is already required. **Reboot** stays in the Power menu.
+When updates are pending and a reboot is also required, **Patch everything** stays the primary action. The dialog says a reboot is already required. **Reboot** stays in the Power menu.
 
 ### What the result says
 
@@ -3319,11 +3391,11 @@ An apt host reports its package lists as `fresh`, `stale` or `unknown` in `lists
 
 The files checked are `/etc/apt/sources.list`, the `*.list` and `*.sources` files in `/etc/apt/sources.list.d/`, and the files in `/etc/apt/preferences.d/` that have no dot in the name or end in `.pref`. Backup files such as `.dpkg-old`, `.dpkg-dist`, `.save` and `~` are ignored. The single file `/etc/apt/preferences`, `/etc/apt/apt.conf.d/` and keyrings are not checked. The agent takes the refresh time from the modification time of `/var/lib/apt/lists`, or of `/var/lib/apt/periodic/update-success-stamp` on Ubuntu when that is later.
 
-**Unknown** means the check could not finish: an error, more than 1,000 entries, more than 2 seconds, or a configuration file dated more than 5 minutes in the future. An unknown host shows today's `Patch (N)` count. dnf hosts never report `stale`, and older agents report nothing, which reads as `unknown`.
+**Unknown** means the check could not finish: an error, more than 1,000 entries, more than 2 seconds, or a configuration file dated more than 5 minutes in the future. An unknown host shows today's `Patch everything (N)` count. dnf hosts never report `stale`, and older agents report nothing, which reads as `unknown`.
 
 When a host is stale:
 
-- The device page **Patch** button reads "Package lists out of date — refresh pending" and shows no count. The button still works, because a patch run refreshes the lists first. Its tooltip says so.
+- The device page **Patch everything** button reads "Package lists out of date — refresh pending" and shows no count. The button still works, because a patch run refreshes the lists first. Its tooltip says so.
 - The Pending OS Patches panel shows the same label in place of the count. The Devices table shows "Lists out of date". The panel's package total leaves stale hosts out and says how many it left out. Security counts stay visible, on the device page too, and are marked "(lists out of date)".
 - The patch badge drops the pending kernel/GPU wording and every reason that comes only from the pending list. It adds the note "Package lists are out of date on this host. Pending updates will be recounted after the next refresh; running Patch refreshes the package lists first."
 - The raw count and package list are still reported (`pending_updates`) for diagnostics.
@@ -3362,7 +3434,7 @@ Until `install.sh` is re-run on a device, that device keeps the old helper. Ever
 
 | Server | Agent | Result |
 |---|---|---|
-| New | Old | The checkbox is disabled with "The agent must be updated". A ticked request sent through the API gets `400 reboot_authorization_unsupported`. The agent reports no list freshness, so the host shows `Patch (N)` as before. |
+| New | Old | The checkbox is disabled with "The agent must be updated". A ticked request sent through the API gets `400 reboot_authorization_unsupported`. The agent reports no list freshness, so the host shows `Patch everything (N)` as before. |
 | Old | New | The old server ignores the new telemetry fields. |
 
 ### Reboot-intent file
@@ -3392,7 +3464,7 @@ The feature is opt-in per device and is not part of any release until the releas
 
 ### What you get
 
-- **Device page.** An **Other updaters** list shows DietPi next to the apt updates: installed version, available version, status, the reason in words when the state is unknown, and each notice. The **Patch** button names a pending, enabled DietPi update, for example `Patch (3 + DietPi)` or `Patch (DietPi)`.
+- **Device page.** An **Other updaters** list shows DietPi next to the apt updates: installed version, available version, status, the reason in words when the state is unknown, and each notice. The **Patch everything** button names a pending, enabled DietPi update, for example `Patch everything (3 + DietPi)` or `Patch everything (DietPi)`.
 - **Patch dialog.** When a DietPi update is pending and enabled, the dialog shows **Apply DietPi update in this run**. The box is ticked every time the dialog opens. Unticking it sends `exclude_extra_updaters: true` for that run. The dialog states the version change, that DietPi runs after apt and may take up to 40 minutes. It also says DietPi stops and restarts the services it manages (for example CUPS or VPN software) and runs `apt-get autopurge`, which removes packages apt considers no longer needed. A major upgrade adds a note that the kernel or firmware may change and a reboot is likely.
 - **Fleet.** A host whose only waiting update is a DietPi update appears in the Pending OS Patches panel, with a row such as "DietPi 10.8.2". Bulk patch includes it. Automatic patching fires for it when DietPi is enabled and pending, even with no apt updates.
 - **Result.** The command result starts with both parts, for example `apt: succeeded; dietpi: succeeded`. A DietPi step that started and did not succeed (`failed`, `timed_out` or `interrupted`) makes the whole command `failed`. A step that rIOt refused before it started does not: the command stays `success`, the first line names the skip, for example `apt: succeeded; dietpi: skipped (unsafe_dietpi_path)`, and the badge reports the refusal ([details](#refused-updates-blocked-and-needs-you)).

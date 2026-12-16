@@ -1059,6 +1059,86 @@ export interface FleetContainerRow {
   auto_update_policy?: FleetAutoUpdatePolicy
 }
 
+// PATCH-DASH-001 (ADD 6.1): GET /api/v1/fleet/updates. One entry per device; the server
+// owns states, reasons and availability, the web only counts and renders. Every text
+// is untrusted agent data and is rendered as a text node.
+export type UpdatePackageState = 'known' | 'cant_tell' | 'not_supported'
+
+export type UpdateStateReason =
+  | 'no_data'
+  | 'report_old'
+  | 'lists_stale'
+  | 'lists_unknown'
+  | 'list_age_old'
+  | 'list_age_future'
+  | 'list_age_unknown'
+  | 'check_failed'
+
+export type UpdateItemType = 'package' | 'reboot' | 'release' | 'extra' | 'container' | 'agent'
+
+export interface UpdateFamily {
+  id: string
+  label: string
+  kernel: boolean
+}
+
+export interface UpdateItem {
+  /** Unique within the host. */
+  id: string
+  type: UpdateItemType
+  name: string
+  /** Absent means "Not reported". */
+  installed?: string
+  available?: string
+  source?: string
+  security: 'yes' | 'no' | 'unknown'
+  class?: 'kernel' | 'gpu_driver'
+  family?: UpdateFamily
+  held: boolean
+  summary: boolean
+  lists_out_of_date: boolean
+  selectable: boolean
+  not_selectable_reason?: 'held' | 'reboot_class' | 'kernel_family' | 'lists_stale' | 'invalid_name'
+  count: number
+  security_count: number
+}
+
+export interface UpdateActionAvailability {
+  available: boolean
+  code?: string
+  message?: string
+  retry_after_s?: number
+}
+
+export interface UpdateHost {
+  device_id: string
+  hostname: string
+  status: string
+  os_family: string
+  os_name: string
+  platform?: 'proxmox_ve'
+  package_state: UpdatePackageState
+  reasons: UpdateStateReason[]
+  up_to_date: boolean
+  updates_at: string | null
+  lists_refreshed_at: string | null
+  package_manager: string
+  auto_patch: boolean
+  repair_suggested: boolean
+  containers_unchecked: number
+  actions: {
+    security_only: UpdateActionAvailability
+    selected: UpdateActionAvailability
+    check: UpdateActionAvailability
+  }
+  items: UpdateItem[]
+}
+
+export interface FleetUpdatesResponse {
+  generated_at: string
+  hosts: UpdateHost[]
+}
+
 /** Auto-update state of one container row, computed with the dispatcher's rule. */
 export interface FleetAutoUpdatePolicy {
   /** The exact policy target for this container; "" when it cannot be targeted. */

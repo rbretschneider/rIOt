@@ -1,0 +1,9 @@
+Listing...
+alpha/stable-security 2.0 all [upgradable from: 1.0]
+beta/stable 2.0 all [upgradable from: 1.0]
+delta/unknown 4.0 all [upgradable from: 1.0]
+epsilon/third-party 3.0 all [upgradable from: 1.0]
+g++/stable 2.0 all [upgradable from: 1.0]
+gamma/stable,stable-security 2.0 all [upgradable from: 1.0]
+libfoo++1/stable 2.0 all [upgradable from: 1.0]
+zeta/stable-security 2.0 all [upgradable from: 1.0]

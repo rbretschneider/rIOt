@@ -257,9 +257,9 @@ describe('[UIF AC-082] command dialog variants', () => {
 
   it('Patch is a primary dialog', async () => {
     renderPage()
-    await userEvent.click(await screen.findByRole('button', { name: /^Patch \(3\)/ }))
-    expect(screen.getByRole('dialog', { name: 'Patch Device' })).toBeInTheDocument()
-    expect(within(dialog()).getByRole('button', { name: 'Patch' })).toHaveAttribute('data-variant', 'primary')
+    await userEvent.click(await screen.findByRole('button', { name: /^Patch everything \(3\)/ }))
+    expect(screen.getByRole('dialog', { name: 'Patch everything' })).toBeInTheDocument()
+    expect(within(dialog()).getByRole('button', { name: 'Patch everything' })).toHaveAttribute('data-variant', 'primary')
   })
 
   it('Update Agent is a primary dialog', async () => {
@@ -279,9 +279,9 @@ describe('[UIF AC-082] command dialog variants', () => {
 describe('[UIF SEC-001] the opening gesture can never also confirm a device command', () => {
   it('focuses Cancel, not Confirm, in the Patch dialog', async () => {
     renderPage()
-    await userEvent.click(await screen.findByRole('button', { name: /^Patch \(3\)/ }))
+    await userEvent.click(await screen.findByRole('button', { name: /^Patch everything \(3\)/ }))
     expect(within(dialog()).getByRole('button', { name: 'Cancel' })).toHaveFocus()
-    expect(within(dialog()).getByRole('button', { name: 'Patch' })).not.toHaveFocus()
+    expect(within(dialog()).getByRole('button', { name: 'Patch everything' })).not.toHaveFocus()
   })
 
   it('focuses Cancel, not Confirm, in the Update Agent dialog', async () => {
@@ -292,7 +292,7 @@ describe('[UIF SEC-001] the opening gesture can never also confirm a device comm
 
   it('a held Enter on the Patch button never sends the command', async () => {
     renderPage()
-    const patch = await screen.findByRole('button', { name: /^Patch \(3\)/ })
+    const patch = await screen.findByRole('button', { name: /^Patch everything \(3\)/ })
     patch.focus()
     const user = userEvent.setup()
     await user.keyboard('{Enter>6/}')
@@ -304,8 +304,8 @@ describe('[UIF AC-083] command toast is humanized', () => {
   it('toasts "OS update command sent to web-01 — Pending" with no raw tokens', async () => {
     vi.mocked(api.sendCommand).mockResolvedValue({ id: 'c1', action: 'os_update', status: 'pending' } as never)
     renderPage()
-    await userEvent.click(await screen.findByRole('button', { name: /^Patch \(3\)/ }))
-    await userEvent.click(within(dialog()).getByRole('button', { name: 'Patch' }))
+    await userEvent.click(await screen.findByRole('button', { name: /^Patch everything \(3\)/ }))
+    await userEvent.click(within(dialog()).getByRole('button', { name: 'Patch everything' }))
 
     const toast = await within(toastRegion()).findByText(/OS update command sent to web-01/)
     expect(toast).toHaveTextContent('OS update command sent to web-01 — Pending')

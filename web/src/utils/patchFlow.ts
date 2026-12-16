@@ -24,14 +24,24 @@ export function isBlocked(kind: PatchBadgeKind | string | undefined): boolean {
 
 export type ListsFreshness = 'fresh' | 'stale' | 'unknown'
 
-/** Shown instead of "Patch (N)" while the package lists are older than the apt configuration. */
+/** Shown instead of "Patch everything (N)" while the package lists are older than the apt configuration. */
 export const STALE_PATCH_LABEL = 'Package lists out of date — refresh pending'
 
 /** Tooltip for the stale label: what the operator can do about it. */
-export const STALE_PATCH_HINT = 'Running Patch refreshes the package lists first.'
+export const STALE_PATCH_HINT = 'Running Patch everything refreshes the package lists first.'
 
 /** Qualifier appended to a security count that was read from stale lists (SEC-007). */
 export const STALE_SECURITY_QUALIFIER = '(lists out of date)'
+
+/**
+ * The old `security` mode of os_update runs a plain upgrade: it installs every pending upgrade
+ * that needs no new package, not only security ones (PATCH-DASH-001 FR-038). Wherever the
+ * dashboard offers that mode it is called this, and never "Security only".
+ */
+export const SECURITY_MODE_LABEL = 'Upgrade without adding packages (not security-only)'
+
+export const SECURITY_MODE_CONFIRM =
+  'This upgrades installed packages without adding new ones. It is not security-only: it installs every pending upgrade that needs no new package.'
 
 export const REBOOT_OPTION_LABEL = 'Reboot automatically if the patch requires it'
 
@@ -43,7 +53,7 @@ const STATEMENT_REBOOT_REQUIRED = 'A reboot is already required on this host. Wi
 const STATEMENT_TICKED = 'Kernel and GPU driver updates will be installed. The host reboots after the run if a reboot is required.'
 const STATEMENT_HELD = 'Kernel and GPU driver updates are held by rIOt and will not be installed by this run.'
 const STATEMENT_UNHELD = 'Kernel and GPU driver updates will be installed. A reboot will be needed afterwards, and rIOt will not reboot the host.'
-const STATEMENT_STALE = 'Package lists are out of date. Running Patch refreshes them first, so the packages installed may differ from the pending list.'
+const STATEMENT_STALE = 'Package lists are out of date. Running Patch everything refreshes them first, so the packages installed may differ from the pending list.'
 
 /** Only the three known values pass; anything else (older server, bad data) is unknown. */
 export function normalizeFreshness(value: unknown): ListsFreshness {
@@ -58,7 +68,7 @@ export interface DevicePatchState {
   actionablePending: number
   rebootRequired: boolean
   primary: PatchPrimary
-  /** The Patch button text, or null when the button is not shown. */
+  /** The Patch everything button text, or null when the button is not shown. */
   patchLabel: string | null
   showPatch: boolean
   /** Why the primary Reboot action is disabled, or null when it is usable. */
@@ -87,7 +97,7 @@ export function devicePatchState(updates: UpdateInfo | undefined): DevicePatchSt
   const extras = enabledPendingExtras(updates).map(e => extraName(e.id))
   if (pending > 0 || extras.length > 0) {
     const parts = [...(pending > 0 ? [String(pending)] : []), ...extras]
-    return { ...base, actionablePending: pending, primary: 'patch', patchLabel: `Patch (${parts.join(' + ')})`, showPatch: true }
+    return { ...base, actionablePending: pending, primary: 'patch', patchLabel: `Patch everything (${parts.join(' + ')})`, showPatch: true }
   }
   if (rebootRequired) {
     const forbidden = updates.allow_reboot === false

@@ -8,6 +8,7 @@ import type { WSMessage } from './types/models'
 import Dashboard from './pages/Dashboard'
 import FleetOverview from './pages/FleetOverview'
 import DeviceDetail from './pages/DeviceDetail'
+import Updates from './pages/Updates'
 import DockerLayout from './pages/docker/DockerLayout'
 import ContainersPage from './pages/docker/ContainersPage'
 import ContainerPage from './pages/docker/ContainerPage'
@@ -296,6 +297,7 @@ export default function App() {
         <Routes>
           <Route path="/" element={<FleetOverview />} />
           <Route path="/dashboard" element={<Dashboard />} />
+          <Route path="/updates" element={<Updates />} />
           <Route path="/devices/:id" element={<DeviceDetail />} />
           <Route path="/devices/:id/containers" element={<LegacyRedirect />} />
           <Route path="/devices/:id/containers/:cid" element={<LegacyRedirect />} />

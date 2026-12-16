@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { enumLabel } from './ui'
+import { SECURITY_MODE_CONFIRM, SECURITY_MODE_LABEL } from '../utils/patchFlow'
 import type { SecurityScoreResult, SecurityCategoryScore, SecurityFinding } from '../types/models'
 
 // Map finding IDs to the command action that can fix them
@@ -12,8 +13,8 @@ const fixableActions: Record<string, { action: string; params?: Record<string, u
   'no-security-updates': {
     action: 'os_update',
     params: { mode: 'security' },
-    label: 'Patch Now',
-    confirm: 'This will install pending security updates on this device.',
+    label: SECURITY_MODE_LABEL,
+    confirm: SECURITY_MODE_CONFIRM,
   },
   'pending-updates-low': {
     action: 'os_update',
@@ -97,7 +98,7 @@ function FixButton({ finding, onRunCommand }: { finding: SecurityFinding; onRunC
   return (
     <button
       onClick={() => setConfirming(true)}
-      className="px-2 py-0.5 text-[10px] font-medium text-emerald-400 hover:text-emerald-300 border border-emerald-700/50 hover:border-emerald-600/50 rounded transition-colors whitespace-nowrap flex-shrink-0 cursor-pointer"
+      className="px-2 py-0.5 text-[10px] font-medium text-emerald-400 hover:text-emerald-300 border border-emerald-700/50 hover:border-emerald-600/50 rounded transition-colors max-w-[16rem] text-left flex-shrink-0 cursor-pointer"
     >
       {fix.label}
     </button>

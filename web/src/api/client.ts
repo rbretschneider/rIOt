@@ -1,4 +1,4 @@
-import type { ActivityResponse, AlertRule, AutoUpdatePolicy, Command, CommandOutput, ContainerInfo, ContainerMetric, Device, DeviceDetailResponse, DeviceProbeWithResultEnriched, Event, ExtraUpdater, FleetContainerRow, FleetHeartbeatsResponse, FleetSummary, PendingUpdate, Probe, ProbeResult, ProbeWithResult, SecurityScoreResult, TelemetrySnapshot, UpdateInfo } from '../types/models'
+import type { ActivityResponse, AlertRule, AutoUpdatePolicy, Command, CommandOutput, ContainerInfo, ContainerMetric, Device, DeviceDetailResponse, DeviceProbeWithResultEnriched, Event, ExtraUpdater, FleetContainerRow, FleetHeartbeatsResponse, FleetSummary, FleetUpdatesResponse, PendingUpdate, Probe, ProbeResult, ProbeWithResult, SecurityScoreResult, TelemetrySnapshot, UpdateInfo } from '../types/models'
 import { ApiError } from './errors'
 
 export { ApiError }
@@ -534,6 +534,10 @@ export const api = {
 
   getFleetContainers: () =>
     fetchJSON<FleetContainerRow[]>(`${BASE}/fleet/containers`),
+
+  // PATCH-DASH-001: everything out of date, per device. `deviceId` limits it to one host.
+  getFleetUpdates: (deviceId?: string) =>
+    fetchJSON<FleetUpdatesResponse>(`${BASE}/fleet/updates${deviceId ? `?device=${encodeURIComponent(deviceId)}` : ''}`),
 }
 
 export const authApi = {

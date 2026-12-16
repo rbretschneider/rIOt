@@ -35,26 +35,35 @@ const (
 // it on every refresh that changes a list. The Ubuntu update-success-stamp and
 // the maintenance helper's stamp cover refreshes that change nothing.
 func listsFreshness(root string, now, deadline time.Time) (models.ListsFreshness, string) {
+	state, reason, _ := listsAssess(root, now, deadline)
+	return state, reason
+}
+
+// listsAssess is listsFreshness that also returns the refresh time it used,
+// so the reported last_check_time and the freshness always agree (PATCH-DASH-001
+// AD-010). The time is zero only when the lists directory could not be read.
+func listsAssess(root string, now, deadline time.Time) (models.ListsFreshness, string, time.Time) {
 	if root == "" {
 		root = string(filepath.Separator)
 	}
 	refreshedAt, state, reason := listsRefreshedAt(root)
 	if state != "" {
-		return state, reason
+		return state, reason, refreshedAt
 	}
 	scan := freshnessScan{deadline: deadline, remaining: freshnessEntryBudget}
 	found, err := scan.hasPackageList(filepath.Join(root, filepath.FromSlash(aptListsRel)))
 	if err != nil {
-		return models.ListsUnknown, "scan package lists: " + err.Error()
+		return models.ListsUnknown, "scan package lists: " + err.Error(), refreshedAt
 	}
 	if !found {
-		return models.ListsStale, ""
+		return models.ListsStale, "", refreshedAt
 	}
 	entries, err := maintenance.AptSourceEntriesUntil(root, scan.remaining, scan.expired)
 	if err != nil {
-		return models.ListsUnknown, "scan apt configuration: " + err.Error()
+		return models.ListsUnknown, "scan apt configuration: " + err.Error(), refreshedAt
 	}
-	return decideFreshness(entries, refreshedAt, now)
+	state, reason = decideFreshness(entries, refreshedAt, now)
+	return state, reason, refreshedAt
 }
 
 // listsRefreshedAt returns the last refresh time. A non-empty state is a final
@@ -149,15 +158,17 @@ func (s *freshnessScan) hasPackageList(dir string) (bool, error) {
 	}
 }
 
-// applyListsFreshness sets info.ListsFreshness from the apt tree under
-// c.aptRoot. It logs one debug line, and only when the result is unknown.
+// applyListsFreshness sets info.ListsFreshness and info.LastCheckTime from the
+// apt tree under c.aptRoot. The last check time is the refresh time the
+// freshness decision used; it stays absent when that time could not be read.
+// It logs one debug line, and only when the result is unknown.
 func (c *UpdatesCollector) applyListsFreshness(info *models.UpdateInfo) {
-	now := time.Now()
-	if c.listsNow != nil {
-		now = c.listsNow()
-	}
-	state, reason := listsFreshness(c.aptRoot, now, time.Now().Add(freshnessDeadline))
+	state, reason, refreshedAt := listsAssess(c.aptRoot, c.clock(), time.Now().Add(freshnessDeadline))
 	info.ListsFreshness = state
+	if !refreshedAt.IsZero() {
+		checked := refreshedAt.UTC()
+		info.LastCheckTime = &checked
+	}
 	if state == models.ListsUnknown {
 		slog.Debug("updates: package-list freshness unknown", "reason", reason)
 	}

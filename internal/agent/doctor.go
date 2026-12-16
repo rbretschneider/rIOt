@@ -306,6 +306,12 @@ func Doctor(configPath string) {
 		checkMaintenancePolicy()
 	}
 
+	// ── Patch Actions (PATCH-DASH-001 AD-010) ──
+	// Reads only the helper's --capabilities answer; no package manager runs.
+	if runtime.GOOS == "linux" && commandExists("apt-get") {
+		reportPatchActions(&Agent{config: cfg}, runtime.GOOS, 10*time.Second)
+	}
+
 	// ── Extra Updaters (EXTRA-UPD-001 FR-061, FR-062) ──
 	// Reads only: DietPi presence, the root-side opt-in, the helper and the
 	// unit backstop. It never runs dietpi-update or any other updater.
@@ -338,6 +344,48 @@ func Doctor(configPath string) {
 	fmt.Println()
 	fmt.Println(strings.Repeat("─", 50))
 	fmt.Println("Doctor complete.")
+}
+
+// reportPatchActions prints which of the new patch actions the installed
+// maintenance helper accepts and which this agent sends, and so what the next
+// telemetry report lists in updates.patch_actions (PATCH-DASH-001 AD-010). It
+// only asks the helper for --capabilities, which needs no root and no lock.
+func reportPatchActions(a *Agent, goos string, timeout time.Duration) {
+	if goos != "linux" {
+		return
+	}
+	fmt.Println()
+	section("Patch Actions")
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	caps, ok := a.helperCapabilities(ctx)
+	if !ok {
+		warn("cannot read the maintenance helper's capabilities; the server shows no new patch action for this host. Re-run the install script as root to install the helper")
+	}
+	for _, entry := range patchActionTable {
+		helper := ok && helperAccepts(caps, entry.helperVersion)
+		switch {
+		case helper && entry.agentSends:
+			pass("%s: helper accepts request version %d and this agent sends it", entry.action, entry.helperVersion)
+		case helper:
+			info("%s: helper accepts request version %d, but this agent version does not send it; reported as not supported", entry.action, entry.helperVersion)
+		case entry.agentSends:
+			info("%s: this agent sends it, but the installed helper does not accept request version %d; re-run the install script as root to install the newer helper", entry.action, entry.helperVersion)
+		default:
+			info("%s: not supported by the helper or by this agent version", entry.action)
+		}
+	}
+	info("reported to the server: patch_actions=[%s]", strings.Join(derivePatchActions(patchActionTable, caps, ok), ","))
+}
+
+// helperAccepts reports whether the helper lists request version v.
+func helperAccepts(caps helperCaps, v int) bool {
+	for _, have := range caps.versions {
+		if have == v {
+			return true
+		}
+	}
+	return false
 }
 
 // checkHoldEnforcement probes whether the reboot-class hold-enforcement

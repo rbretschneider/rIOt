@@ -17,6 +17,7 @@ const groups = [
     items: [
       ['/dashboard', 'Overview', 'overview'],
       ['/', 'Devices', 'hosts'],
+      ['/updates', 'Updates', 'updates'],
     ],
   },
   {
@@ -58,6 +59,7 @@ function NavigationIcon({ kind }: { kind: string }) {
     overview: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
     probes: 'M2 12h5l3-8 4 16 3-8h5',
     alerts: 'M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4',
+    updates: 'M12 3v12m0 0-4-4m4 4 4-4M5 21h14',
     security: 'M12 2 3 6v6c0 5 9 10 9 10s9-5 9-10V6l-9-4ZM8 12l3 3 5-6',
     rules: 'M4 5h16M4 12h16M4 19h16M8 2v6M16 9v6M8 16v6',
     settings:

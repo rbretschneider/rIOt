@@ -3,10 +3,12 @@ package collectors
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
 	"runtime"
+	"sort"
 	"strings"
 	"time"
 
@@ -39,6 +41,48 @@ type UpdatesCollector struct {
 	// fixture view that trusts the test user's flags; nil is the real root, or a
 	// root-trusting view of kernelRoot (DIETPI-PATH-001 FR-011).
 	extraFS extraupd.FS
+
+	// runOut runs the two package-check commands whose exit status and output
+	// decide check_failed (PATCH-DASH-001 AD-010); nil is the real exec.
+	runOut outRunner
+}
+
+// outRunner runs a command with extra environment entries and reports what it
+// wrote to stdout and its exit code. err is non-nil only when the command could
+// not run at all or the context ended.
+type outRunner func(ctx context.Context, env []string, name string, args ...string) (stdout []byte, exitCode int, err error)
+
+func defaultOutRunner(ctx context.Context, env []string, name string, args ...string) ([]byte, int, error) {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Env = append(os.Environ(), env...)
+	out, err := cmd.Output()
+	if err == nil {
+		return out, 0, nil
+	}
+	if ctx.Err() != nil {
+		return out, -1, ctx.Err()
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return out, exitErr.ExitCode(), nil
+	}
+	return nil, -1, err
+}
+
+// runStdout runs a package-check command through the test seam or the real exec.
+func (c *UpdatesCollector) runStdout(ctx context.Context, env []string, name string, args ...string) ([]byte, int, error) {
+	if c.runOut != nil {
+		return c.runOut(ctx, env, name, args...)
+	}
+	return defaultOutRunner(ctx, env, name, args...)
+}
+
+// clock is the collector's time source: the listsNow seam, or the wall clock.
+func (c *UpdatesCollector) clock() time.Time {
+	if c.listsNow != nil {
+		return c.listsNow()
+	}
+	return time.Now()
 }
 
 // exitRunner runs a command and reports its exit code. err is non-nil only
@@ -85,6 +129,11 @@ func (c *UpdatesCollector) Collect(ctx context.Context) (interface{}, error) {
 	// the existing updates collector, so no collector.enabled change is needed.
 	info.ExtraUpdaters = c.detectExtraUpdaters(ctx)
 
+	// The same limits the server applies on ingest (PATCH-DASH-001 AD-011).
+	// Classification and counts above saw every row; only what is sent is cut.
+	keepSecurityRows(info)
+	info.LimitReported()
+
 	return info, nil
 }
 
@@ -107,9 +156,21 @@ func (c *UpdatesCollector) detectExtraUpdaters(ctx context.Context) []models.Ext
 	return extraupd.DetectAll(ctx, extraRootFS(c.kernelRoot))
 }
 
+// keepSecurityRows moves the security rows to the front when the report holds
+// more rows than may be sent, so the cut never drops one for an ordinary
+// update. Within both groups the order stays; a shorter list is not touched.
+func keepSecurityRows(info *models.UpdateInfo) {
+	if len(info.Updates) <= models.MaxUpdateRows {
+		return
+	}
+	sort.SliceStable(info.Updates, func(i, j int) bool {
+		return info.Updates[i].IsSecurity && !info.Updates[j].IsSecurity
+	})
+}
+
 func (c *UpdatesCollector) collectAPT(ctx context.Context, info *models.UpdateInfo) {
 	// Detect unattended-upgrades
-	if out, err := exec.CommandContext(ctx, "dpkg-query", "-W", "-f=${Status}", "unattended-upgrades").Output(); err == nil {
+	if out, code, err := c.runStdout(ctx, nil, "dpkg-query", "-W", "-f=${Status}", "unattended-upgrades"); err == nil && code == 0 {
 		if strings.Contains(string(out), "install ok installed") {
 			info.UnattendedUpgrades = true
 		}
@@ -118,7 +179,10 @@ func (c *UpdatesCollector) collectAPT(ctx context.Context, info *models.UpdateIn
 	// Count installed packages; the parsed names also feed hold
 	// reconciliation (NFR-004 — no extra package-manager invocation).
 	var installedNames []string
-	out, err := exec.CommandContext(ctx, "dpkg", "--get-selections").Output()
+	out, code, err := c.runStdout(ctx, nil, "dpkg", "--get-selections")
+	if err == nil && code != 0 {
+		err = fmt.Errorf("dpkg --get-selections exited %d", code)
+	}
 	if err == nil {
 		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
 		info.TotalInstalled = len(lines)
@@ -128,9 +192,19 @@ func (c *UpdatesCollector) collectAPT(ctx context.Context, info *models.UpdateIn
 
 	c.reconcileHolds(ctx, info, "apt", installedNames)
 
-	// Check for updates (requires apt update to have been run)
-	out, err = exec.CommandContext(ctx, "apt", "list", "--upgradable").Output()
-	if err == nil {
+	if hasInstalledPackage(installedNames, proxmoxManagerPackage) {
+		info.Platform = models.PlatformProxmoxVE
+	}
+
+	// Check for updates (requires apt update to have been run). The command is
+	// the one this collector always ran; only the locale is fixed, so the parser
+	// reads English text. It takes no lock and needs no root.
+	out, code, err = c.runStdout(ctx, []string{"LC_ALL=C"}, "apt", "list", "--upgradable")
+	if err != nil || code != 0 {
+		// A failed check is not zero updates (PATCH-DASH-001 AD-010, AC-003).
+		info.CheckFailed = true
+		slog.Debug("updates: apt list --upgradable failed", "exit_code", code, "error", err)
+	} else {
 		parseAptUpgradable(string(out), info)
 	}
 
@@ -139,38 +213,103 @@ func (c *UpdatesCollector) collectAPT(ctx context.Context, info *models.UpdateIn
 	c.detectRebootRequiredAPT(info)
 }
 
-// parseAptUpgradable counts and lists the entries of `apt list --upgradable`
-// output into info. The raw list is reported even when the package lists are
-// stale (PATCH-FLOW-001 FR-032).
-func parseAptUpgradable(output string, info *models.UpdateInfo) {
-	for _, line := range strings.Split(strings.TrimSpace(output), "\n") {
-		if !strings.Contains(line, "upgradable") && !strings.Contains(line, "/") {
-			continue
+// proxmoxManagerPackage is the package whose presence marks a Proxmox VE host
+// (PATCH-DASH-001 AD-010).
+const proxmoxManagerPackage = "pve-manager"
+
+// hasInstalledPackage reports whether name is among the installed package names.
+func hasInstalledPackage(installed []string, name string) bool {
+	for _, have := range installed {
+		if have == name {
+			return true
 		}
-		if strings.Contains(line, "Listing") {
+	}
+	return false
+}
+
+// upgradableFromMarker precedes the installed version in an `apt list
+// --upgradable` line when run with LC_ALL=C.
+const upgradableFromMarker = "[upgradable from: "
+
+// parseAptUpgradable counts and lists the entries of `apt list --upgradable`
+// output (LC_ALL=C) into info. The raw list is reported even when the package
+// lists are stale (PATCH-FLOW-001 FR-032). A row gains the installed version,
+// the suite text and whether it is a security suite (PATCH-DASH-001 AD-010).
+func parseAptUpgradable(output string, info *models.UpdateInfo) {
+	for _, line := range strings.Split(output, "\n") {
+		row, ok := parseAptUpgradableLine(line)
+		if !ok {
 			continue
 		}
 		info.PendingUpdates++
-		parts := strings.Fields(line)
-		if len(parts) >= 2 {
-			name := strings.Split(parts[0], "/")[0]
-			info.Updates = append(info.Updates, models.PendingUpdate{
-				Name:   name,
-				NewVer: parts[1],
-			})
-		}
-		if strings.Contains(line, "-security") {
+		info.Updates = append(info.Updates, row)
+		if row.IsSecurity {
 			info.PendingSecurityCount++
 		}
 	}
+}
+
+// parseAptUpgradableLine reads one line of the form
+// `name/suite[,suite...] newver arch [upgradable from: oldver]`. Lines that are
+// not package rows ("Listing...", notes) report false. A value that cannot be
+// determined stays empty, never "no": an unknown or empty suite gives no source
+// and no security flag, and a missing "upgradable from" gives no current version.
+func parseAptUpgradableLine(line string) (models.PendingUpdate, bool) {
+	line = strings.TrimSpace(line)
+	fields := strings.Fields(line)
+	if len(fields) < 2 {
+		return models.PendingUpdate{}, false
+	}
+	name, suites, found := strings.Cut(fields[0], "/")
+	if !found || name == "" {
+		return models.PendingUpdate{}, false
+	}
+	row := models.PendingUpdate{Name: name, NewVer: fields[1]}
+	if _, after, ok := strings.Cut(line, upgradableFromMarker); ok {
+		if current, _, closed := strings.Cut(after, "]"); closed {
+			if current = strings.TrimSpace(current); current != "" && !strings.ContainsAny(current, " \t") {
+				row.CurrentVer = current
+			}
+		}
+	}
+	row.Source, row.Security = aptSourceAndSecurity(suites)
+	row.IsSecurity = row.Security == models.SecurityYes
+	return row, true
+}
+
+// aptSourceAndSecurity maps the suite text of a row, which lists several suites
+// separated by commas when one package version is offered by several archives,
+// to the source and the security flag. Security is "yes" when any suite is a
+// security suite (its name ends in "-security"), "no" when every suite is known
+// and none is, and empty when a suite is unknown or missing. A security suite
+// next to an unknown one still proves "yes"; "no" would need every suite known.
+func aptSourceAndSecurity(suites string) (source, security string) {
+	known, unknown, secure := 0, 0, false
+	for _, suite := range strings.Split(suites, ",") {
+		switch suite {
+		case "":
+		case "unknown":
+			unknown++
+		default:
+			known++
+			secure = secure || strings.HasSuffix(suite, "-security")
+		}
+	}
+	switch {
+	case secure:
+		return suites, models.SecurityYes
+	case known == 0 || unknown > 0:
+		return "", ""
+	}
+	return suites, models.SecurityNo
 }
 
 func (c *UpdatesCollector) collectDNF(ctx context.Context, info *models.UpdateInfo) {
 	// Installed names (not name-version-release) so the same invocation
 	// feeds both the installed count and hold reconciliation (AD-010).
 	var installedNames []string
-	out, err := exec.CommandContext(ctx, "rpm", "-qa", "--qf", "%{NAME}\n").Output()
-	if err == nil {
+	out, rpmCode, err := c.runStdout(ctx, nil, "rpm", "-qa", "--qf", "%{NAME}\n")
+	if err == nil && rpmCode == 0 {
 		installedNames = nonEmptyLines(string(out))
 		info.TotalInstalled = len(installedNames)
 	}
@@ -180,28 +319,43 @@ func (c *UpdatesCollector) collectDNF(ctx context.Context, info *models.UpdateIn
 
 	// Get all pending updates with package details.
 	// dnf check-update exits 100 when updates are available, 0 when up to date.
-	out, err = exec.CommandContext(ctx, "dnf", "check-update", "-q").Output()
-	if err != nil || len(out) > 0 {
-		info.Updates = parseDNFCheckUpdate(string(out))
-		info.PendingUpdates = len(info.Updates)
+	// Any other exit is a failed check, not zero updates (PATCH-DASH-001 AD-010).
+	// The rows a failed check did print are still reported, next to check_failed.
+	out, code, err := c.runStdout(ctx, nil, "dnf", "check-update", "-q")
+	checked := err == nil && (code == 0 || code == 100)
+	info.Updates = parseDNFCheck(string(out), checked)
+	info.PendingUpdates = len(info.Updates)
+	if checked {
+		checkedAt := c.clock().UTC()
+		info.LastCheckTime = &checkedAt
+	} else {
+		info.CheckFailed = true
+		slog.Debug("updates: dnf check-update failed", "exit_code", code, "error", err)
 	}
 
-	// Check for security updates specifically.
-	secOut, secErr := exec.CommandContext(ctx, "dnf", "check-update", "-q", "--security").Output()
-	if secErr != nil || len(secOut) > 0 {
-		secPkgs := parseDNFCheckUpdate(string(secOut))
-		info.PendingSecurityCount = len(secPkgs)
-
-		// Mark security packages in the main update list
-		secSet := make(map[string]bool, len(secPkgs))
-		for _, p := range secPkgs {
-			secSet[p.Name] = true
+	// Check for security updates specifically. When this query fails, the check
+	// counts as failed: the packages it did print are security updates, and for
+	// every other row it is not known, so its security value stays empty.
+	secOut, secCode, secErr := c.runStdout(ctx, nil, "dnf", "check-update", "-q", "--security")
+	secChecked := secErr == nil && (secCode == 0 || secCode == 100)
+	secPkgs := parseDNFCheck(string(secOut), secChecked)
+	info.PendingSecurityCount = len(secPkgs)
+	secSet := make(map[string]bool, len(secPkgs))
+	for _, p := range secPkgs {
+		secSet[p.Name] = true
+	}
+	for i := range info.Updates {
+		switch {
+		case secSet[info.Updates[i].Name]:
+			info.Updates[i].IsSecurity = true
+			info.Updates[i].Security = models.SecurityYes
+		case secChecked:
+			info.Updates[i].Security = models.SecurityNo
 		}
-		for i := range info.Updates {
-			if secSet[info.Updates[i].Name] {
-				info.Updates[i].IsSecurity = true
-			}
-		}
+	}
+	if !secChecked {
+		info.CheckFailed = true
+		slog.Debug("updates: dnf check-update --security failed", "exit_code", secCode, "error", secErr)
 	}
 
 	classifyUpdates(info)
@@ -349,6 +503,24 @@ func (c *UpdatesCollector) detectRebootRequiredDNF(ctx context.Context, info *mo
 	}
 }
 
+// parseDNFCheck parses the output of a package check. A failed check may print
+// error text between its rows, so only lines of the exact row form count there:
+// three fields, name.arch first, a digit in the version. A check that succeeded
+// is parsed as before, because dnf wraps a long name onto a line of its own.
+func parseDNFCheck(output string, checked bool) []models.PendingUpdate {
+	if checked {
+		return parseDNFCheckUpdate(output)
+	}
+	var rows []string
+	for _, line := range strings.Split(output, "\n") {
+		f := strings.Fields(line)
+		if len(f) == 3 && strings.LastIndex(f[0], ".") > 0 && !strings.ContainsAny(f[0], ":/") && strings.ContainsAny(f[1], "0123456789") {
+			rows = append(rows, line)
+		}
+	}
+	return parseDNFCheckUpdate(strings.Join(rows, "\n"))
+}
+
 // parseDNFCheckUpdate parses output from `dnf check-update -q`.
 // Each update line has the format: package-name.arch   version   repository
 func parseDNFCheckUpdate(output string) []models.PendingUpdate {
@@ -368,10 +540,11 @@ func parseDNFCheckUpdate(output string) []models.PendingUpdate {
 		if idx := strings.LastIndex(nameArch, "."); idx > 0 {
 			name = nameArch[:idx]
 		}
-		updates = append(updates, models.PendingUpdate{
-			Name:   name,
-			NewVer: fields[1],
-		})
+		row := models.PendingUpdate{Name: name, NewVer: fields[1]}
+		if len(fields) >= 3 {
+			row.Source = fields[2] // the repository id
+		}
+		updates = append(updates, row)
 	}
 	return updates
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // HeartbeatData is the lightweight ping payload.
@@ -311,6 +312,16 @@ type UpdateInfo struct {
 	// from older agents and on hosts with no updater. The decoder normalises and
 	// never fails.
 	ExtraUpdaters ExtraUpdaterList `json:"extra_updaters,omitempty"`
+	// CheckFailed says the package check itself failed, so an empty Updates list
+	// is not a zero (PATCH-DASH-001 AD-010). Absent from older agents.
+	CheckFailed bool `json:"check_failed,omitempty"`
+	// Platform names a platform with its own patching rules: PlatformProxmoxVE,
+	// or absent (PATCH-DASH-001 AD-010).
+	Platform string `json:"platform,omitempty"`
+	// PatchActions lists the new patch actions this agent can ask its helper
+	// for. nil means an older agent; an empty list means the helper lacks them.
+	// It is a pointer so that an empty list is still sent (PATCH-DASH-001 AD-010).
+	PatchActions *PatchActionList `json:"patch_actions,omitempty"`
 }
 
 // Freshness returns the normalized package-list freshness: fresh, stale or
@@ -397,6 +408,12 @@ type PendingUpdate struct {
 	IsSecurity bool   `json:"is_security"`
 	// Class is "gpu_driver", "kernel", or "" (standard) — PATCH-GATE FR-001.
 	Class string `json:"class,omitempty"`
+	// Source is the suite (apt) or repository (dnf) the new version comes from.
+	// Absent means not known (PATCH-DASH-001 AD-010).
+	Source string `json:"source,omitempty"`
+	// Security is SecurityYes or SecurityNo; absent means not known. IsSecurity
+	// stays for older servers and is true exactly when Security is SecurityYes.
+	Security string `json:"security,omitempty"`
 }
 
 // ServiceInfo holds systemd service details.
@@ -834,4 +851,187 @@ type CronTimer struct {
 	LastRun  string `json:"last_run,omitempty"`
 	Unit     string `json:"unit"`
 	Enabled  bool   `json:"enabled"`
+}
+
+// Values and limits of the PATCH-DASH-001 package details (AD-010, AD-011).
+// The agent applies the limits before it sends; the server applies the same
+// function to what it receives.
+const (
+	// SecurityYes and SecurityNo are the known values of PendingUpdate.Security.
+	SecurityYes = "yes"
+	SecurityNo  = "no"
+
+	// PlatformProxmoxVE is the only known UpdateInfo.Platform.
+	PlatformProxmoxVE = "proxmox_ve"
+
+	// The new patch actions, in the order they are listed.
+	PatchActionCheck        = "check"
+	PatchActionSecurityOnly = "security_only"
+	PatchActionSelected     = "selected"
+
+	// MaxUpdateRows is the most package rows kept per report.
+	MaxUpdateRows = 1000
+	// MaxUpdateTextRunes is the most characters kept of a name, version or source.
+	MaxUpdateTextRunes = 128
+	// MaxHeldNames is the most names kept per held list.
+	MaxHeldNames = 1000
+	// MaxPatchActions is the most patch actions kept.
+	MaxPatchActions = 8
+	// MaxPendingUpdatesTotal is the largest pending_updates kept.
+	MaxPendingUpdatesTotal = 1000000
+)
+
+// knownPatchActions are the only values PatchActionList keeps.
+var knownPatchActions = map[string]bool{
+	PatchActionCheck:        true,
+	PatchActionSecurityOnly: true,
+	PatchActionSelected:     true,
+}
+
+// PatchActionList is updates.patch_actions. Its decoder never fails, so a
+// hostile or future payload cannot reject a telemetry ingest. Anything that is
+// not a list of known actions decodes to an empty list, which reads as "no new
+// action supported". It always encodes as a JSON array, never as null.
+type PatchActionList []string
+
+// MarshalJSON writes nil as [] so an empty list is never lost.
+func (l PatchActionList) MarshalJSON() ([]byte, error) {
+	if l == nil {
+		return []byte("[]"), nil
+	}
+	return json.Marshal([]string(l))
+}
+
+// UnmarshalJSON keeps at most MaxPatchActions known, distinct string values in
+// input order and drops everything else. It never errors.
+func (l *PatchActionList) UnmarshalJSON(data []byte) error {
+	*l = PatchActionList{}
+	var raws []interface{}
+	if err := json.Unmarshal(data, &raws); err != nil {
+		return nil
+	}
+	*l = normalizePatchActions(raws)
+	return nil
+}
+
+// normalizePatchActions keeps the known, distinct strings among values, at most
+// MaxPatchActions of them, and never returns nil.
+func normalizePatchActions(values []interface{}) PatchActionList {
+	out := PatchActionList{}
+	for _, v := range values {
+		s, ok := v.(string)
+		if !ok || !knownPatchActions[s] || len(out) >= MaxPatchActions {
+			continue
+		}
+		duplicate := false
+		for _, have := range out {
+			duplicate = duplicate || have == s
+		}
+		if !duplicate {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// NewPatchActionList returns the known, distinct actions among names, never nil.
+func NewPatchActionList(names ...string) *PatchActionList {
+	values := make([]interface{}, len(names))
+	for i, n := range names {
+		values[i] = n
+	}
+	list := normalizePatchActions(values)
+	return &list
+}
+
+// CleanUpdateText removes the characters that must never reach a screen or a
+// log from a package name, version or source, then cuts the rest to
+// MaxUpdateTextRunes characters. Removed are invalid UTF-8, control characters
+// (category Cc), format characters (Cf, which holds every bidirectional control
+// and the zero-width characters) and the line and paragraph separators (Zl, Zp).
+func CleanUpdateText(s string) string {
+	s = strings.ToValidUTF8(s, "")
+	var b strings.Builder
+	kept := 0
+	for _, r := range s {
+		if unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) {
+			continue
+		}
+		if kept == MaxUpdateTextRunes {
+			break
+		}
+		b.WriteRune(r)
+		kept++
+	}
+	return b.String()
+}
+
+// cleanNames cleans each name, drops the empty ones and keeps at most
+// MaxHeldNames. It returns nil for an empty result.
+func cleanNames(names []string) []string {
+	var out []string
+	for _, name := range names {
+		if len(out) >= MaxHeldNames {
+			break
+		}
+		if cleaned := CleanUpdateText(name); cleaned != "" {
+			out = append(out, cleaned)
+		}
+	}
+	return out
+}
+
+// LimitReported applies the PATCH-DASH-001 AD-011 limits in place: at most
+// MaxUpdateRows rows with cleaned text; pending_updates keeps the reported
+// total, raised to the rows kept and limited to MaxPendingUpdatesTotal; held
+// lists of at most MaxHeldNames cleaned names; only known patch actions and
+// platform. It never rejects anything. Rows after the first MaxUpdateRows kept
+// ones are not even read, so a huge report costs bounded work.
+func (u *UpdateInfo) LimitReported() {
+	if u == nil {
+		return
+	}
+	var rows []PendingUpdate
+	for _, row := range u.Updates {
+		if len(rows) >= MaxUpdateRows {
+			break
+		}
+		row.Name = CleanUpdateText(row.Name)
+		if row.Name == "" {
+			continue
+		}
+		row.CurrentVer = CleanUpdateText(row.CurrentVer)
+		row.NewVer = CleanUpdateText(row.NewVer)
+		row.Source = CleanUpdateText(row.Source)
+		if row.Security != SecurityYes && row.Security != SecurityNo {
+			row.Security = ""
+		}
+		rows = append(rows, row)
+	}
+	u.Updates = rows
+
+	total := u.PendingUpdates
+	if total < len(rows) {
+		total = len(rows)
+	}
+	if total > MaxPendingUpdatesTotal {
+		total = MaxPendingUpdatesTotal
+	}
+	u.PendingUpdates = total
+
+	u.HeldPackages = cleanNames(u.HeldPackages)
+	if u.OtherHolds != nil {
+		u.OtherHolds.Packages = cleanNames(u.OtherHolds.Packages)
+	}
+	if u.PatchActions != nil {
+		values := make([]interface{}, len(*u.PatchActions))
+		for i, a := range *u.PatchActions {
+			values[i] = a
+		}
+		list := normalizePatchActions(values)
+		u.PatchActions = &list
+	}
+	if u.Platform != PlatformProxmoxVE {
+		u.Platform = ""
+	}
 }

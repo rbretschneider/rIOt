@@ -17,6 +17,7 @@ import AgentUpdatingVersion from '../components/AgentUpdatingVersion'
 import PatchBadge from '../components/PatchBadge'
 import RebootClassBadge from '../components/RebootClassBadge'
 import SetupGuide from '../components/SetupGuide'
+import { UpdateTiles } from '../components/updates/UpdateTiles'
 import { Button, Card, ConfirmDialog, Modal, PageHeader, QueryState, RelativeTime, Skeleton, useToast } from '../components/ui'
 
 type SortKey = 'hostname' | 'status' | 'arch' | 'last_heartbeat' | 'short_id' | 'agent_version' | 'os_family'
@@ -198,7 +199,7 @@ export default function FleetOverview() {
         actions={<Button variant="primary" onClick={() => setShowGuide(true)}>+ Add Device</Button>}
       />
       {summary && (
-        <div className={`grid grid-cols-2 gap-4 ${summary.expected_offline_count > 0 ? 'sm:grid-cols-6' : 'sm:grid-cols-5'}`}>
+        <div className={`grid grid-cols-2 gap-4 ${summary.expected_offline_count > 0 ? 'sm:grid-cols-5' : 'sm:grid-cols-4'}`}>
           <StatCard label="Total Devices" value={summary.total_devices} />
           <StatCard label="Online" value={summary.online_count} color="text-emerald-400" />
           <StatCard label="Offline" value={summary.offline_count} color="text-red-400" />
@@ -206,9 +207,11 @@ export default function FleetOverview() {
             <StatCard label="Expected offline" value={summary.expected_offline_count} color="text-sky-400" />
           )}
           <StatCard label="Warnings" value={summary.warning_count} color="text-amber-400" />
-          <StatCard label="OS Updates" value={pendingPatchCount} color={pendingPatchCount > 0 ? 'text-cyan-400' : 'text-white'} />
         </div>
       )}
+
+      {/* PATCH-DASH-001: what is out of date, with the age of the data behind each number. */}
+      <UpdateTiles wsConnected={wsConnected} />
 
       <div className="flex items-center gap-4 flex-wrap">
         <input
