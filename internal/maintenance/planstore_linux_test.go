@@ -362,3 +362,44 @@ func TestPlanStore_PD_AC039_RefusedChecksDoNotCountForTheTenMinuteRule(t *testin
 		t.Errorf("[AC-065] a refused run still counts towards the run limit, got %d", got)
 	}
 }
+
+func TestPlanStore_PD_AC055_ManyChecksNeverTakeRoomFromPatchRecords(t *testing.T) {
+	oldDir, newDir := planDirs(t)
+	s := openPlan(t, oldDir, newDir)
+	old, err := OpenStoreAt(oldDir, os.Getegid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	// Fill the old history to its own rotation limit with patch records first.
+	for i := 0; i < 5; i++ {
+		start := planClock.Add(time.Duration(i) * time.Minute)
+		rec := Record{Version: 1, CommandID: uuid.NewString(), Mode: "full", StartedAt: start, UpdatedAt: start, Phase: "accepted", Outcome: "running"}
+		if err := old.Begin(rec); err != nil {
+			t.Fatalf("[AC-055] patch record %d: %v", i, err)
+		}
+		end := start.Add(time.Second)
+		rec.UpdatedAt, rec.FinishedAt, rec.Phase, rec.Outcome = end, &end, "finished", "success"
+		if err := old.Finish(rec); err != nil {
+			t.Fatalf("[AC-055] finishing patch record %d: %v", i, err)
+		}
+	}
+	before, _ := os.ReadDir(oldDir)
+	for i := 0; i < 35; i++ {
+		rec := newCheckRecord(planClock.Add(time.Duration(i) * time.Hour))
+		if err := s.Begin(rec); err != nil {
+			t.Fatalf("[AC-055] check %d: %v", i, err)
+		}
+		if err := s.Finish(finishedCheck(rec, PlanResultRefreshed)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	after, _ := os.ReadDir(oldDir)
+	if len(after) != len(before) {
+		t.Errorf("[AC-055] checks changed the old history: %d entries before, %d after", len(before), len(after))
+	}
+	next := Record{Version: 1, CommandID: uuid.NewString(), Mode: "full", StartedAt: planClock.Add(time.Hour), UpdatedAt: planClock.Add(time.Hour), Phase: "accepted", Outcome: "running"}
+	if err := old.Begin(next); err != nil {
+		t.Errorf("[AC-055] Patch everything was refused after 35 checks: %v", err)
+	}
+}

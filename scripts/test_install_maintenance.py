@@ -440,7 +440,8 @@ exec /usr/sbin/visudo.fixture-real "$@"
         for path in ['/usr/local/lib/riot', '/etc/riot', '/var/lib/riot', '/var/lib/riot-maintenance', '/var/lib/riot-maintenance-plan', '/etc/systemd/system/riot-agent.service.d', '/etc/riot-maintenance', '/etc/systemd/system/riot-maintenance.service.d', '/boot/dietpi']:
             p = Path(path)
             if p.is_symlink(): p.unlink()
-            elif p.exists(): shutil.rmtree(p)
+            elif p.is_dir(): shutil.rmtree(p)
+            elif p.exists(): p.unlink()
         for path in ['/usr/local/bin/riot-agent', '/etc/systemd/system/riot-agent.service', '/etc/systemd/system/riot-maintenance.service', '/etc/sudoers.d/riot-agent', '/fixture/fail-policy', '/fixture/fail-merged-policy', '/fixture/native-lock-proof', '/fixture/old-sudo', '/fixture/fail-dbus', '/fixture/dbus-installed', '/fixture/fail-stop', '/fixture/on-stop', '/fixture/late-link', '/fixture/linked.yaml', '/fixture/real-config.yaml', '/fixture/force-backstop', '/fixture/private-tmp', '/fixture/mount-flags', '/fixture/loaded-dropin', '/boot/dietpi.txt', '/fixture/agent-active', '/fixture/notice-real', '/fixture/notice-mode', '/fixture/notice-times', '/fixture/stop-time']:
             Path(path).unlink(missing_ok=True)
         self.provide_system_bus()

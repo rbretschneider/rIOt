@@ -1350,13 +1350,16 @@ EOF
         require_shutdown_agreement
     fi
     chown riot:riot "$RIOT_DATA_DIR"
-    mkdir -p "$RIOT_APPLY_DIR" /var/lib/riot-maintenance /var/lib/riot-maintenance-plan
+    mkdir -p "$RIOT_APPLY_DIR" /var/lib/riot-maintenance
     chmod 0755 "$RIOT_APPLY_DIR"
     chown root:root "$RIOT_APPLY_DIR"
     chown root:riot /var/lib/riot-maintenance
     chmod 0750 /var/lib/riot-maintenance
-    chown root:riot /var/lib/riot-maintenance-plan
-    chmod 0750 /var/lib/riot-maintenance-plan
+    if [ "$MAINT_SUPPORTED" = true ]; then
+        mkdir -p /var/lib/riot-maintenance-plan
+        chown root:riot /var/lib/riot-maintenance-plan
+        chmod 0750 /var/lib/riot-maintenance-plan
+    fi
 else
     mkdir -p "$RIOT_CONFIG_DIR" "$RIOT_DATA_DIR"
 fi
