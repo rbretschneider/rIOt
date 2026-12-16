@@ -121,3 +121,75 @@ Raw output of each run is in the session scratch files; the numbers above are co
 - To probe by hand: `record.sh` in `internal/maintenance/testdata/apt/` reproduces the recordings in a disposable Debian container with no network.
 - Worth probing: a plan line with a label that contains `)`, `[` or a comma (fuzz covers it); `Inst` lines in the order apt prints them (new dependency before its parent in P); a host with `APT::Get::Fix-Broken "true"` (covered); a package named like a regular expression (`sec.a`, covered).
 - Test run times in the fixture are dominated by disk sync in the container; the tests have no timing assertion except the lock wait (about 2 s) and the lock-holding child (2 s and 4 s sleeps).
+
+## After review and QA
+
+Branch `feat/patch-dash-s8-plan-library`, commits `f928974` to `43e230b`. The library is still wired to nothing. No new dependency, no sudo rule, no change to `ci.yml`.
+
+### Findings and conditions
+
+| ID | Commit | Proof (tests) | Not proven |
+|---|---|---|---|
+| S8-01 (steps can be skipped), C28 | `3d699dc` | `TestSection_PD_AC080_NoExportedWayToAnInstall`, `..._RemovalAndUnfinishedStopBothTargets`, `..._ForeignOrEmptyStepIsRefused`, `..._NoCommandWithoutLocks`, `..._ProofMustEqualTargetBeforeDownload`, `..._InstallNeedsTimeAndWorksOnce`, `..._EveryRunnerIsPrivate`; unwired scan `TestUnwired_PD_S8_NothingThatExistedBeforeUsesAPrivateLibraryName` (`4a0205d`) | The worker (slice 9) is not built; nothing shows it uses only the steps |
+| S8-02 (contradicting apt text), C29 | `5dea775` | `TestSimulation_PD_AC075_ContradictionsProveNothing` | |
+| S8-03 (pinned member), C30 | `5dea775`, `3d699dc`, `d669d75` | `TestPins_PD_AC075_NoEvidenceMeansIncomplete`, `TestFamilies_PD_AC075_QA_S8_03_PinnedMemberIsNotCurrent`, `TestSection_PD_AC075_PlanWithoutPinsRunsAtMostOncePerSection`, `..._NoPinsOnTheHostNeedsNoExtraPlan`; real apt `TestApt_PD_AC075_NoPinsOptionsSwitchOffEveryPin`, `..._PinnedMemberSelected`, `..._PinnedMemberSecurityOnly` | The three real-apt tests were written but have no result on the final commit (see Runs) |
+| S8-04 (list read only in part), C31 | `5dea775` | `TestIndexReader_PD_AC033_UnfinishedListIsR13`, `TestIndexReader_PD_AC033_QA_S8_04_PartialListIsNotComplete`, `TestReader_PD_AC033_QA_S8_04_FailedCommandDoesNotFinishTheList` | |
+| S8-05 (one source switches off Security only) | `5dea775` | `TestIndexReader_PD_AC033_IncompleteOffersAreR13` and the selection tests | |
+| S8-06 (`:` and `%` in list names), C33 | `5dea775` | `TestListFile_PD_AC033_PortAndPercent` | |
+| S8-07 (empty archive row), C33 | `5dea775` | `TestArchive_PD_AC033_EmptyRowMatchesNothing` | |
+| S8-08 (label breaks a plan line), C33 | `5dea775` | `TestSimulation_PD_AC050_TextAfterPlanLinesRefuses` | |
+| S8-09 (byte limit per list), C33 | `5dea775` | `TestIndexReader_PD_AC033_OneBudgetForAllLists` | |
+| S8-10 (names without instance), C33 | `5dea775` | `TestTarget_PD_AC064_InstancesNotNames` | |
+| S8-11 (moved apt directories), C34 | `34d472a`, `86c56a9`, `348b689` | `TestAptConfig_PD_AC061_ResolvedDirectories`, `TestAptConfig_PD_AC061_MovedDirectoriesRefuse`, recorded dumps in `testdata/apt/{bookworm,trixie}/aptconfig_*.stdout`; real apt `TestApt_PD_AC061_MovedAptDirectoriesRefuse`, `TestApt_PD_AC061_ForeignCacheParentIsNeverOpened` and `..._CounterTest` | The two real-apt fixtures did not complete on the final commit |
+| S8-12 (small points) | `34d472a`, `348b689` | umask and lock-file race (`plan_mutants_linux_test.go`), `TestReader_PD_AC033_OSReleaseFallsBack` (usual link only), `TestReader_PD_C22_QA_SafeReadsRefuseWritableAndOversizeFiles` (unsafe primary refuses) | |
+| QA8-D1 (carriage return in plan output) | `5dea775` | `TestSimulation_PD_AC050_QA_QA8_D1_CarriageReturnHidesNothing` (no longer gated by `RIOT_QA_KNOWN_DEFECTS`) | |
+| QA8-D2 (counted set built after kernel families removed) | `5dea775` | `TestFamilies_PD_AC063_QA_QA8_D2_ZFSWaitsWhileKernelFamilyIsLeftOut` | |
+| C17 (unproven or held member makes the family incomplete) | `5dea775` | `TestFamilies_PD_AC075_UnprovenMemberIsIncomplete`, `TestFamilies_PD_AC075_HeldMemberRefusedAndNamed`; real apt `TestApt_PD_AC075_HeldMemberRefusedAndNamed` | Real-apt result not on the final commit |
+| C32 (key and label lines elsewhere) | `5dea775` | `TestApt_PD_AC033_TwoLineLabelElsewhere` (pure, runs everywhere) | `TestApt_PD_AC033_EmbeddedKeyElsewhere` (apt 3 real fixture) is **not written**; the continuation-line rule is covered by the pure test only |
+
+Also: the counterfeit collectors test is replaced (`TestCompareDebVersion_PD_AC063_MatchesDpkgOrder`, 32 pairs recorded with `dpkg --compare-versions`, both directions; `4a0205d`/`86c56a9`). Survivors of QA mutants are covered by `plan_mutants_test.go` and `plan_mutants_linux_test.go` (`4a0205d`); the mutants were **not re-run** against these tests.
+
+### The two open facts
+
+1. **Default `apt-config dump` prints every name of the directory table**, on bookworm (apt 2.6.2) and trixie (apt 3.0.4), for the default, image (docker-clean) and DietPi-style configurations: `Dir`, `Dir::State`, `Dir::State::lists`, `status`, `extended_states`, `Dir::Cache`, `archives`, `pkgcache`, `srcpkgcache`, `Dir::Etc`, `sourcelist`, `sourceparts`, `preferences`, `preferencesparts`. `RootDir` and `APT::Default-Release` are not printed by default, and the rule treats an absent one as unset. Recordings are in `testdata/apt/`.
+2. **Foreign cache parent.** The experiment (hostile `/tmp/apt` as missing, root-owned link, foreign link, dangling link, real directory; `archives/partial` present and missing; strict refresh and many apt commands) showed no open of the target on either release, and a later probe through the whole section run (strict refresh, `EarlyCheck` and every step to `RestoreMarks`) with the DietPi cache settings also saw nothing in the decoy tree on both releases. The fallback `-o Dir::Cache=/var/cache/apt` is therefore **not used**. The committed fixture `TestApt_PD_AC061_ForeignCacheParentIsNeverOpened` did not complete on the final commit; its first run (before the fixes in `348b689` and the watch fix) failed because the watch counted its own set-up events, and the counter-test failed because the image's `docker-clean` file sorts after the test's file and empties the cache again. Both were fixed; the rerun was cut off.
+3. **No-pins plan (C30).** `TestApt_PD_AC075_NoPinsOptionsSwitchOffEveryPin` is written; **no result was seen**. The library does not depend on a fallback: if the options do not switch off a pin, the plan without pins still moves or keeps back the pinned member, which the evidence rule reads as pinned, and anything else is "not known".
+
+### Runs
+
+On `348b689` (the only later commit, `43e230b`, changes one test file, the fuzz harness names):
+- Linux container `golang:1.26`, `-race`, `--network none`, root: `internal/maintenance`, `cmd/riot-agent-apply`, `cmd/riot-maintenance`, `internal/agent/collectors` all ok; 727 PASS, 5 SKIP, 0 FAIL. Same as normal user (uid 1000): all ok, 703 PASS, 29 SKIP (root-only tests), 0 FAIL.
+- Fuzz on Linux, 35 s each, before `43e230b`: seven maintenance targets and `FuzzCompareDebVersion` ok. `FuzzSimulationOutput_PD_AC050` found a failure caused by the harness (a one-letter package name, which is no valid package name); the harness was fixed and the target then ran 35 s clean on a writable copy.
+
+On `43e230b` (now, no container):
+- Windows `go build ./...` ok; `go test -count=1 ./...` 30 packages ok, **1 fails**: `TestSafety_EU_AC045_NoForbiddenProcess` in `internal/agent` flags `aptplan_fixture_qa_linux_test.go` (`exec.Command("apt-get", ..., "install", ...)`). It fails the same way on the base commit `d4c2664` (the file came from the QA commit and was in `cmd/riot-maintenance` then), so it is not caused by this work. It was **not fixed**: hiding the literal from the scan, or loosening the scan, is a decision for the owner (an allowance for fixtures behind the `aptfixture` tag and `requireDisposableContainer`, or a different way for that test to start the competing apt run).
+- `go vet` clean for linux amd64, arm64, arm, 386 over `internal/maintenance`, `cmd/riot-maintenance`, `cmd/riot-agent-apply`, `internal/agent/collectors`, and with `-tags aptfixture` over `internal/maintenance` and `cmd/riot-maintenance`. (`go vet ./...` on 32-bit fails in `internal/server/storage/headroom_linux.go`, untouched code, an existing problem.)
+- Fuzz on Windows, 30 s each, all clean: the eight maintenance targets and `FuzzCompareDebVersion`.
+
+**Still to do on the final commit** (Docker was not available): all `TestApt_` fixtures on debian:bookworm-slim and trixie-slim (no complete run exists on any commit after the section was built; one run on older code failed four tests, all four traced to causes fixed since, none rerun), and the Linux `-race` runs for `43e230b`.
+
+### CI note
+
+The step-level fixtures need the private library API and now live in `internal/maintenance` (tag `aptfixture`). The existing CI step builds only `./cmd/riot-maintenance` with that tag, so it runs the slice 1 and 2 fixtures but **not** these. CI needs a second `go test -c -tags aptfixture ./internal/maintenance` step with the same container command; `ci.yml` was not changed, as instructed.
+
+### Assertions that changed, and why
+
+- Known-defect tests turned into refusals: S8-02 (`..._ContradictionsProveNothing`), S8-03 (`..._PinnedMemberIsNotCurrent`), S8-04 (`..._PartialListIsNotComplete`, `..._FailedCommandDoesNotFinishTheList`), QA8-D2 (`..._ZFSWaitsWhileKernelFamilyIsLeftOut`), QA8-D1 (ungated).
+- Reader limits: "last stanza without line end still counts" now refuses and the offers are incomplete (S8-04).
+- Selection tests use the full plan without the removal (`resolvedFWithoutRemoval`); the plan with the removal gives R12 from the selection's pre-check. `InstalledAndRemovedPackageIsR12` and `DowngradeNameIsNotUpgradable` expect R12 from the selection; the proof-route R12 stays.
+- Family tests use instance keys (`systemd:amd64`) and a pin oracle (`noPinsEvidence`).
+- `parseIndexTargets` "key with a space": ` Odd Key: x` (now a continuation line) became `Odd Key: x`.
+- os-release: the fallback test reads only the usual link; an absolute link, an oversize file and (`348b689`) an unsafe primary now refuse instead of reading `/usr/lib/os-release`.
+- planArgv tests set `Confirmed` and `Installed`; fixture runners set them for install runs (they stand in for a confirmed step).
+- Simulation texts go through `consistentPlan` (summary before the lines, counts equal to the lines); QA and state tests use `RefusalCode(err)` because refusals are `error`.
+- Fuzz harness: names `pa`, `pb` instead of `a`, `b` (`43e230b`).
+- Collectors: `TestCompareDebVersion_PD_AC063_ExportedFormMatches` replaced by the dpkg-derived table.
+
+### Deviations from the design and doubts
+
+- `Host` and `HostCommand` are sealed (unexported fields); `LinuxHost` is the only host outside tests.
+- Per-command limits are private constants in `section.go`; `planbudget.go` belongs to slices 6 and 9.
+- `EarlyCheck` cannot see another program that holds the package lock, because it holds no lock itself; that R14 case is left to slice 9.
+- Pin presence is any entry in `/etc/apt/preferences.d` or the `preferences` file. A no-pins plan under a Binary-scoped `Default-Release` gives "not known".
+- Only linux/amd64 was run for fixtures. 386 and arm were vetted; 32-bit arm lock tests ran under emulation in the first pass of this slice, not on this work's later commits. Real Ubuntu, Proxmox and Raspberry Pi hosts were not tested.
+- Containers named `riot_s8b_*` may be left from before Docker stopped (`riot_s8b_fix_fixC_*`, possibly others); they could not be checked.
