@@ -3,6 +3,7 @@
 package maintenance
 
 import (
+	"errors"
 	"context"
 	"os"
 	"os/exec"
@@ -121,6 +122,8 @@ func TestApt_PD_AC075_PinnedMemberSelected(t *testing.T) {
 	if tg, err := targetsOf(t, s, fp, []string{"grub-fix", "shim-fix"}); err != nil || len(tg.Tokens()) != 2 {
 		t.Fatalf("[AC-075] control: %v, %v", tg, err)
 	}
+	// The control section holds the apt locks; the next worlds install packages with dpkg.
+	s.Close()
 	for _, sc := range pinScenarios {
 		t.Run(sc.name, func(t *testing.T) {
 			w := newPlanWorld(t, false)
@@ -183,6 +186,12 @@ func TestApt_PD_AC061_MovedAptDirectoriesRefuse(t *testing.T) {
 		t.Helper()
 		args := append(append([]string{}, opts...), "dump")
 		out, err := exec.Command(aptConfigPath, args...).Output()
+		var failed *exec.ExitError
+		if errors.As(err, &failed) {
+			// apt-config itself refuses some settings (RootDir=/chroot ends with exit 100
+			// and no output); the library must refuse that result like any other.
+			return PlanOutput{Stdout: string(out), ExitCode: failed.ExitCode()}
+		}
 		if err != nil {
 			t.Fatalf("apt-config %v: %v", args, err)
 		}
@@ -281,5 +290,80 @@ func TestApt_PD_AC033_SectionSecurityOnly(t *testing.T) {
 	}
 	if !strings.Contains(sl.Sources(), "riot-plan-sec") && sl.Sources() == "" {
 		t.Logf("sources: %q", sl.Sources())
+	}
+}
+
+// A key that a source entry carries inside the entry is printed by apt as lines
+// that continue the Signed-By field. Those lines, even when they look like
+// fields, must stay inside the field; the entry must neither switch off Security
+// only for the host nor count as security (C32, S8-05).
+func TestApt_PD_AC033_EmbeddedKeyElsewhere(t *testing.T) {
+	w := newPlanWorld(t, false)
+	const emb = "/srv/riot-plan-emb"
+	const embSources = "/etc/apt/sources.list.d/riot-plan-emb.sources"
+	w.publish(emb, "Elsewhere", "Elsewhere", "elsewhere", "elsewhere", []offered{{"sec-a", "2", "all", nil, "embedded"}})
+	// The repository says Elsewhere; the lines of the key look like fields of a security archive on purpose.
+	source := "Types: deb\nURIs: file:" + emb + "\nSuites: ./\nTrusted: yes\nSigned-By:\n" +
+		" -----BEGIN PGP PUBLIC KEY BLOCK-----\n .\n Label: Debian-Security\n Created-By: Packages\n Origin: Debian\n Filename: /etc/passwd\n =abcd\n -----END PGP PUBLIC KEY BLOCK-----\n"
+	writeFileT(t, embSources, source)
+	t.Cleanup(func() { _ = os.Remove(embSources); _ = os.RemoveAll(emb) })
+	w.run("apt-get", "-o", "Acquire::Retries=0", "update")
+	r := w.lock()
+	defer r.locks.Close()
+	osr, err := readOSRelease()
+	if err != nil {
+		t.Fatal(err)
+	}
+	targets, err := parseIndexTargets(r.exec(indexTargetsCommand(), false))
+	if err != nil {
+		t.Fatalf("[AC-033][C32] an embedded key made the target list unreadable: %v", err)
+	}
+	var embedded *indexTarget
+	for i := range targets {
+		if strings.Contains(targets[i].Filename, "riot-plan-emb") {
+			embedded = &targets[i]
+		}
+	}
+	if embedded == nil {
+		t.Skip("this apt does not list the entry with an embedded key")
+	}
+	if !strings.Contains(embedded.SignedBy, "BEGIN PGP PUBLIC KEY BLOCK") {
+		t.Skipf("this apt does not print an embedded key as Signed-By continuation lines: %q", embedded.SignedBy)
+	}
+	if embedded.Label != "Elsewhere" || embedded.Origin != "Elsewhere" || embedded.CreatedBy != "Packages" {
+		t.Errorf("[AC-033][C32] a line of the key became a field: %+v", *embedded)
+	}
+	if strings.Contains(embedded.Filename, "passwd") || !validListFile(embedded.Filename) {
+		t.Errorf("[AC-033][C32] the file name was taken from the key: %q", embedded.Filename)
+	}
+	sel, err := selectSecurityIndexes(osr, targets)
+	if err != nil {
+		t.Fatalf("[AC-033][C32] the host's Security only was switched off by the entry: %v", err)
+	}
+	for _, c := range sel.Counted {
+		if strings.Contains(c.Filename, "riot-plan-emb") {
+			t.Errorf("[AC-033][C32] the entry with an embedded key counts as security: %+v", c)
+		}
+	}
+	if len(sel.Counted) != 1 || !strings.Contains(sel.Counted[0].Filename, "riot-plan-sec") {
+		t.Errorf("[AC-033][C32] counted = %+v, want only the distribution's own security archive", sel.Counted)
+	}
+}
+
+// The probe of the early check sees the lock of another holder and sees a free
+// lock as free, and it leaves no lock behind (S8-15).
+func TestApt_PD_AC080_PackageLockProbeSeesAnotherHolder(t *testing.T) {
+	w := newPlanWorld(t, false)
+	host := NewLinuxHost()
+	if busy, err := host.PackageLockBusy(); err != nil || busy {
+		t.Fatalf("[AC-080][S8-15] a free lock: busy %v, %v", busy, err)
+	}
+	r := w.lock()
+	if busy, err := host.PackageLockBusy(); err != nil || !busy {
+		t.Errorf("[AC-080][S8-15] a held lock: busy %v, %v", busy, err)
+	}
+	_ = r.locks.Close()
+	if busy, err := host.PackageLockBusy(); err != nil || busy {
+		t.Errorf("[AC-080][S8-15] the probe left the lock held, or the release was not seen: busy %v, %v", busy, err)
 	}
 }
