@@ -5,11 +5,9 @@ package maintenance
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
-
 )
 
 // Added by QA Engineer (PATCH-DASH-001 slice 8). Real apt, disposable container
@@ -37,13 +35,12 @@ func TestApt_PD_AC061_QA_LockHeldByARealAptIsBusyUntilItEnds(t *testing.T) {
 	w.run("dpkg-deb", "--build", "--root-owner-group", src, deb)
 	t.Cleanup(func() { _, _ = w.try("dpkg", "--purge", "--force-all", "qa-slow") })
 
-	apt := exec.Command("apt-get", "-y", "-o", "Acquire::Retries=0", "install", deb)
-	apt.Env = append(os.Environ(), "LC_ALL=C", "DEBIAN_FRONTEND=noninteractive")
-	if err := apt.Start(); err != nil {
-		t.Fatal(err)
-	}
+	// Through the world's own runner, like every other fixture command.
 	done := make(chan error, 1)
-	go func() { done <- apt.Wait() }()
+	go func() {
+		_, err := w.try("apt-get", "-y", "-o", "Acquire::Retries=0", "install", deb)
+		done <- err
+	}()
 
 	short := defaultAptLockConfig()
 	short.Wait, short.Poll = 600*time.Millisecond, 200*time.Millisecond

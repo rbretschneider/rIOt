@@ -142,6 +142,16 @@ jobs:
               --mount type=bind,src="$RUNNER_TEMP/aptfixture",dst=/t,readonly \
               "$image" /t/riot-maintenance.test -test.v -test.count=1 -test.run '^TestApt_'
           done
+      - name: Real apt plan library fixtures
+        # PATCH-DASH-001 slice 8. The same containers and the same guards as above,
+        # for the fixtures that need the private steps of internal/maintenance.
+        run: |
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -tags aptfixture -o "$RUNNER_TEMP/aptfixture/maintenance.test" ./internal/maintenance
+          for image in debian:bookworm-slim debian:trixie-slim; do
+            docker run --rm --network none -e RIOT_APT_FIXTURE=1 \
+              --mount type=bind,src="$RUNNER_TEMP/aptfixture",dst=/t,readonly \
+              "$image" /t/maintenance.test -test.v -test.count=1 -test.run '^TestApt_'
+          done
 
   lint:
     runs-on: ubuntu-latest
