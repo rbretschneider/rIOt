@@ -11,6 +11,7 @@ import { isVersionOlder } from '../utils/version'
 import { STALE_PATCH_LABEL, STALE_SECURITY_QUALIFIER, isBlocked, isNeedsYou, normalizeFreshness } from '../utils/patchFlow'
 import { pendingExtraNames } from '../utils/extraUpdaters'
 
+import OSIcon from '../components/OSIcon'
 import ActivityLabel from '../components/ActivityLabel'
 import AgentUpdatingVersion from '../components/AgentUpdatingVersion'
 import PatchBadge from '../components/PatchBadge'
@@ -18,7 +19,7 @@ import RebootClassBadge from '../components/RebootClassBadge'
 import SetupGuide from '../components/SetupGuide'
 import { Button, Card, ConfirmDialog, Modal, PageHeader, QueryState, RelativeTime, Skeleton, useToast } from '../components/ui'
 
-type SortKey = 'hostname' | 'status' | 'arch' | 'last_heartbeat' | 'short_id' | 'agent_version'
+type SortKey = 'hostname' | 'status' | 'arch' | 'last_heartbeat' | 'short_id' | 'agent_version' | 'os_family'
 type SortDir = 'asc' | 'desc'
 
 export default function FleetOverview() {
@@ -276,6 +277,9 @@ export default function FleetOverview() {
                 <th className="pl-4 pr-0 py-3 w-4" onClick={() => toggleSort('status')} title="Sort by status">
                   <span className="sr-only">Status</span>
                 </th>
+                <th className="pl-4 pr-0 py-3 w-8 text-left text-xs font-medium text-gray-400 uppercase tracking-wider cursor-pointer hover:text-gray-200" onClick={() => toggleSort('os_family')}>
+                  OS {sortKey === 'os_family' ? (sortDir === 'asc' ? '\u2191' : '\u2193') : ''}
+                </th>
                 <SortHeader k="hostname">Device</SortHeader>
                 {isEnabled('docker') && (
                 <th className="px-2 py-3 text-center text-xs font-medium text-gray-400 w-10" title="Docker">
@@ -313,6 +317,7 @@ export default function FleetOverview() {
                       />
                     )}
                   </td>
+                  <td className="pl-4 pr-0 py-3 w-8"><OSIcon device={d} /></td>
                   <td className="px-4 py-3">
                     <Link to={`/devices/${d.id}`} className="text-blue-400 hover:text-blue-300 font-medium flex items-center gap-1.5">
                       {d.hostname}
@@ -409,7 +414,7 @@ export default function FleetOverview() {
               ))}
               {filtered.length === 0 && search && (
                 <tr>
-                  <td colSpan={11} className="px-4 py-8 text-center text-gray-500">
+                  <td colSpan={12} className="px-4 py-8 text-center text-gray-500">
                     No devices match your search
                   </td>
                 </tr>
