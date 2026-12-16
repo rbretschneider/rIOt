@@ -99,3 +99,45 @@ PASS
 Same PASS on `trixie-slim` (16.76 s). With `RIOT_REQUIRE_PREVIOUS_HELPER=1` and a missing binary: FAIL. Without the variables: SKIP with a message.
 
 CI cost: about 16 s for the test run plus the one-off build of the old helper and of the test binary (estimated 1 to 2 minutes on a runner with the module cache warm), plus pulling `debian:bookworm-slim` (already pulled by the installer step). Estimated 2 to 3 minutes added to `test-maintenance-boundary`, which has a 15 minute job limit; this could not be measured on a real runner here. The step has its own `timeout-minutes: 6`.
+
+## Round 2: closing the security review and the QA report (ADD eighth version, commit 2b3f821)
+
+Commits, in order (none rewritten): `abf158c` (the two reports, as they came), `8c534a1` S1-06, `87a74e2` S1-03 and S1-04, `29f7095` S1-02, `8ab28ed` tests (QA D1, D2, N1, edge cases, CI step), `1148aa2` docs (S1-01, S1-05, SEC-023, D3).
+
+| Item | Change | Tests |
+|---|---|---|
+| S1-03 | `InRunWindow`: recent means `now - 60 min < t < now + 60 min`, one function for the run limit and the protection. Order of deletion unchanged | `TestRunWindow_PD_AC065_BothSidesOfTheClock`, `TestRunLimit_PD_AC065_ClockBackKeepsTheLimit`, `TestRunLimit_PD_AC065_FarClockNeverStopsPatching` (56 years back, records 10 years ahead, 28 dense records with the clock 5 h back and an attempt every 10 min), `TestRotate_PD_AC066_AheadOfTheClockIsProtected`. Turned around: `TestRunLimit_PD_AC065_CountsTheLastSixtyMinutes` (future subtest) and the future-count subtest of `TestRunLimit_PD_AC065_CountsRunsOfEveryMode` |
+| S1-04 | `ClassifyRecord`: `[upgrade]` at most once and never in `repair`; a whole-line zero summary in it; every `A upgraded, B newly installed` line anywhere must be that line; no `N not fully installed or removed.` | `TestClassify_PD_AC066_EverySummaryLineCounts` (19 cases) |
+| S1-02 | One listing function `listNames`, batches of 256. 256 non-temp names pass (current.json and update.json count), 257 refuse "operator review". 1,024 temp names remembered, the rest skipped, never a refusal. `LatestExtraStart` uses it | `TestRotate_PD_AC066_ManyTempFilesHealThemselves` (8 subtests). The "directory listing is bounded" subtest now uses record names |
+| S1-06 | `Worker.recordTime`: later of clock and `started_at` for every `updated_at` and `finished_at` (worker.go 6 places, extra.go 2; no others exist). Own commit. Goldens v1 and v2 unchanged | `TestRecover_PD_AC079_RecordAheadOfTheClockIsClosed`, `TestExecute_PD_AC079_ClockStepsBackDuringARun` |
+| QA D1 | Adopted as `TestHold_PD_AC079_RunHoldCommandUsesTheShortGrace`. Shortened from 25 s (35 s with the old split) to 15 s: 30 s left, the work ends at 15 s with the short grace and at 10 s with the package-run split, and the stand-in exits at SIGTERM instead of waiting out the grace. It replaces `/usr/bin/apt-mark`, so it runs only as root in a Docker container with `RIOT_REPLACE_APT_TOOLS=1`; the CI rollback step sets it and runs it | |
+| QA edge cases | Adopted: `TestRunLimit_PD_AC065_EmptyHistoryCountsNothing`, `..._ExactSixtyMinutesThroughTheStore`, `TestRotate_PD_AC066_UnreadableRecordsDeleteNothing`, `..._ClockJumps`, `..._FullDiskDuringRotation` (skips without `RIOT_SMALL_FS`; passes in `--tmpfs /small:size=96k`, not run in CI). Not adopted: the odd-summary test, replaced by the S1-04 table | |
+| QA D2 | `cmd/riot-maintenance` tests copy two real archives instead of making 12 to 28 real starts (`seedRuns`), and keep their directory in `/dev/shm` when it is a tmpfs. Product code is unchanged, syncs included | package time below |
+| QA D3, N1 | Doctor says "install.sh run as root creates it on a host where it sets up detached maintenance"; README, CHANGELOG and the guide say the same. The dead assertion is removed | `TestDoctor_PD_AC081_FourStates` still passes |
+| Docs | Ops guide section rewritten as the ADD words it: quiet runs remove at most one patch record; `riot` can make a run count as patch; journal in memory means a compromised agent can remove the trace of its own runs; look for `.record-*` before going back (command in the guide); 16 and 13 for the early refusal at a limit above 12; what a clock jump does | |
+
+### Breaking each of items 1, 3 and 4 once (in a copy, linux/amd64, root)
+
+| Break | Result |
+|---|---|
+| S1-03: `InRunWindow` back to "not in the future and less than 60 minutes old" | 5 test functions fail: `TestRunWindow_PD_AC065_BothSidesOfTheClock` (59:59 ahead, 60:00 ahead minus 1 ns), `TestRunLimit_PD_AC065_ClockBackKeepsTheLimit`, `TestRotate_PD_AC066_AheadOfTheClockIsProtected`, `TestRunLimit_PD_AC065_CountsTheLastSixtyMinutes`, `TestRunLimit_PD_AC065_CountsRunsOfEveryMode` |
+| S1-02: temp names counted into the 256 and refused | `TestRotate_PD_AC066_ManyTempFilesHealThemselves` fails in 6 of 8 subtests |
+| S1-06: `recordTime` always returns the clock | `TestRecover_PD_AC079_RecordAheadOfTheClockIsClosed` (all 6 ahead cases) and `TestExecute_PD_AC079_ClockStepsBackDuringARun` (both) fail; the goldens still pass, as they must |
+
+### Round 2 runs
+
+- Windows `go build ./...` and `go test -count=1 ./...`: all packages ok.
+- `golang:1.24` linux/amd64, `-race`, root: `internal/maintenance` 9.9 s, `cmd/riot-maintenance` 5.3 s, `cmd/riot-agent-apply` 1.1 s, `internal/agent` 43 s: ok. uid 1000, `-race`: 4.8 s, 1.0 s, 1.1 s, 43 s: ok.
+- `cmd/riot-maintenance` as root with `-race` and the container's own disk for `TMPDIR` (not tmpfs): ok, 2.2 s (QA: 642 s). On a disk where a start costs about 3.6 s (this PC's Docker Desktop overlay, measured: `TestRunLimit_PD_AC065_ClockBackKeepsTheLimit` took 10.8 s with its 3 real starts before `/dev/shm` was used) and with no tmpfs `/dev/shm`, the package would still take about 2 minutes: 3 template starts per rig with real starts, plus about 42 in the 7-hour clock simulation.
+- `go vet` linux amd64, arm64, arm: clean.
+- Installer fixtures, mawk, `debian:bookworm-slim`: Ran 103 tests, OK (276 s). `debian:trixie-slim`: Ran 103 tests, OK (293 s).
+- `TestApt_` fixtures bookworm and trixie: PASS.
+- The CI rollback step as written, both releases: `TestHold_PD_AC079_RunHoldCommandUsesTheShortGrace` PASS (SIGTERM 15.0 s after the start, 15.02 s) and `TestRollback_PD_AC071_FullHistoryThreeOldRuns` PASS (28 records, 10455978 bytes, 29/30/31 records after the old runs). The step's added time is about 15 s more.
+- Full disk test in `--tmpfs /small:size=96k` with `RIOT_SMALL_FS`: PASS.
+
+### What differs from the instructions
+
+- The D2 tests also keep their directory in `/dev/shm`. The instruction said to seed more cheaply, which is done (`seedRuns`); the RAM-backed directory is an addition, because the 7-hour clock simulation needs about 40 real starts. It changes where the disk is, not what the product code does.
+- The simulation runs one step size (10 minutes, 7 hours) instead of also trying 3 minutes: a second size would have cost another 100 real starts on a slow disk.
+- `TestRunLimit_PD_AC065_FarClockNeverStopsPatching`: with an attempt every 10 minutes no attempt is refused at all, because the rotation deletes the seeded records that are far ahead as soon as the first admitted runs fill a class, before the clock reaches them. The longest gap is the step itself. The test therefore proves the ADD's bound but not that a block was ever entered; `ClockBackKeepsTheLimit` is the test that enters a block.
+- Scratch files of this round are in a subdirectory (`.../scratchpad/s1b`); the earlier scratch files of this task are in the parent directory.
