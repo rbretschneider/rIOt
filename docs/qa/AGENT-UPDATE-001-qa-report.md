@@ -3,7 +3,7 @@
 **QA Engineer:** QA Agent (Sonnet 5.5)
 **Date:** 2026-12-16
 **Branch:** `claude/inspiring-kepler-3dd941` at 530119b, compared with `origin/main` 2ddb02d (merge base, 129 files)
-**Verdict:** PASS WITH NOTES at HEAD 880368c, once phases 3 to 6 of the e2e jobs are green (see "Second check"). The first check at 530119b was FAIL; its text is kept below.
+**Verdict:** PASS WITH NOTES. Phases 1 to 5 of the end-to-end jobs are green on both systems; phase 6 found D-09, which is fixed. Final once `e2e-selfupdate` is green on the head commit (see "GitHub results"). The first check at 530119b was FAIL; its text is kept below.
 
 Nothing was run that touches this PC's services. No agent, launcher or installer script was started. Scripts were only parsed (`bash -n`, the PowerShell parse test of the repo).
 
@@ -65,7 +65,24 @@ All statements of the new text match the code (150 s downloads, 2 min idle, 7 mi
 - AC-042 macOS only: still stands.
 - New static-text tests (`ExitFourPrintsTheExactCommands`, `DoNotCloseNoticeAndOverallLimit`, `WindowsOwnerIsAdministrators`) have their behaviour covered by e2e (pending).
 
-### Pending CI after the second check
+### GitHub results (added by the main session, read from the job logs)
+
+Run 49911447827 at 1222804 (branch with main 3e1188c merged). macOS job 153825611081, Windows job 153825611257. Every other check of the run passed (test-go, test-go-integration, test-maintenance-boundary, both test-cross-platform jobs, lint, test-web).
+
+| Phase | macOS | Windows | Covers |
+|---|---|---|---|
+| 1 | PASS | PASS | AC-031 to AC-036, SEC-001, SEC-002, SEC-003; D-01 (Windows only: the printed commands make the folders pass) |
+| 2 | PASS | PASS | AC-001, both paths; AC-042 (macOS) |
+| 3 | PASS | PASS | AC-002, AC-003, AC-005, BR-003 |
+| 4 | PASS | PASS | AC-011, AC-012, AC-020, AC-022 |
+| 5 | PASS | PASS | AC-009 (exit 0 on macOS only), AC-010, AC-016 |
+| 6 | AC-030, AC-035 and AC-038 idle PASS; **AC-038 during a trial FAIL** | the same | see below |
+
+Time of the whole test: 33 minutes per system, inside the 70 minute limit (D-02).
+
+**D-09 MEDIUM, found by this run and fixed in 5ba492e: an uninstall during a trial was refused.** The lock of the running update blocked it ("update already in progress for host"), against FR-037. With a launcher, the uninstall now takes the lock over from an agent update only. Unit tests: `TestManagedAC038_UninstallTakesTheLockFromARunningUpdate`, `TestManagedAC038_UninstallWaitsForEverythingElse` (a reboot still blocks it; without a launcher, as on Linux, nothing changed). The end-to-end proof is the check `e2e-selfupdate` on the head commit of the pull request: the verdict holds only when that check is green.
+
+### Pending CI after the second check (answered by "GitHub results")
 
 Waiting for GitHub at HEAD: phases 3 to 6 (AC-002 with the corrected assert, rollback, process, uninstall), the D-01 phase, the SEC-001/002/003 behaviour tests and the Windows owner unit test. Phases 1 and 2 are green in run 49903401198. test-go jobs fail only on Docker Hub (429), as given. If a later phase fails, this verdict becomes FAIL for that AC.
 
