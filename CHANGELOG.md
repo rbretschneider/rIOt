@@ -9,6 +9,10 @@ Versions correspond to git tags. See [Releases](https://github.com/rbretschneide
 
 ## [Unreleased]
 
+### Fixed
+
+- [PATCH-DASH-001] **`riot-maintenance` helper change; reaches a host only when `install.sh` is re-run as root.** A failed package list refresh no longer makes old lists look fresh. `apt-get update` exits 0 after a partial failure (for example one unreachable repository), the helper took that as success and stamped `/var/lib/apt/lists`, and apt's own success hook also touches `update-success-stamp`. Now the helper scans the output of every refresh of a `full` or `security` run, the post-run refresh included, for `Err:`, `E:`, `Error:`, `W: Failed to fetch`, `W: Some index files failed`, `W: An error occurred during the signature verification` and the apt 3 `Warning:` spelling, and also treats a failed, interrupted or cut refresh as failed. On a failure it does not stamp, puts back both times it read before the refresh, and writes `[lists_stamp] a package list failed; list age not reset` to the run output. The refresh and package commands, the outcome, the exit code and the summary are unchanged, so Patch everything still upgrades what it can. A host with a repository that stays unreachable now reports a growing list age. No sudoers, unit file, agent or server change, no new dependency, no migration. The real-apt fixture (bookworm and trixie) runs in CI. See [A failed refresh does not make the lists look new](docs/ops/os-maintenance.md#a-failed-refresh-does-not-make-the-lists-look-new).
+
 ### Added
 
 - [DEVICE-OS-001] The Devices page has an **OS** column, left of the device name, with a Linux, macOS or Windows icon. The tooltip gives the reported name and version, and the column sorts. The server stores the value on the device row from normal telemetry, so it appears at each device's next report after the server deploy and survives telemetry retention. No agent change. Migration `000036_device_os` adds two text columns that an older server ignores.

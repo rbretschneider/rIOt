@@ -129,6 +129,19 @@ jobs:
             --mount type=bind,src="$GITHUB_WORKSPACE",dst=/src,readonly \
             debian:bookworm-slim \
             bash /src/scripts/tests/maintenance-apt-fixture.sh --disposable-container
+      - name: Real apt list-age fixtures
+        # PATCH-DASH-001 AD-007. The helper's own tests run against real apt with
+        # an unreachable source: bookworm has apt 2.6, trixie has apt 3.0. The test
+        # binary skips itself unless it is root in a Docker container with
+        # RIOT_APT_FIXTURE=1, so it never runs on a fleet host.
+        run: |
+          mkdir "$RUNNER_TEMP/aptfixture"
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -tags aptfixture -o "$RUNNER_TEMP/aptfixture/riot-maintenance.test" ./cmd/riot-maintenance
+          for image in debian:bookworm-slim debian:trixie-slim; do
+            docker run --rm --network none -e RIOT_APT_FIXTURE=1 \
+              --mount type=bind,src="$RUNNER_TEMP/aptfixture",dst=/t,readonly \
+              "$image" /t/riot-maintenance.test -test.v -test.count=1 -test.run '^TestApt_'
+          done
 
   lint:
     runs-on: ubuntu-latest
