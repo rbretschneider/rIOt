@@ -24,6 +24,10 @@ type Device struct {
 	DockerContainerCount           int  `json:"docker_container_count"`
 	DockerAutoUpdateContainerCount int  `json:"docker_auto_update_container_count"`
 	AutoPatch       bool              `json:"auto_patch"`
+	// OSFamily is "linux", "windows", "macos" or "" (not reported or not
+	// recognised). OSName is the reported name, for display only.
+	OSFamily        string            `json:"os_family,omitempty"`
+	OSName          string            `json:"os_name,omitempty"`
 	HardwareProfile *HardwareProfile  `json:"hardware_profile,omitempty"`
 	LastHeartbeat   *time.Time        `json:"last_heartbeat,omitempty"`
 	LastTelemetry   *time.Time        `json:"last_telemetry,omitempty"`
