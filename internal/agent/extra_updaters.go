@@ -134,12 +134,13 @@ type patchActionEntry struct {
 	agentSends    bool
 }
 
-// patchActionTable lists the new patch actions in report order. agentSends is
-// false for all of them: the agent has no code yet that writes a version 3, 4
-// or 5 request, so it must not announce them even when the helper accepts them.
+// patchActionTable lists the new patch actions in report order. agentSends says
+// whether this agent has code that writes the request: Check now (version 3)
+// does since slice 6; there is none yet for version 4 or 5, so it must not
+// announce those even when the helper accepts them.
 // The slice that adds each request flips its entry.
 var patchActionTable = []patchActionEntry{
-	{models.PatchActionCheck, 3, false},
+	{models.PatchActionCheck, 3, true},
 	{models.PatchActionSecurityOnly, 4, false},
 	{models.PatchActionSelected, 5, false},
 }
@@ -190,6 +191,11 @@ func (a *Agent) helperCapabilities(ctx context.Context) (helperCaps, bool) {
 		if out, err := m.capabilities(ctx); err == nil {
 			caps, ok = parseCapabilities(string(out))
 		}
+	}
+	if ctx.Err() != nil {
+		// A question cut by a cancelled context says nothing about the helper:
+		// do not keep its failure for ten minutes (PATCH-DASH-001 slice 6).
+		return caps, ok
 	}
 	a.extra.mu.Lock()
 	a.extra.caps, a.extra.capsOK, a.extra.capsAt, a.extra.capsKey, a.extra.capsHave = caps, ok, now, key, true
@@ -259,6 +265,9 @@ func (a *Agent) extraRootFacts(ctx context.Context) extraFacts {
 				facts.unit, facts.unitOK = unit, true
 			}
 		}
+	}
+	if ctx.Err() != nil {
+		return facts
 	}
 	a.extra.mu.Lock()
 	a.extra.facts, a.extra.have = facts, true

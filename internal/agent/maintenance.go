@@ -32,6 +32,9 @@ type maintenanceClient struct {
 	rootPolicy   func() ([]byte, error)                // the root-owned opt-in policy file, bounded
 	unitShow     func(context.Context) (string, error) // systemctl show of the three fixed unit properties
 	signature    func() string                         // stat signature of helper, policy and drop-in; "" disables the cache
+
+	// check holds the seams of Check now (patch_actions.go); a zero value uses the real ones.
+	check checkPlanSeams
 }
 
 func (a *Agent) maintenance() *maintenanceClient {
@@ -154,7 +157,7 @@ func (a *Agent) maintenanceBlockerFor(ctx context.Context, ownID string) string 
 	}
 	switch {
 	case os.IsNotExist(err):
-		return ""
+		return a.planRunningBlocker(m, record, err)
 	case err != nil:
 		return "cannot read maintenance state: " + err.Error()
 	case !record.Terminal():
@@ -162,7 +165,7 @@ func (a *Agent) maintenanceBlockerFor(ctx context.Context, ownID string) string 
 	case record.HoldsReleased || record.HoldCleanupFailed || record.HoldRestoreError != "":
 		return "package holds were not restored after OS maintenance; run os_update to recover"
 	}
-	return ""
+	return a.planRunningBlocker(m, record, err)
 }
 
 // finishedRunOf reports whether record is the terminal record of command id.
