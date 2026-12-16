@@ -320,11 +320,12 @@ func (c *UpdatesCollector) collectDNF(ctx context.Context, info *models.UpdateIn
 	// Get all pending updates with package details.
 	// dnf check-update exits 100 when updates are available, 0 when up to date.
 	// Any other exit is a failed check, not zero updates (PATCH-DASH-001 AD-010).
+	// The rows a failed check did print are still reported, next to check_failed.
 	out, code, err := c.runStdout(ctx, nil, "dnf", "check-update", "-q")
 	checked := err == nil && (code == 0 || code == 100)
+	info.Updates = parseDNFCheck(string(out), checked)
+	info.PendingUpdates = len(info.Updates)
 	if checked {
-		info.Updates = parseDNFCheckUpdate(string(out))
-		info.PendingUpdates = len(info.Updates)
 		checkedAt := c.clock().UTC()
 		info.LastCheckTime = &checkedAt
 	} else {
@@ -332,27 +333,27 @@ func (c *UpdatesCollector) collectDNF(ctx context.Context, info *models.UpdateIn
 		slog.Debug("updates: dnf check-update failed", "exit_code", code, "error", err)
 	}
 
-	// Check for security updates specifically. When this query fails, which
-	// packages are security updates is not known: the rows keep an empty
-	// security value and the check counts as failed.
+	// Check for security updates specifically. When this query fails, the check
+	// counts as failed: the packages it did print are security updates, and for
+	// every other row it is not known, so its security value stays empty.
 	secOut, secCode, secErr := c.runStdout(ctx, nil, "dnf", "check-update", "-q", "--security")
-	if secErr == nil && (secCode == 0 || secCode == 100) {
-		secPkgs := parseDNFCheckUpdate(string(secOut))
-		info.PendingSecurityCount = len(secPkgs)
-
-		// Mark every package in the main update list: yes or no.
-		secSet := make(map[string]bool, len(secPkgs))
-		for _, p := range secPkgs {
-			secSet[p.Name] = true
-		}
-		for i := range info.Updates {
+	secChecked := secErr == nil && (secCode == 0 || secCode == 100)
+	secPkgs := parseDNFCheck(string(secOut), secChecked)
+	info.PendingSecurityCount = len(secPkgs)
+	secSet := make(map[string]bool, len(secPkgs))
+	for _, p := range secPkgs {
+		secSet[p.Name] = true
+	}
+	for i := range info.Updates {
+		switch {
+		case secSet[info.Updates[i].Name]:
+			info.Updates[i].IsSecurity = true
+			info.Updates[i].Security = models.SecurityYes
+		case secChecked:
 			info.Updates[i].Security = models.SecurityNo
-			if secSet[info.Updates[i].Name] {
-				info.Updates[i].IsSecurity = true
-				info.Updates[i].Security = models.SecurityYes
-			}
 		}
-	} else {
+	}
+	if !secChecked {
 		info.CheckFailed = true
 		slog.Debug("updates: dnf check-update --security failed", "exit_code", secCode, "error", secErr)
 	}
@@ -500,6 +501,24 @@ func (c *UpdatesCollector) detectRebootRequiredDNF(ctx context.Context, info *mo
 	case code != 0:
 		slog.Debug("updates: dnf needs-restarting unexpected exit", "code", code)
 	}
+}
+
+// parseDNFCheck parses the output of a package check. A failed check may print
+// error text between its rows, so only lines of the exact row form count there:
+// three fields, name.arch first, a digit in the version. A check that succeeded
+// is parsed as before, because dnf wraps a long name onto a line of its own.
+func parseDNFCheck(output string, checked bool) []models.PendingUpdate {
+	if checked {
+		return parseDNFCheckUpdate(output)
+	}
+	var rows []string
+	for _, line := range strings.Split(output, "\n") {
+		f := strings.Fields(line)
+		if len(f) == 3 && strings.LastIndex(f[0], ".") > 0 && !strings.ContainsAny(f[0], ":/") && strings.ContainsAny(f[1], "0123456789") {
+			rows = append(rows, line)
+		}
+	}
+	return parseDNFCheckUpdate(strings.Join(rows, "\n"))
 }
 
 // parseDNFCheckUpdate parses output from `dnf check-update -q`.
