@@ -53,7 +53,7 @@ func TestAptConfig_PD_AC061_ResolvedDirectories(t *testing.T) {
 }
 
 // Covers AC-061
-func TestApt_PD_AC061_MovedAptDirectoriesRefuse(t *testing.T) {
+func TestAptConfig_PD_AC061_MovedDirectoriesRefuse(t *testing.T) {
 	for _, rel := range plainReleases {
 		base := aptConfigDump(t, rel, "image")
 		diet := aptConfigDump(t, rel, "dietpi")

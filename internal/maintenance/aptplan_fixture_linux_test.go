@@ -1,6 +1,6 @@
 //go:build linux && aptfixture
 
-package main
+package maintenance
 
 import (
 	"context"
@@ -13,8 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DesyncTheThird/rIOt/internal/agent/collectors"
-	"github.com/DesyncTheThird/rIOt/internal/maintenance"
 )
 
 // Real apt tests of the plan library (PATCH-DASH-001 slice 8, ADD 8.3). Nothing
@@ -119,7 +117,7 @@ func (w *planWorld) codename() string {
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	o, err := maintenance.ParseOSRelease(string(data))
+	o, err := parseOSRelease(string(data))
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -272,13 +270,13 @@ func (w *planWorld) cleanup() {
 // worker will.
 type planRunner struct {
 	w     *planWorld
-	locks *maintenance.AptLockSet
-	argv  maintenance.PlanArgv
+	locks *aptLockSet
+	argv  planArgv
 }
 
 func (w *planWorld) lock() *planRunner {
 	w.t.Helper()
-	locks, err := maintenance.AcquireAptLocks(context.Background(), maintenance.DefaultAptLockConfig())
+	locks, err := acquireAptLocks(context.Background(), defaultAptLockConfig())
 	if err != nil {
 		w.t.Fatalf("locks: %v", err)
 	}
@@ -286,32 +284,32 @@ func (w *planWorld) lock() *planRunner {
 	return &planRunner{w: w, locks: locks}
 }
 
-func (r *planRunner) exec(cmd maintenance.PlanCommand, install bool) maintenance.PlanOutput {
+func (r *planRunner) exec(cmd planCommand, install bool) PlanOutput {
 	r.w.t.Helper()
 	files, err := r.locks.ChildFiles()
 	if err != nil {
 		r.w.t.Fatal(err)
 	}
-	lim := maintenance.CommandLimits{Timeout: 2 * time.Minute, Grace: maintenance.PlanGraceQuick}
+	lim := CommandLimits{Timeout: 2 * time.Minute, Grace: planGraceQuick}
 	if install {
-		lim = maintenance.CommandLimits{Timeout: 5 * time.Minute, Grace: maintenance.PlanGraceInstall}
+		lim = CommandLimits{Timeout: 5 * time.Minute, Grace: planGraceInstall}
 	}
-	out, err := maintenance.RunPlanCommand(context.Background(), func(path string, args []string) bool {
-		return maintenance.PlanCommandAllowed(r.argv, path, args)
-	}, maintenance.PlanCommandSpec{Command: cmd, Limits: lim, Files: files})
+	out, err := runPlanCommand(context.Background(), func(path string, args []string) bool {
+		return planCommandAllowed(r.argv, path, args)
+	}, planCommandSpec{Command: cmd, Limits: lim, Files: files})
 	if err != nil {
 		r.w.t.Fatalf("%s %v: %v", cmd.Path, cmd.Args, err)
 	}
 	return out
 }
 
-func (r *planRunner) state() *maintenance.DpkgState {
+func (r *planRunner) state() *dpkgState {
 	r.w.t.Helper()
-	native, err := maintenance.ParseNativeArch(r.exec(maintenance.NativeArchCommand(), false))
+	native, err := parseNativeArch(r.exec(nativeArchCommand(), false))
 	if err != nil {
 		r.w.t.Fatal(err)
 	}
-	st, err := maintenance.ParseDpkgQuery(r.exec(maintenance.StateQueryCommand(), false), native)
+	st, err := parseDpkgQuery(r.exec(stateQueryCommand(), false), native)
 	if err != nil {
 		r.w.t.Fatal(err)
 	}
@@ -319,9 +317,9 @@ func (r *planRunner) state() *maintenance.DpkgState {
 }
 
 // beforeF runs the three tests of the state F starts from.
-func (r *planRunner) beforeF(st *maintenance.DpkgState) error {
-	audit := r.exec(maintenance.AuditCommand(), false)
-	ref := maintenance.StateRefusal(st, audit)
+func (r *planRunner) beforeF(st *dpkgState) error {
+	audit := r.exec(auditCommand(), false)
+	ref := stateRefusal(st, audit)
 	if ref != nil {
 		r.w.t.Logf("dpkg --audit: exit %d, stdout %q, stderr %q", audit.ExitCode, audit.Stdout, audit.Stderr)
 		return ref
@@ -330,69 +328,69 @@ func (r *planRunner) beforeF(st *maintenance.DpkgState) error {
 }
 
 type planned struct {
-	state   *maintenance.DpkgState
-	plan    *maintenance.SimPlan
-	changes []maintenance.PlanChange
+	state   *dpkgState
+	plan    *simPlan
+	changes []PlanChange
 }
 
 func (r *planRunner) full() (planned, error) {
 	r.w.t.Helper()
 	// The journal is read first: with a junk journal dpkg-query itself can fail,
 	// and the refusal must still say that the package state is broken.
-	nonEmpty, jerr := maintenance.ReadDpkgJournal()
-	if ref := maintenance.JournalRefusal(nonEmpty, jerr); ref != nil {
+	nonEmpty, jerr := readDpkgJournal()
+	if ref := journalRefusal(nonEmpty, jerr); ref != nil {
 		return planned{}, ref
 	}
 	st := r.state()
 	if err := r.beforeF(st); err != nil {
 		return planned{}, err
 	}
-	plan, err := maintenance.ParseFullPlan(r.exec(maintenance.FullPlanCommand(), false))
+	plan, err := parseFullPlan(r.exec(fullPlanCommand(), false))
 	if err != nil {
 		return planned{}, err
 	}
-	changes, err := plan.Resolve(st, collectors.CompareDebVersion)
+	changes, err := plan.Resolve(st, testCompare)
 	if err != nil {
 		return planned{}, err
 	}
 	return planned{st, plan, changes}, nil
 }
 
-func (p planned) input() maintenance.TargetInput {
-	return maintenance.TargetInput{State: p.state, Plan: p.plan, Changes: p.changes, Class: collectors.ClassifyPackage, Compare: collectors.CompareDebVersion}
+func (p planned) input() targetInput {
+	return targetInput{State: p.state, Plan: p.plan, Changes: p.changes, Class: testClass, Compare: testCompare, Pins: noPinsEvidence{}}
 }
 
 // target builds T for the names and runs P.
-func (r *planRunner) target(p planned, names []string) (*maintenance.Target, error) {
+func (r *planRunner) target(p planned, names []string) (*planTarget, error) {
 	r.w.t.Helper()
-	t, err := maintenance.SelectedTarget(p.input(), names)
+	t, err := selectedTarget(p.input(), names)
 	if err != nil {
 		return nil, err
 	}
 	return t, r.prove(p, t)
 }
 
-func (r *planRunner) prove(p planned, t *maintenance.Target) error {
+func (r *planRunner) prove(p planned, t *planTarget) error {
 	r.w.t.Helper()
 	r.argv.Tokens = t.Tokens()
-	cmd, err := maintenance.ProofCommand(t.Tokens())
+	cmd, err := proofCommand(t.Tokens())
 	if err != nil {
 		r.w.t.Fatal(err)
 	}
-	proof, err := maintenance.ParseProofPlan(r.exec(cmd, false))
+	proof, err := parseProofPlan(r.exec(cmd, false))
 	if err != nil {
 		return err
 	}
-	pc, err := proof.Resolve(p.state, collectors.CompareDebVersion)
+	pc, err := proof.Resolve(p.state, testCompare)
 	if err != nil {
 		return err
 	}
-	return maintenance.CompareProof(t, pc)
+	return compareProof(t, pc)
 }
 
-func refusalOf(t *testing.T, err error, code string) *maintenance.Refusal {
+func refusalOf(t *testing.T, err error, code string) *Refusal {
 	t.Helper()
-	ref, ok := err.(*maintenance.Refusal)
+	ref, ok := err.(*Refusal)
 	if !ok || ref.Code != code {
 		t.Fatalf("error = %v, want a refusal with %s", err, code)
 	}
@@ -422,12 +420,12 @@ func TestApt_PD_AC060_SelectedPlanInstallsExactlyTheTarget(t *testing.T) {
 	if err != nil {
 		t.Fatalf("[AC-045] T = {sec-a, plain-b} must be proven by P: %v", err)
 	}
-	out := r.exec(mustCommand(t)(maintenance.InstallCommand(tg.Tokens())), true)
+	out := r.exec(mustCommand(t)(installCommand(tg.Tokens())), true)
 	if !out.Succeeded() {
 		t.Fatalf("[AC-060] the install with --trivial-only --no-remove failed (exit %d):\n%s\n%s", out.ExitCode, out.Stdout, out.Stderr)
 	}
 	after := r.state()
-	if diff := maintenance.VerifyInstalled(p.state, after, tg); len(diff) != 0 {
+	if diff := verifyInstalled(p.state, after, tg); len(diff) != 0 {
 		t.Errorf("[AC-049] the installed difference is not T: %v", diff)
 	}
 	if v, _ := after.Version("sec-a"); v != "2" {
@@ -436,17 +434,17 @@ func TestApt_PD_AC060_SelectedPlanInstallsExactlyTheTarget(t *testing.T) {
 	if v, _ := after.Version("zfs-dkms"); v != "1" {
 		t.Errorf("[AC-049] a package outside T changed: zfs-dkms is at %q", v)
 	}
-	if chk := r.exec(maintenance.CheckCommand(), false); !chk.Succeeded() {
+	if chk := r.exec(checkCommand(), false); !chk.Succeeded() {
 		t.Errorf("[AC-076] apt-get check after the install exits %d:\n%s", chk.ExitCode, chk.Stderr)
 	}
-	nonEmpty, jerr := maintenance.ReadDpkgJournal()
+	nonEmpty, jerr := readDpkgJournal()
 	if nonEmpty || jerr != nil {
 		t.Errorf("[AC-076] journal after the install: nonEmpty %v, err %v", nonEmpty, jerr)
 	}
 }
 
-func mustCommand(t *testing.T) func(maintenance.PlanCommand, error) maintenance.PlanCommand {
-	return func(c maintenance.PlanCommand, err error) maintenance.PlanCommand {
+func mustCommand(t *testing.T) func(planCommand, error) planCommand {
+	return func(c planCommand, err error) planCommand {
 		t.Helper()
 		if err != nil {
 			t.Fatal(err)
@@ -463,19 +461,19 @@ func TestApt_PD_AC045_NeedsOtherPackagesIsR11(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = r.target(p, []string{"dep-user"})
-	ref := refusalOf(t, err, maintenance.PlanRefuseNeedsOthers)
+	ref := refusalOf(t, err, PlanRefuseNeedsOthers)
 	if !sameStrings(ref.Names, []string{"newdep"}) {
 		t.Errorf("[AC-045] R11 names %v, want [newdep]", ref.Names)
 	}
 	// One instance of a Multi-Arch same pair brings the other (AC-046).
-	var ms []maintenance.PlanChange
+	var ms []PlanChange
 	for _, c := range p.changes {
 		if c.Token == "ms:i386" {
 			ms = append(ms, c)
 		}
 	}
-	err = r.prove(p, &maintenance.Target{Changes: ms})
-	ref = refusalOf(t, err, maintenance.PlanRefuseNeedsOthers)
+	err = r.prove(p, &planTarget{Changes: ms})
+	ref = refusalOf(t, err, PlanRefuseNeedsOthers)
 	if !sameStrings(ref.Names, []string{"ms"}) {
 		t.Errorf("[AC-046] R11 names %v, want [ms]", ref.Names)
 	}
@@ -492,12 +490,12 @@ func TestApt_PD_AC047_RemovalInFullPlanIsR12(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a plan with a removal still parses: %v", err)
 	}
-	ref := refusalOf(t, maintenance.CheckFullPlan(p.changes), maintenance.PlanRefuseRemovalDowngrade)
+	ref := refusalOf(t, checkFullPlan(p.changes), PlanRefuseRemovalDowngrade)
 	if !sameStrings(ref.Names, []string{"gone-pkg"}) {
 		t.Errorf("[AC-047] R12 names %v, want [gone-pkg]", ref.Names)
 	}
 	_, err = r.target(p, []string{"rm-old"})
-	refusalOf(t, err, maintenance.PlanRefuseRemovalDowngrade)
+	refusalOf(t, err, PlanRefuseRemovalDowngrade)
 }
 
 func TestApt_PD_AC029_Amd64ToAllIsInstalled(t *testing.T) {
@@ -511,11 +509,11 @@ func TestApt_PD_AC029_Amd64ToAllIsInstalled(t *testing.T) {
 	if err != nil {
 		t.Fatalf("[AC-029][C15] a package that changes from the native architecture to all must be selectable: %v", err)
 	}
-	if out := r.exec(mustCommand(t)(maintenance.InstallCommand(tg.Tokens())), true); !out.Succeeded() {
+	if out := r.exec(mustCommand(t)(installCommand(tg.Tokens())), true); !out.Succeeded() {
 		t.Fatalf("[AC-029] install failed (exit %d): %s", out.ExitCode, out.Stderr)
 	}
 	after := r.state()
-	if diff := maintenance.VerifyInstalled(p.state, after, tg); len(diff) != 0 {
+	if diff := verifyInstalled(p.state, after, tg); len(diff) != 0 {
 		t.Errorf("[AC-029][C15] verification names %v after a good install", diff)
 	}
 	if got, ok := after.Lookup("arch-chg", "all"); !ok || got.Version != "2" {
@@ -540,9 +538,9 @@ func TestApt_PD_AC075_HeldMemberRefusedAndNamed(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, err = maintenance.SelectedTarget(p.input(), []string{"zfsutils-linux"})
-			ref := refusalOf(t, err, maintenance.PlanRefuseIncompleteFamily)
-			if len(ref.Groups) == 0 || ref.Groups[0].Reason != maintenance.GroupHeld || !sameStrings(ref.Groups[0].Names, []string{"zfs-dkms"}) {
+			_, err = selectedTarget(p.input(), []string{"zfsutils-linux"})
+			ref := refusalOf(t, err, PlanRefuseIncompleteFamily)
+			if len(ref.Groups) == 0 || ref.Groups[0].Reason != GroupHeld || !sameStrings(ref.Groups[0].Names, []string{"zfs-dkms"}) {
 				t.Errorf("[AC-075] groups = %+v, want the held zfs-dkms first, even if apt's kept-back text is missing", ref.Groups)
 			}
 		})
@@ -560,10 +558,10 @@ func TestApt_PD_AC075_UnprovenMemberFromQuietHostRefuses(t *testing.T) {
 	// zfs-dkms is current in F (it is offered at 2 and so it moves too), so tick
 	// only one half: the other half moves in F, which is a Missing member, not an
 	// unproven one. Hold nothing; the proof for unmoved members needs the summary.
-	if _, err = maintenance.SelectedTarget(p.input(), []string{"zfsutils-linux", "zfs-dkms"}); err != nil {
+	if _, err = selectedTarget(p.input(), []string{"zfsutils-linux", "zfs-dkms"}); err != nil {
 		t.Logf("the whole zfs family ticked: %v", err)
 	}
-	if got := p.plan.Proof("sec-a", "all", p.state.Native()); got != maintenance.ProofUnknown {
+	if got := p.plan.proof(p.state, "sec-a", "all"); got != proofUnknown {
 		t.Errorf("[AC-075][C17] with quiet 2 no summary line is printed; proof of an unrelated package = %v, want unknown", got)
 	}
 }
@@ -578,13 +576,13 @@ func TestApt_PD_AC076_JournalPresentRefuses(t *testing.T) {
 	}
 	r := w.lock()
 	_, err := r.full()
-	refusalOf(t, err, maintenance.PlanRefuseStateBroken)
+	refusalOf(t, err, PlanRefuseStateBroken)
 	// The reason the library reads the directory itself: with Debug::NoLocking the
 	// check apt makes under its own lock is not made.
 	if out, cerr := w.try("apt-get", "-o", "Debug::NoLocking=true", "-o", "APT::Get::Fix-Broken=false", "check"); cerr != nil {
 		t.Logf("apt-get check with NoLocking already reports it: %v\n%s", cerr, out)
 	}
-	nonEmpty, jerr := maintenance.ReadDpkgJournal()
+	nonEmpty, jerr := readDpkgJournal()
 	if jerr != nil || !nonEmpty {
 		t.Errorf("[AC-076] journal read: nonEmpty %v, err %v", nonEmpty, jerr)
 	}
@@ -602,7 +600,7 @@ func unmetDependencyRefuses(t *testing.T, hostSetting string) {
 	}
 	r := w.lock()
 	_, err := r.full()
-	refusalOf(t, err, maintenance.PlanRefuseStateBroken)
+	refusalOf(t, err, PlanRefuseStateBroken)
 }
 
 func TestApt_PD_AC050_UnmetDependencyIsR14(t *testing.T) {
@@ -634,7 +632,7 @@ func TestApt_PD_AC076_HalfConfiguredPackageIsR14(t *testing.T) {
 	_, _ = w.try("dpkg", "-i", dir+".deb")
 	r := w.lock()
 	_, err := r.full()
-	ref := refusalOf(t, err, maintenance.PlanRefuseStateBroken)
+	ref := refusalOf(t, err, PlanRefuseStateBroken)
 	t.Logf("refusal: %v", ref)
 }
 
@@ -666,11 +664,11 @@ func TestApt_PD_AC061_OutsideAptBlockedDuringRun(t *testing.T) {
 func TestApt_PD_AC061_LockWaitLimitRefuses(t *testing.T) {
 	w := newPlanWorld(t, false)
 	_ = w.lock()
-	cfg := maintenance.DefaultAptLockConfig()
+	cfg := defaultAptLockConfig()
 	cfg.Wait, cfg.Poll = 2*time.Second, 500*time.Millisecond
 	start := time.Now()
-	_, err := maintenance.AcquireAptLocks(context.Background(), cfg)
-	refusalOf(t, err, maintenance.PlanRefuseBusy)
+	_, err := acquireAptLocks(context.Background(), cfg)
+	refusalOf(t, err, PlanRefuseBusy)
 	if took := time.Since(start); took < 1500*time.Millisecond || took > 10*time.Second {
 		t.Errorf("[AC-061] the wait took %v, want about 2 seconds", took)
 	}
@@ -698,7 +696,7 @@ func TestApt_PD_AC061_CacheDirModeAndSandbox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := r.exec(mustCommand(t)(maintenance.DownloadCommand(tg.Tokens())), false)
+	out := r.exec(mustCommand(t)(downloadCommand(tg.Tokens())), false)
 	if !out.Succeeded() && !strings.Contains(out.Stderr, "Trivial Only") {
 		t.Fatalf("[AC-061] the download failed (exit %d): %s", out.ExitCode, out.Stderr)
 	}
@@ -710,7 +708,7 @@ func TestApt_PD_AC061_CacheDirModeAndSandbox(t *testing.T) {
 func TestApt_PD_C22_MarksAreRestoredAfterInstall(t *testing.T) {
 	w := newPlanWorld(t, false)
 	r := w.lock()
-	before, err := maintenance.ReadAutoMarks(w.native)
+	before, err := readAutoMarks(w.native)
 	if err != nil || !before.IsAuto("auto-f", "all") {
 		t.Fatalf("[X6] auto-f must be automatic before the run: %v", err)
 	}
@@ -722,36 +720,36 @@ func TestApt_PD_C22_MarksAreRestoredAfterInstall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out := r.exec(mustCommand(t)(maintenance.InstallCommand(tg.Tokens())), true); !out.Succeeded() {
+	if out := r.exec(mustCommand(t)(installCommand(tg.Tokens())), true); !out.Succeeded() {
 		t.Fatalf("install failed (exit %d): %s", out.ExitCode, out.Stderr)
 	}
-	after, err := maintenance.ReadAutoMarks(w.native)
+	after, err := readAutoMarks(w.native)
 	if err != nil {
 		t.Fatal(err)
 	}
-	restore := maintenance.MarksToRestore(before, after, tg)
+	restore := marksToRestore(before, after, tg)
 	if len(restore) == 0 {
 		// apt 3.0 keeps the automatic mark of a package that install names; apt 2.6
 		// turns it manual. Make the 2.6 outcome so that the restore is exercised too.
 		t.Logf("[X6] this apt left the mark alone; marking auto-f manual by hand to exercise the restore")
 		w.run("apt-mark", "manual", "auto-f")
-		if after, err = maintenance.ReadAutoMarks(w.native); err != nil {
+		if after, err = readAutoMarks(w.native); err != nil {
 			t.Fatal(err)
 		}
-		restore = maintenance.MarksToRestore(before, after, tg)
+		restore = marksToRestore(before, after, tg)
 	}
 	if !sameStrings(restore, []string{"auto-f"}) {
 		t.Fatalf("[X6] marks to restore = %v, want [auto-f]", restore)
 	}
 	r.argv.MarkTokens = restore
-	if out := r.exec(mustCommand(t)(maintenance.MarkAutoCommand(restore)), false); !out.Succeeded() {
+	if out := r.exec(mustCommand(t)(markAutoCommand(restore)), false); !out.Succeeded() {
 		t.Fatalf("[X6] apt-mark auto failed (exit %d): %s", out.ExitCode, out.Stderr)
 	}
-	final, err := maintenance.ReadAutoMarks(w.native)
+	final, err := readAutoMarks(w.native)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if diff := maintenance.MarkDifferences(before, final, r.state().Installed()); len(diff) != 0 {
+	if diff := markDifferences(before, final, r.state().Installed()); len(diff) != 0 {
 		t.Errorf("[X6] marks differ after the restore: %v", diff)
 	}
 }
@@ -769,19 +767,19 @@ func TestApt_PD_AC033_SecurityIndexesAndSignedBy(t *testing.T) {
 			w.run("apt-get", "-o", "Acquire::Retries=0", "update")
 			r := w.lock()
 			defer r.locks.Close()
-			osr, err := maintenance.ReadOSRelease()
+			osr, err := readOSRelease()
 			if err != nil {
 				t.Fatal(err)
 			}
-			row, ok := maintenance.ArchiveRowFor(osr)
+			_, ok := archiveRowFor(osr)
 			if !ok {
 				t.Skipf("no archive row for %+v", osr)
 			}
-			targets, err := maintenance.ParseIndexTargets(r.exec(maintenance.IndexTargetsCommand(), false))
+			targets, err := parseIndexTargets(r.exec(indexTargetsCommand(), false))
 			if err != nil {
 				t.Fatal(err)
 			}
-			sel, err := maintenance.SelectSecurityIndexes(row, targets)
+			sel, err := selectSecurityIndexes(osr, targets)
 			if err != nil {
 				t.Fatalf("[AC-033] %v", err)
 			}
@@ -795,24 +793,24 @@ func TestApt_PD_AC033_SecurityIndexesAndSignedBy(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			offers := maintenance.NewIndexOffers()
-			reader := maintenance.NewIndexReader(map[string]bool{"sec-a": true, "plain-b": true}, offers, 0)
-			cat := mustCommand(t)(maintenance.CatFileCommand(sel.Counted[0].Filename))
+			offers := newIndexOffers()
+			reader := newIndexReader(map[string]bool{"sec-a": true, "plain-b": true}, offers, newListBudget(MaxIndexBytes))
+			cat := mustCommand(t)(catFileCommand(sel.Counted[0].Filename))
 			r.argv.ListFiles = []string{sel.Counted[0].Filename}
 			files, _ := r.locks.ChildFiles()
-			out, err := maintenance.RunPlanCommand(context.Background(), func(path string, args []string) bool {
-				return maintenance.PlanCommandAllowed(r.argv, path, args)
-			}, maintenance.PlanCommandSpec{Command: cat, Limits: maintenance.CommandLimits{Timeout: time.Minute, Grace: maintenance.PlanGraceQuick}, Files: files, Sink: reader})
+			out, err := runPlanCommand(context.Background(), func(path string, args []string) bool {
+				return planCommandAllowed(r.argv, path, args)
+			}, planCommandSpec{Command: cat, Limits: CommandLimits{Timeout: time.Minute, Grace: planGraceQuick}, Files: files, Sink: reader})
 			if err != nil || !out.Succeeded() {
 				t.Fatalf("[AC-033] cat-file: %v %+v", err, out)
 			}
-			if err = reader.Finish(); err != nil {
+			if err = reader.finish(PlanOutput{}); err != nil {
 				t.Fatal(err)
 			}
 			if !offers.Has("sec-a", "all", "2") || offers.Has("plain-b", "all", "2") {
 				t.Errorf("[AC-033] offers of the security list are wrong: sec-a=%v plain-b=%v", offers.Has("sec-a", "all", "2"), offers.Has("plain-b", "all", "2"))
 			}
-			tg, err := maintenance.SecurityTarget(maintenance.SecurityInput{TargetInput: p.input(), Selection: sel, Counted: offers, Dropped: maintenance.NewIndexOffers()})
+			tg, err := securityTarget(securityInput{targetInput: p.input(), Selection: sel, Counted: offers, Dropped: newIndexOffers()})
 			if err != nil {
 				t.Fatal(err)
 			}

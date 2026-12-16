@@ -1,6 +1,6 @@
 //go:build linux && aptfixture
 
-package main
+package maintenance
 
 import (
 	"context"
@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DesyncTheThird/rIOt/internal/maintenance"
 )
 
 // Added by QA Engineer (PATCH-DASH-001 slice 8). Real apt, disposable container
@@ -46,16 +45,16 @@ func TestApt_PD_AC061_QA_LockHeldByARealAptIsBusyUntilItEnds(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- apt.Wait() }()
 
-	short := maintenance.DefaultAptLockConfig()
+	short := defaultAptLockConfig()
 	short.Wait, short.Poll = 600*time.Millisecond, 200*time.Millisecond
 	busy := false
 	for deadline := time.Now().Add(12 * time.Second); time.Now().Before(deadline); time.Sleep(250 * time.Millisecond) {
-		set, err := maintenance.AcquireAptLocks(context.Background(), short)
+		set, err := acquireAptLocks(context.Background(), short)
 		if err == nil {
 			_ = set.Close()
 			continue
 		}
-		refusalOf(t, err, maintenance.PlanRefuseBusy)
+		refusalOf(t, err, PlanRefuseBusy)
 		busy = true
 		break
 	}
@@ -63,14 +62,14 @@ func TestApt_PD_AC061_QA_LockHeldByARealAptIsBusyUntilItEnds(t *testing.T) {
 		t.Fatalf("[AC-061] the helper took its locks while a real apt was installing a package")
 	}
 	time.Sleep(2 * time.Second)
-	if set, err := maintenance.AcquireAptLocks(context.Background(), short); err == nil {
+	if set, err := acquireAptLocks(context.Background(), short); err == nil {
 		_ = set.Close()
 		t.Errorf("[AC-061] the helper took its locks in the middle of a maintainer script of a real apt run")
 	}
 	if err := <-done; err != nil {
 		t.Fatalf("apt-get failed: %v", err)
 	}
-	set, err := maintenance.AcquireAptLocks(context.Background(), short)
+	set, err := acquireAptLocks(context.Background(), short)
 	if err != nil {
 		t.Fatalf("[AC-061] the locks must be free after apt ended: %v", err)
 	}

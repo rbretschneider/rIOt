@@ -49,11 +49,30 @@ func TestClassify_PD_AC063_EveryFamilyPackageIsClassifiedOrFamilyMember(t *testi
 	}
 }
 
-func TestCompareDebVersion_PD_AC063_ExportedFormMatches(t *testing.T) {
-	pairs := [][2]string{{"1.0", "1.0"}, {"1.0-1", "1.0-2"}, {"1:0.9", "2.0"}, {"2.36-9+deb12u15", "2.36-9+rpt2+deb12u14"}, {"1.0~rc1", "1.0"}}
-	for _, p := range pairs {
-		if got, want := CompareDebVersion(p[0], p[1]), compareDebVersion(p[0], p[1]); got != want {
-			t.Errorf("[AC-063] CompareDebVersion(%q, %q) = %d, compareDebVersion says %d", p[0], p[1], got, want)
+// The results were recorded with `dpkg --compare-versions` (dpkg 1.22 on Debian
+// trixie) for every pair below, so the test no longer compares the function with
+// itself: a wrong order in CompareDebVersion fails here.
+func TestCompareDebVersion_PD_AC063_MatchesDpkgOrder(t *testing.T) {
+	table := []struct {
+		a, b string
+		want int
+	}{
+		{"1.0", "1.0", 0}, {"1.0-1", "1.0-2", -1}, {"1:0.9", "2.0", 1},
+		{"2.36-9+deb12u15", "2.36-9+rpt2+deb12u14", -1}, {"1.0~rc1", "1.0", -1}, {"1.0~rc1", "1.0~rc2", -1},
+		{"1.0~~", "1.0~", -1}, {"1.0", "1.0+b1", -1}, {"1.0-1", "1.0-1+b1", -1}, {"1.0+b1", "1.0+b2", -1},
+		{"0:1.0", "1.0", 0}, {"1:1.0", "2:0.1", -1}, {"1.0a", "1.0", 1}, {"1.0", "1.0a", -1},
+		{"1.0.1", "1.0.10", -1}, {"1.10", "1.9", 1}, {"1.0-1ubuntu1", "1.0-1", 1}, {"1.0-1~bpo12+1", "1.0-1", -1},
+		{"1.0-1", "1.0-1~bpo12+1", 1}, {"2.0", "10.0", -1}, {"1.0-0", "1.0", 0}, {"1.0.0", "1.0", 1},
+		{"1.0-1-1", "1.0-1", 1}, {"1:2.36-9+deb12u15", "2:1.0", -1}, {"5.10.0-1", "5.10.0-1+rpt1", -1},
+		{"1.0-1.1", "1.0-1", 1}, {"1.0-1.1", "1.0-1.2", -1}, {"9", "10", -1}, {"00", "0", 0}, {"1.00", "1.0", 0},
+		{"0.0.0~git20240101", "0.0.0", -1},
+	}
+	for _, c := range table {
+		if got := CompareDebVersion(c.a, c.b); got != c.want {
+			t.Errorf("[AC-063] CompareDebVersion(%q, %q) = %d, dpkg says %d", c.a, c.b, got, c.want)
+		}
+		if got := CompareDebVersion(c.b, c.a); got != -c.want {
+			t.Errorf("[AC-063] CompareDebVersion(%q, %q) = %d, dpkg says %d (reversed)", c.b, c.a, got, -c.want)
 		}
 	}
 }

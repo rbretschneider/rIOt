@@ -1,6 +1,6 @@
 //go:build linux && aptfixture
 
-package main
+package maintenance
 
 import (
 	"context"
@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DesyncTheThird/rIOt/internal/maintenance"
 )
 
 // More real apt tests of the plan library: pins, second lines, families and the
@@ -17,35 +16,35 @@ import (
 
 // offersOf reads the offers of the wanted names from one lists file, through
 // apt-helper under the locks, as the later worker will.
-func (r *planRunner) offersOf(file string, wanted ...string) *maintenance.IndexOffers {
+func (r *planRunner) offersOf(file string, wanted ...string) *indexOffers {
 	r.w.t.Helper()
 	set := map[string]bool{}
 	for _, n := range wanted {
 		set[n] = true
 	}
-	offers := maintenance.NewIndexOffers()
-	reader := maintenance.NewIndexReader(set, offers, 0)
+	offers := newIndexOffers()
+	reader := newIndexReader(set, offers, newListBudget(MaxIndexBytes))
 	r.argv.ListFiles = append(r.argv.ListFiles, file)
-	cat := mustCommand(r.w.t)(maintenance.CatFileCommand(file))
+	cat := mustCommand(r.w.t)(catFileCommand(file))
 	files, err := r.locks.ChildFiles()
 	if err != nil {
 		r.w.t.Fatal(err)
 	}
-	out, err := maintenance.RunPlanCommand(context.Background(), func(path string, args []string) bool {
-		return maintenance.PlanCommandAllowed(r.argv, path, args)
-	}, maintenance.PlanCommandSpec{Command: cat, Limits: maintenance.CommandLimits{Timeout: time.Minute, Grace: maintenance.PlanGraceQuick}, Files: files, Sink: reader})
+	out, err := runPlanCommand(context.Background(), func(path string, args []string) bool {
+		return planCommandAllowed(r.argv, path, args)
+	}, planCommandSpec{Command: cat, Limits: CommandLimits{Timeout: time.Minute, Grace: planGraceQuick}, Files: files, Sink: reader})
 	if err != nil || !out.Succeeded() {
 		r.w.t.Fatalf("cat-file %s: %v %+v", file, err, out)
 	}
-	if err = reader.Finish(); err != nil {
+	if err = reader.finish(PlanOutput{}); err != nil {
 		r.w.t.Fatal(err)
 	}
 	return offers
 }
 
-func (r *planRunner) installTarget(t *testing.T, tg *maintenance.Target) {
+func (r *planRunner) installTarget(t *testing.T, tg *planTarget) {
 	t.Helper()
-	if out := r.exec(mustCommand(t)(maintenance.InstallCommand(tg.Tokens())), true); !out.Succeeded() {
+	if out := r.exec(mustCommand(t)(installCommand(tg.Tokens())), true); !out.Succeeded() {
 		t.Fatalf("install of %v failed (exit %d):\n%s\n%s", tg.Tokens(), out.ExitCode, out.Stdout, out.Stderr)
 	}
 }
@@ -99,9 +98,9 @@ func TestApt_PD_AC062_AlreadyUpgradedAdmitsNoNewPackage(t *testing.T) {
 	// The plan is made under the locks, so plain-b is no longer an upgrade and dep-user
 	// is refused for the package it would bring.
 	_, err = r.target(p, []string{"dep-user", "plain-b"})
-	refusalOf(t, err, maintenance.PlanRefuseNotUpgradable)
+	refusalOf(t, err, PlanRefuseNotUpgradable)
 	_, err = r.target(p, []string{"dep-user"})
-	ref := refusalOf(t, err, maintenance.PlanRefuseNeedsOthers)
+	ref := refusalOf(t, err, PlanRefuseNeedsOthers)
 	if !sameStrings(ref.Names, []string{"newdep"}) {
 		t.Errorf("[AC-062][C5] R11 names %v, want [newdep]", ref.Names)
 	}
@@ -112,7 +111,7 @@ func TestApt_PD_AC062_AlreadyUpgradedAdmitsNoNewPackage(t *testing.T) {
 	// counts, and with one named package already current a new one fits. The
 	// locks and the second simulation carry the guarantee (security review T5).
 	r.argv.Tokens = []string{"dep-user", "plain-b"}
-	out := r.exec(mustCommand(t)(maintenance.InstallCommand(r.argv.Tokens)), true)
+	out := r.exec(mustCommand(t)(installCommand(r.argv.Tokens)), true)
 	t.Logf("the install argv alone, without the plan: exit %d, newdep installed: %v", out.ExitCode, r.state().Has("newdep"))
 }
 
@@ -121,12 +120,12 @@ func TestApt_PD_AC062_UnknownNameIsNotAPattern(t *testing.T) {
 	r := w.lock()
 	r.argv.Tokens = []string{"sec.a"}
 	// "sec.a" is a valid token and a regular expression that matches sec-a.
-	proof, err := maintenance.ParseProofPlan(r.exec(mustCommand(t)(maintenance.ProofCommand(r.argv.Tokens)), false))
+	proof, err := parseProofPlan(r.exec(mustCommand(t)(proofCommand(r.argv.Tokens)), false))
 	if err == nil {
 		t.Fatalf("[AC-062][C5] apt matched a name as a pattern: %+v", proof)
 	}
-	refusalOf(t, err, maintenance.PlanRefusePlanUnverified)
-	out := r.exec(mustCommand(t)(maintenance.InstallCommand(r.argv.Tokens)), true)
+	refusalOf(t, err, PlanRefusePlanUnverified)
+	out := r.exec(mustCommand(t)(installCommand(r.argv.Tokens)), true)
 	if out.Succeeded() {
 		t.Error("[AC-062][C5] the install of an unknown name succeeded")
 	}
@@ -145,8 +144,8 @@ func TestApt_PD_AC063_PartRefusedCompleteInstalled(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = r.target(p, []string{"grub-fix"})
-	ref := refusalOf(t, err, maintenance.PlanRefuseIncompleteFamily)
-	if len(ref.Groups) == 0 || ref.Groups[0].Reason != maintenance.GroupMissing || !sameStrings(ref.Groups[0].Names, []string{"shim-fix"}) {
+	ref := refusalOf(t, err, PlanRefuseIncompleteFamily)
+	if len(ref.Groups) == 0 || ref.Groups[0].Reason != GroupMissing || !sameStrings(ref.Groups[0].Names, []string{"shim-fix"}) {
 		t.Errorf("[AC-063][C6] groups = %+v, want shim-fix named as missing", ref.Groups)
 	}
 	tg, err := r.target(p, []string{"grub-fix", "shim-fix"})
@@ -155,7 +154,7 @@ func TestApt_PD_AC063_PartRefusedCompleteInstalled(t *testing.T) {
 	}
 	r.installTarget(t, tg)
 	after := r.state()
-	if diff := maintenance.VerifyInstalled(p.state, after, tg); len(diff) != 0 {
+	if diff := verifyInstalled(p.state, after, tg); len(diff) != 0 {
 		t.Errorf("[AC-063] verification names %v", diff)
 	}
 	if v, _ := after.Version("held-e"); v != "1" {
@@ -166,19 +165,19 @@ func TestApt_PD_AC063_PartRefusedCompleteInstalled(t *testing.T) {
 func TestApt_PD_AC064_IncompleteFamilyLeftOut(t *testing.T) {
 	w := newPlanWorld(t, false)
 	r := w.lock()
-	osr, err := maintenance.ReadOSRelease()
+	osr, err := readOSRelease()
 	if err != nil {
 		t.Fatal(err)
 	}
-	row, ok := maintenance.ArchiveRowFor(osr)
+	_, ok := archiveRowFor(osr)
 	if !ok {
 		t.Skipf("no archive row for %+v", osr)
 	}
-	targets, err := maintenance.ParseIndexTargets(r.exec(maintenance.IndexTargetsCommand(), false))
+	targets, err := parseIndexTargets(r.exec(indexTargetsCommand(), false))
 	if err != nil {
 		t.Fatal(err)
 	}
-	sel, err := maintenance.SelectSecurityIndexes(row, targets)
+	sel, err := selectSecurityIndexes(osr, targets)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +186,7 @@ func TestApt_PD_AC064_IncompleteFamilyLeftOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	counted := r.offersOf(sel.Counted[0].Filename, "sec-a", "grub-fix", "shim-fix")
-	tg, err := maintenance.SecurityTarget(maintenance.SecurityInput{TargetInput: p.input(), Selection: sel, Counted: counted, Dropped: maintenance.NewIndexOffers()})
+	tg, err := securityTarget(securityInput{targetInput: p.input(), Selection: sel, Counted: counted, Dropped: newIndexOffers()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +195,7 @@ func TestApt_PD_AC064_IncompleteFamilyLeftOut(t *testing.T) {
 	}
 	var found bool
 	for _, it := range tg.LeftOut.Items {
-		if it.Name == "grub-fix" && it.Reason == maintenance.LeftOutFamily && strings.Contains(it.Detail, "shim-fix") {
+		if it.Name == "grub-fix" && it.Reason == LeftOutFamily && strings.Contains(it.Detail, "shim-fix") {
 			found = true
 		}
 	}
@@ -213,7 +212,7 @@ func TestApt_PD_AC064_IncompleteFamilyLeftOut(t *testing.T) {
 
 // signedByWorld sets up the sources of the C16 tests on a release whose apt
 // reports Signed-By, and skips on one that does not.
-func signedByWorld(t *testing.T, ownKey, copyKey string) maintenance.IndexSelection {
+func signedByWorld(t *testing.T, ownKey, copyKey string) indexSelection {
 	t.Helper()
 	w := newPlanWorld(t, false)
 	const keyring = "/usr/share/keyrings/debian-archive-keyring.gpg"
@@ -231,16 +230,15 @@ func signedByWorld(t *testing.T, ownKey, copyKey string) maintenance.IndexSelect
 	w.addThirdParty("copy", "Debian", "Debian-Security", "stable-security", w.codename()+"-security", copyKey, []offered{{"sec-a", "2", "all", nil, "third-party"}})
 	r := w.lock()
 	defer r.locks.Close()
-	osr, err := maintenance.ReadOSRelease()
+	osr, err := readOSRelease()
 	if err != nil {
 		t.Fatal(err)
 	}
-	row, _ := maintenance.ArchiveRowFor(osr)
-	targets, err := maintenance.ParseIndexTargets(r.exec(maintenance.IndexTargetsCommand(), false))
+	targets, err := parseIndexTargets(r.exec(indexTargetsCommand(), false))
 	if err != nil {
 		t.Fatal(err)
 	}
-	sel, err := maintenance.SelectSecurityIndexes(row, targets)
+	sel, err := selectSecurityIndexes(osr, targets)
 	if err != nil {
 		t.Fatalf("[AC-033] %v", err)
 	}
