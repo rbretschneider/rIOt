@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"sort"
 	"strings"
 	"time"
 
@@ -130,6 +131,7 @@ func (c *UpdatesCollector) Collect(ctx context.Context) (interface{}, error) {
 
 	// The same limits the server applies on ingest (PATCH-DASH-001 AD-011).
 	// Classification and counts above saw every row; only what is sent is cut.
+	keepSecurityRows(info)
 	info.LimitReported()
 
 	return info, nil
@@ -152,6 +154,18 @@ func (c *UpdatesCollector) detectExtraUpdaters(ctx context.Context) []models.Ext
 		return extraupd.DetectAll(ctx, c.extraFS)
 	}
 	return extraupd.DetectAll(ctx, extraRootFS(c.kernelRoot))
+}
+
+// keepSecurityRows moves the security rows to the front when the report holds
+// more rows than may be sent, so the cut never drops one for an ordinary
+// update. Within both groups the order stays; a shorter list is not touched.
+func keepSecurityRows(info *models.UpdateInfo) {
+	if len(info.Updates) <= models.MaxUpdateRows {
+		return
+	}
+	sort.SliceStable(info.Updates, func(i, j int) bool {
+		return info.Updates[i].IsSecurity && !info.Updates[j].IsSecurity
+	})
 }
 
 func (c *UpdatesCollector) collectAPT(ctx context.Context, info *models.UpdateInfo) {

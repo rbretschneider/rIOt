@@ -436,6 +436,36 @@ func TestCollect_PD_AC011_AgentAppliesTheIngestLimits(t *testing.T) {
 	}
 }
 
+func TestCollect_PD_AC011_TheCutKeepsSecurityRows(t *testing.T) {
+	rows := func(n int) *models.UpdateInfo {
+		info := &models.UpdateInfo{PendingUpdates: n}
+		for i := 0; i < n; i++ {
+			info.Updates = append(info.Updates, models.PendingUpdate{Name: fmt.Sprintf("p%04d", i), NewVer: "1", IsSecurity: i%100 == 99})
+		}
+		return info
+	}
+
+	long := rows(models.MaxUpdateRows + 500)
+	keepSecurityRows(long)
+	long.LimitReported()
+	require.Len(t, long.Updates, models.MaxUpdateRows)
+	for i, want := range []string{"p0099", "p0199", "p0299"} {
+		assert.Equal(t, want, long.Updates[i].Name, "security rows come first, in their order")
+	}
+	kept := 0
+	for _, row := range long.Updates {
+		if row.IsSecurity {
+			kept++
+		}
+	}
+	assert.Equal(t, 15, kept, "every security row is sent, those past row 1,000 too")
+	assert.Equal(t, "p0000", long.Updates[15].Name, "the other rows keep their order")
+
+	short := rows(models.MaxUpdateRows)
+	keepSecurityRows(short)
+	assert.Equal(t, rows(models.MaxUpdateRows).Updates, short.Updates, "a list within the limit is not reordered")
+}
+
 // The size the new fields add to one report, measured on realistic rows (ADD
 // section 11 estimates about 90 bytes per pending package).
 func TestParseAptUpgradable_PD_AC011_AddedBytesPerRowAreMeasuredAndBounded(t *testing.T) {
