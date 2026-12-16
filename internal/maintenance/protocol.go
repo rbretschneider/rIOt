@@ -43,6 +43,29 @@ const (
 	HoldTerminationGrace = 10 * time.Second
 )
 
+// What the history of /var/lib/riot-maintenance may hold when a run starts
+// (PATCH-DASH-001 AD-006). MaxTerminalRecords and MaxHistoryBytes above are the
+// limit of the previous helper, which refuses at 32 records or when the records
+// plus MaxRecordBytes exceed MaxHistoryBytes. Rotation keeps this helper far
+// enough below it that the previous helper still completes three runs.
+const (
+	// HistoryPatchRecords and HistoryPatchBytes bound class patch: every record
+	// that is not provably quiet.
+	HistoryPatchRecords = 15
+	HistoryPatchBytes   = 6 << 20
+	// HistoryQuietRecords and HistoryQuietBytes bound class quiet: runs that
+	// provably did nothing.
+	HistoryQuietRecords = 12
+	HistoryQuietBytes   = 2 << 20
+	// HistoryRecordsAfterRun and HistoryBytesAfterRun are what remains once the
+	// run that made room has added its own record, at every run limit.
+	HistoryRecordsAfterRun = HistoryPatchRecords + HistoryQuietRecords + 1
+	HistoryBytesAfterRun   = HistoryPatchBytes + HistoryQuietBytes + MaxRecordBytes
+	// maxHistoryEntries bounds the directory listing: 32 records of the previous
+	// helper, current.json, update.json and a few temporary files.
+	maxHistoryEntries = 256
+)
+
 // Extra-updater step (EXTRA-UPD-001). ProtocolVersion stays 1 because it is
 // shared with UpdateStatus and `riot-agent-apply --maintenance-protocol`; the
 // request and record gain a second version, RequestVersionExtra, that only a
@@ -151,7 +174,7 @@ func NeutralSkip(reason string) bool {
 var (
 	ErrBusy        = errors.New("maintenance exclusion is busy")
 	ErrUnsupported = errors.New("detached maintenance requires supported Linux apt/systemd installation")
-	ErrHistoryFull = errors.New("maintenance history capacity reached; root operator must archive reviewed records")
+	ErrHistoryFull = errors.New("maintenance history has no room: only records of the last 60 minutes or of the previous run could be removed")
 )
 
 // Request is the closed inbox request. Version 1 has exactly four fields. Version

@@ -122,11 +122,18 @@ func readSafeMode(path string, max int64, uid, agentUID int, maxMode uint32) ([]
 		return nil, err
 	}
 	defer dir.Close()
-	fd, err := unix.Openat(int(dir.Fd()), base, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
+	return readSafeAt(dir, base, max, uid, maxMode)
+}
+
+// readSafeAt reads the regular file name in the open directory dir without
+// following a link. The file must be owned by uid, have one link and a mode
+// within maxMode, and be at most max bytes.
+func readSafeAt(dir *os.File, name string, max int64, uid int, maxMode uint32) ([]byte, error) {
+	fd, err := unix.Openat(int(dir.Fd()), name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
-	f := os.NewFile(uintptr(fd), path)
+	f := os.NewFile(uintptr(fd), name)
 	defer f.Close()
 	if err = validateFile(f, uid, maxMode); err != nil {
 		return nil, err
@@ -281,8 +288,16 @@ func atomicWrite(dir *os.File, base string, data []byte, mode uint32, uid, gid i
 		return err
 	}
 	f := os.NewFile(uintptr(fd), tmp)
-	// Failed temporary files are retained for operator review; no record or
-	// arbitrary filesystem path is deleted by the privileged service.
+	// A write that fails removes its own temporary file, so a full disk leaves
+	// none behind (PATCH-DASH-001 SEC-011). Only the name just created here is
+	// removed, by name on the pinned directory. A file left by a crash is swept by
+	// rotation, once its time is more than an hour away.
+	renamed := false
+	defer func() {
+		if !renamed {
+			_ = unix.Unlinkat(int(dir.Fd()), tmp, 0)
+		}
+	}()
 	if err = unix.Fchown(fd, uid, gid); err != nil {
 		f.Close()
 		return err
@@ -310,6 +325,7 @@ func atomicWrite(dir *os.File, base string, data []byte, mode uint32, uid, gid i
 	if err != nil {
 		return err
 	}
+	renamed = true
 	return dir.Sync()
 }
 
@@ -317,6 +333,9 @@ type Store struct {
 	dir  *os.File
 	path string
 	gid  int
+	// journal writes one line to the system journal. Rotation writes a line
+	// before it deletes a record, and keeps the record if the line fails.
+	journal func(string) error
 }
 
 func OpenStore() (*Store, error) {
@@ -326,6 +345,11 @@ func OpenStore() (*Store, error) {
 	}
 	return openStore(StateDir, gid)
 }
+
+// OpenStoreAt opens a history directory at path, owned by root with group gid and
+// mode 0750, the way OpenStore opens StateDir. It exists beside AcquireLockAt so
+// that the helper's start order can be tested against a disposable directory.
+func OpenStoreAt(path string, gid int) (*Store, error) { return openStore(path, gid) }
 func openStore(path string, gid int) (*Store, error) {
 	parent, base, err := openParent(filepath.Join(path, "current.json"), -1)
 	if err != nil {
@@ -341,7 +365,7 @@ func openStore(path string, gid int) (*Store, error) {
 		parent.Close()
 		return nil, errors.New("root state must be root:riot 0750")
 	}
-	return &Store{dir: parent, path: path, gid: gid}, nil
+	return &Store{dir: parent, path: path, gid: gid, journal: journalToStderr}, nil
 }
 func (s *Store) Close() error             { return s.dir.Close() }
 func (s *Store) Current() (Record, error) { return ReadRecord(filepath.Join(s.path, "current.json")) }
@@ -349,7 +373,9 @@ func (s *Store) Begin(rec Record) error {
 	if err := rec.Validate(); err != nil {
 		return err
 	}
+	pinned := ""
 	if old, err := s.Current(); err == nil {
+		pinned = old.CommandID
 		if old.CommandID == rec.CommandID {
 			return errors.New("maintenance command already recorded")
 		}
@@ -369,56 +395,19 @@ func (s *Store) Begin(rec Record) error {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if err := s.capacity(); err != nil {
+	// Make room for this run's record: rotate the history, never deleting a
+	// record of the last 60 minutes (PATCH-DASH-001 AD-006).
+	if err := s.makeRoom(rec.StartedAt, pinned); err != nil {
 		return err
 	}
 	return s.Save(rec)
 }
-func (s *Store) capacity() error {
-	entries, err := s.dir.ReadDir(-1)
-	if err != nil {
-		return err
-	}
-	if _, err = s.dir.Seek(0, 0); err != nil {
-		return err
-	}
-	count := 0
-	var total int64
-	for _, e := range entries {
-		if e.Name() == "current.json" {
-			continue
-		}
-		if e.Name() == "update.json" {
-			if _, err := readSafe(filepath.Join(s.path, e.Name()), 8192, 0, -1); err != nil {
-				return err
-			}
-			continue
-		}
-		id := strings.TrimSuffix(e.Name(), ".json")
-		if !ValidCommandID(id) || e.Name() != id+".json" {
-			return errors.New("unrecognized root state entry requires operator review")
-		}
-		data, err := readSafe(filepath.Join(s.path, e.Name()), MaxRecordBytes, 0, -1)
-		if err != nil {
-			return err
-		}
-		r, err := parseRecord(data)
-		if err != nil || !r.Terminal() || r.CommandID != id {
-			return errors.New("invalid retained maintenance record")
-		}
-		count++
-		total += int64(len(data))
-	}
-	if count >= MaxTerminalRecords || total+MaxRecordBytes > MaxHistoryBytes {
-		return ErrHistoryFull
-	}
-	return nil
-}
 
 // LatestExtraStart returns the newest recorded start of an updater across the
 // retained terminal records (SEC-006). It reads root-owned history only: the
-// agent cannot edit it, and the 32-record cap means it cannot evict it. Any
-// unreadable record is an error, so the caller fails closed.
+// agent cannot edit it, and rotation never deletes a record of the last 60
+// minutes, which is where the 60-minute interval is measured. Any unreadable
+// record is an error, so the caller fails closed.
 func (s *Store) LatestExtraStart(id string) (time.Time, bool, error) {
 	entries, err := s.dir.ReadDir(-1)
 	if err != nil {
@@ -430,7 +419,7 @@ func (s *Store) LatestExtraStart(id string) (time.Time, bool, error) {
 	var newest time.Time
 	found := false
 	for _, e := range entries {
-		if e.Name() == "current.json" || e.Name() == "update.json" {
+		if e.Name() == "current.json" || e.Name() == "update.json" || IsTempRecordName(e.Name()) {
 			continue
 		}
 		recID := strings.TrimSuffix(e.Name(), ".json")
