@@ -445,7 +445,7 @@ func FuzzSimulationOutput_PD_AC050(f *testing.F) {
 		}
 		// A parsed plan must answer every proof query without panicking, and an
 		// answer of "current" needs a summary that says so.
-		for _, pkg := range []string{"a", "b", "zzz"} {
+		for _, pkg := range []string{"pa", "pb", "zzz"} {
 			if plan.proof(stateForProof(t, plan, pkg, "amd64"), pkg, "amd64") == proofCurrent && plan.summary == nil {
 				t.Fatalf("[AC-075] proof of current without a summary line")
 			}
