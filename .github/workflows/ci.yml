@@ -147,6 +147,8 @@ jobs:
         # for the fixtures that need the private steps of internal/maintenance.
         run: |
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -tags aptfixture -o "$RUNNER_TEMP/aptfixture/maintenance.test" ./internal/maintenance
+          # GitHub's default shell has no pipefail: without it, tee hides a failed run.
+          set -o pipefail
           # Both releases always run, and the step fails at the end if either failed.
           # A skipped test fails the step too, except the ones that name a feature the
           # release does not have: apt 2.6 reports no Signed-By and no embedded key.
