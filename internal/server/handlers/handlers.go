@@ -754,6 +754,13 @@ func (h *Handlers) processTelemetryPostWork(
 			}
 		}
 		h.devices.UpdateDockerAvailable(ctx, deviceID, dockerAvail, containerCount, autoUpdateCount)
+
+		// An unrecognised or missing OS keeps the last known value.
+		if family := snap.Data.OS.Family(); family != "" {
+			if err := h.devices.UpdateOS(ctx, deviceID, family, snap.Data.OS.DisplayName()); err != nil {
+				slog.Warn("store device OS", "device_id", deviceID, "error", err.Error())
+			}
+		}
 	}
 
 	// Store device logs in their dedicated table

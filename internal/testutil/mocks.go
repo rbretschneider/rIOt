@@ -117,6 +117,18 @@ func (m *MockDeviceRepo) UpdateDockerAvailable(_ context.Context, id string, ava
 	return m.Err
 }
 
+func (m *MockDeviceRepo) UpdateOS(_ context.Context, id, family, name string) error {
+	if m.Err != nil {
+		return m.Err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if d, ok := m.Devices[id]; ok {
+		d.OSFamily, d.OSName = family, name
+	}
+	return nil
+}
+
 func (m *MockDeviceRepo) Summary(_ context.Context) (*models.FleetSummary, error) {
 	if m.Err != nil {
 		return nil, m.Err

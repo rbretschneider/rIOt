@@ -19,6 +19,8 @@ type DeviceRepository interface {
 	UpdateTelemetryTime(ctx context.Context, id string) error
 	UpdatePrimaryIP(ctx context.Context, id, ip string) error
 	UpdateDockerAvailable(ctx context.Context, id string, available bool, containerCount, autoUpdateCount int) error
+	// UpdateOS records the operating system; it does nothing when unchanged.
+	UpdateOS(ctx context.Context, id, family, name string) error
 	Summary(ctx context.Context) (*models.FleetSummary, error)
 	AgentVersionSummary(ctx context.Context) ([]AgentVersionCount, error)
 	ListByVersion(ctx context.Context, version string) ([]models.Device, error)

@@ -1,0 +1,3 @@
+ALTER TABLE devices
+    ADD COLUMN os_family TEXT NOT NULL DEFAULT '',
+    ADD COLUMN os_name   TEXT NOT NULL DEFAULT '';
