@@ -1,0 +1,11 @@
+Reading package lists...
+Building dependency tree...
+Reading state information...
+The following packages will be REMOVED:
+  gone-pkg
+The following packages will be upgraded:
+  rm-old
+1 upgraded, 0 newly installed, 1 to remove and 11 not upgraded.
+Remv gone-pkg [1]
+Inst rm-old [1] (2 Debian:13.8/stable [all])
+Conf rm-old (2 Debian:13.8/stable [all])

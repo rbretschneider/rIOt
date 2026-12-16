@@ -1,0 +1,43 @@
+
+Reading package lists...
+Building dependency tree...
+Reading state information...
+Calculating upgrade...
+Upgrading:
+  arch-chg  both-d    ms       plain-b  sec-a
+  auto-f    dep-user  ms:i386  rm-old   zfsutils-linux
+
+Installing dependencies:
+  newdep
+
+Not upgrading:
+  held-e  zfs-dkms
+
+REMOVING:
+  gone-pkg
+
+Summary:
+  Upgrading: 10, Installing: 1, Removing: 1, Not Upgrading: 2
+Remv gone-pkg [1]
+Inst arch-chg [1] (2 Debian:13.8/stable [all])
+Inst auto-f [1] (2 Debian:13.8/stable [all])
+Inst both-d [1] (2 Debian:13.8/stable, Debian-Security:13/stable-security [all])
+Inst newdep (1 Debian:13.8/stable [all])
+Inst dep-user [1] (2 Debian:13.8/stable [all])
+Inst ms [1] (2 Debian:13.8/stable [amd64]) [ms:amd64 on ms:i386] [ms:i386 on ms:amd64] [ms:i386 ]
+Inst ms:i386 [1] (2 Debian:13.8/stable [i386])
+Inst plain-b [1] (2 Debian:13.8/stable [all])
+Inst rm-old [1] (2 Debian:13.8/stable [all])
+Inst sec-a [1] (2 Debian-Security:13/stable-security [all])
+Inst zfsutils-linux [1] (2 Debian:13.8/stable [all])
+Conf arch-chg (2 Debian:13.8/stable [all])
+Conf auto-f (2 Debian:13.8/stable [all])
+Conf both-d (2 Debian:13.8/stable, Debian-Security:13/stable-security [all])
+Conf newdep (1 Debian:13.8/stable [all])
+Conf dep-user (2 Debian:13.8/stable [all])
+Conf ms (2 Debian:13.8/stable [amd64])
+Conf ms:i386 (2 Debian:13.8/stable [i386])
+Conf plain-b (2 Debian:13.8/stable [all])
+Conf rm-old (2 Debian:13.8/stable [all])
+Conf sec-a (2 Debian-Security:13/stable-security [all])
+Conf zfsutils-linux (2 Debian:13.8/stable [all])

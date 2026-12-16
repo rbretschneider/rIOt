@@ -142,6 +142,37 @@ jobs:
               --mount type=bind,src="$RUNNER_TEMP/aptfixture",dst=/t,readonly \
               "$image" /t/riot-maintenance.test -test.v -test.count=1 -test.run '^TestApt_'
           done
+      - name: Real apt plan library fixtures
+        # PATCH-DASH-001 slice 8. The same containers and the same guards as above,
+        # for the fixtures that need the private steps of internal/maintenance.
+        run: |
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -tags aptfixture -o "$RUNNER_TEMP/aptfixture/maintenance.test" ./internal/maintenance
+          # GitHub's default shell has no pipefail: without it, tee hides a failed run.
+          set -o pipefail
+          # Both releases always run, and the step fails at the end if either failed.
+          # A skipped test fails the step too, except the ones that name a feature the
+          # release does not have: apt 2.6 reports no Signed-By and no embedded key.
+          # Without this a changed guard could skip every fixture and stay green.
+          rc=0
+          for image in debian:bookworm-slim debian:trixie-slim; do
+            log="$RUNNER_TEMP/aptfixture/$(echo "$image" | tr ':/' '__').log"
+            docker run --rm --network none -e RIOT_APT_FIXTURE=1 \
+              --mount type=bind,src="$RUNNER_TEMP/aptfixture",dst=/t,readonly \
+              "$image" /t/maintenance.test -test.v -test.count=1 -test.run '^TestApt_' 2>&1 | tee "$log" || rc=1
+            case "$image" in
+              debian:bookworm-slim) expected=" TestApt_PD_AC033_ForeignSignedByIsNotSecurity TestApt_PD_AC033_MissingSignedByLosesToProvenIndex TestApt_PD_AC033_EmbeddedKeyElsewhere " ;;
+              *) expected=" " ;;
+            esac
+            for name in $(grep -E '^ *--- SKIP: ' "$log" | sed -E 's/^ *--- SKIP: ([^ ]+).*/\1/' | sort -u); do
+              case "$expected" in
+                *" $name "*) ;;
+                *) echo "::error::$image: unexpected skip of $name"; rc=1 ;;
+              esac
+            done
+            passed=$(grep -cE '^--- PASS: ' "$log" || true)
+            if [ "$passed" -lt 20 ]; then echo "::error::$image: only $passed fixtures passed"; rc=1; fi
+          done
+          exit $rc
       - name: Previous helper against the worst-case history
         # PATCH-DASH-001 C25 / AC-071. The helper of the previous release must still
         # complete three full runs after the new code has left its history at 28
