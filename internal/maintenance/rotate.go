@@ -81,13 +81,16 @@ func StaleTempFile(modTime, now time.Time) bool {
 	return d > TempFileGrace
 }
 
-// InRunWindow reports whether t lies in the last 60 minutes. A time in the future
-// does not count, so a clock that jumped back cannot block a host for long.
+// InRunWindow reports whether t is recent: it lies less than 60 minutes before
+// or after now (S1-03). The same function decides which starts the run limit
+// counts and which records the rotation protects, so the two cannot drift
+// apart. Times 60 minutes or more away do not count, so a clock fault cannot
+// block a host for long: a record counts for less than two hours of running time.
 func InRunWindow(t, now time.Time) bool {
-	return !t.After(now) && now.Sub(t) < RunWindow
+	return t.After(now.Add(-RunWindow)) && t.Before(now.Add(RunWindow))
 }
 
-// CountRuns returns how many of the start times lie in the last 60 minutes.
+// CountRuns returns how many of the start times are recent (InRunWindow).
 func CountRuns(starts []time.Time, now time.Time) int {
 	n := 0
 	for _, s := range starts {
@@ -104,8 +107,15 @@ func CountRuns(starts []time.Time, now time.Time) int {
 //   - the [configure] section is empty, so dpkg --configure -a finished nothing;
 //   - there is no [repair] section, so --fix-broken install did not run;
 //   - no extra updater started;
-//   - for full and security, there is no [upgrade] section, or its first apt
-//     summary line reads "0 upgraded, 0 newly installed".
+//   - the line [upgrade] appears at most once, and never in a repair record;
+//   - if it appears, its section holds at least one line that reads, as a whole,
+//     "0 upgraded, 0 newly installed, 0 to remove and N not upgraded.";
+//   - no line of the whole output, in any section, holds "A upgraded, B newly
+//     installed" unless it reads as the line above, and no line holds
+//     "N not fully installed or removed." (S1-04).
+//
+// Text in the output can only add lines, and every rule gets stricter with more
+// lines, so text can move a record to class Patch and never to class Quiet.
 //
 // A repair that configured or installed anything is therefore class Patch and
 // cannot be pushed out by quiet runs (SEC-023).
@@ -122,15 +132,26 @@ func ClassifyRecord(r Record) HistoryClass {
 			return ClassPatch
 		}
 	}
-	sections := splitSections(r.Output)
+	sections, headers := splitSections(r.Output)
 	if _, ok := sections["repair"]; ok {
 		return ClassPatch
 	}
 	if strings.TrimSpace(sections["configure"]) != "" {
 		return ClassPatch
 	}
+	if headers["upgrade"] > 1 {
+		return ClassPatch
+	}
 	if upgrade, ok := sections["upgrade"]; ok {
-		if r.Mode == "repair" || !summaryIsNothing(upgrade) {
+		if r.Mode == "repair" || !hasNothingSummary(upgrade) {
+			return ClassPatch
+		}
+	}
+	for _, line := range strings.Split(r.Output, "\n") {
+		if upgradedLine.MatchString(line) && !nothingSummary.MatchString(line) {
+			return ClassPatch
+		}
+		if notFullyInstalled.MatchString(line) {
 			return ClassPatch
 		}
 	}
@@ -138,17 +159,27 @@ func ClassifyRecord(r Record) HistoryClass {
 }
 
 var sectionHeader = regexp.MustCompile(`^\[[a-z0-9_:-]+\]$`)
-var aptSummary = regexp.MustCompile(`^[0-9]+ upgraded, [0-9]+ newly installed`)
+
+// upgradedLine finds apt's summary text anywhere in a line. nothingSummary is the
+// one whole line that says nothing was done. notFullyInstalled finds the line
+// apt adds when a package is half installed.
+var (
+	upgradedLine      = regexp.MustCompile(`[0-9]+ upgraded, [0-9]+ newly installed`)
+	nothingSummary    = regexp.MustCompile(`^0 upgraded, 0 newly installed, 0 to remove and [0-9]+ not upgraded\.$`)
+	notFullyInstalled = regexp.MustCompile(`[0-9]+ not fully installed or removed\.`)
+)
 
 // splitSections splits a record's output into its sections. The worker appends
 // "\n[phase]\n" and the command's output for each step, so a header is a line
-// that is exactly "[name]". The content of a name that occurs twice is joined.
-func splitSections(output string) map[string]string {
-	sections := map[string]string{}
+// that is exactly "[name]". The content of a name that occurs twice is joined,
+// and headers counts how often each name occurred.
+func splitSections(output string) (sections map[string]string, headers map[string]int) {
+	sections, headers = map[string]string{}, map[string]int{}
 	current := ""
 	for _, line := range strings.Split(output, "\n") {
 		if sectionHeader.MatchString(line) {
 			current = line[1 : len(line)-1]
+			headers[current]++
 			if _, ok := sections[current]; !ok {
 				sections[current] = ""
 			}
@@ -158,16 +189,16 @@ func splitSections(output string) map[string]string {
 			sections[current] += line + "\n"
 		}
 	}
-	return sections
+	return sections, headers
 }
 
-// summaryIsNothing reports whether the first apt summary line of an [upgrade]
-// section says that nothing was upgraded or installed. No summary line at all is
-// doubt, so it is false.
-func summaryIsNothing(upgrade string) bool {
+// hasNothingSummary reports whether an [upgrade] section holds at least one line
+// that reads, as a whole, "0 upgraded, 0 newly installed, 0 to remove and N not
+// upgraded." No such line is doubt, so it is false.
+func hasNothingSummary(upgrade string) bool {
 	for _, line := range strings.Split(upgrade, "\n") {
-		if aptSummary.MatchString(line) {
-			return strings.HasPrefix(line, "0 upgraded, 0 newly installed")
+		if nothingSummary.MatchString(line) {
+			return true
 		}
 	}
 	return false

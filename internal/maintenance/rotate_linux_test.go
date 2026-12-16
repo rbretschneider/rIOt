@@ -403,16 +403,16 @@ func TestRotate_PD_AC055_ForeignEntriesAreStillRefused(t *testing.T) {
 			t.Fatal("Begin accepted a record owned by another account")
 		}
 	})
-	t.Run("[AC-055] the directory listing is bounded", func(t *testing.T) {
+	t.Run("[AC-055] the directory listing is bounded: 257 names that are not temporary files are refused", func(t *testing.T) {
 		store, _ := newHistoryStore(t)
 		for i := 0; i < maxHistoryEntries+1; i++ {
-			name := fmt.Sprintf(".record-%032x", i)
+			name := fmt.Sprintf("%08x-61f4-4a4a-b515-243000a43d34.json", i)
 			if err := os.WriteFile(filepath.Join(store.path, name), nil, 0640); err != nil {
 				t.Fatal(err)
 			}
 		}
-		if err := store.Begin(beginRecord(200, historyNow)); err == nil {
-			t.Fatal("Begin read an unbounded directory")
+		if err := store.Begin(beginRecord(200, historyNow)); err == nil || !strings.Contains(err.Error(), "operator review") {
+			t.Fatalf("Begin = %v; want a refusal for operator review", err)
 		}
 	})
 }
@@ -623,13 +623,22 @@ func TestRunLimit_PD_AC065_CountsRunsOfEveryMode(t *testing.T) {
 			t.Fatalf("a run and its archive were counted twice: %v", err)
 		}
 	})
-	t.Run("[AC-065] a start in the future is not counted", func(t *testing.T) {
+	t.Run("[AC-065] a start less than 60 minutes in the future is counted (S1-03)", func(t *testing.T) {
 		store, _ := newHistoryStore(t)
 		for i := 0; i < 8; i++ {
 			writeHistory(t, store, historyOpts{id: i, startedAgo: -minutes(10 + i), updatedAgo: -minutes(11 + i)})
 		}
+		if err := store.CheckRunLimit(historyNow, 6); !errors.Is(err, ErrRunLimit) {
+			t.Fatalf("records 10 to 17 minutes ahead of the clock must count: %v", err)
+		}
+	})
+	t.Run("[AC-065] a start 60 minutes or more in the future is not counted", func(t *testing.T) {
+		store, _ := newHistoryStore(t)
+		for i := 0; i < 8; i++ {
+			writeHistory(t, store, historyOpts{id: i, startedAgo: -minutes(60 + i), updatedAgo: -minutes(61 + i)})
+		}
 		if err := store.CheckRunLimit(historyNow, 6); err != nil {
-			t.Fatalf("records dated in the future blocked the host: %v", err)
+			t.Fatalf("records an hour or more ahead blocked the host: %v", err)
 		}
 	})
 	t.Run("[AC-065] a record that cannot be read refuses, and counts nothing", func(t *testing.T) {

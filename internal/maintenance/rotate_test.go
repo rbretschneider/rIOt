@@ -382,7 +382,7 @@ func TestRotate_PD_AC071_LimitsLeaveThreeOldRuns(t *testing.T) {
 func TestRunLimit_PD_AC065_CountsTheLastSixtyMinutes(t *testing.T) {
 	at := func(ago time.Duration) time.Time { return rotateNow.Add(-ago) }
 	starts := []time.Time{at(0), at(time.Minute), at(59*time.Minute + 59*time.Second), at(60 * time.Minute), at(61 * time.Minute), at(5 * time.Hour), at(-time.Hour)}
-	t.Run("[AC-065] a start exactly 60 minutes ago, an older one and one in the future do not count", func(t *testing.T) {
+	t.Run("[AC-065] a start exactly 60 minutes ago or 60 minutes ahead and older or farther ones do not count", func(t *testing.T) {
 		if got := CountRuns(starts, rotateNow); got != 3 {
 			t.Errorf("CountRuns = %d, want 3", got)
 		}
@@ -392,11 +392,86 @@ func TestRunLimit_PD_AC065_CountsTheLastSixtyMinutes(t *testing.T) {
 			t.Error("the window must be open at 59:59 and closed at 60:00")
 		}
 	})
-	t.Run("[AC-065] a time in the future is not in the window", func(t *testing.T) {
-		if InRunWindow(rotateNow.Add(time.Second), rotateNow) {
-			t.Error("a start in the future was counted")
+	t.Run("[AC-065] a time less than 60 minutes in the future is in the window (S1-03)", func(t *testing.T) {
+		if !InRunWindow(rotateNow.Add(time.Second), rotateNow) {
+			t.Error("a start a second ahead of the clock was not counted")
 		}
 	})
+}
+
+// TestRunWindow_PD_AC065_BothSidesOfTheClock pins the one function that decides
+// "recent" for the run limit and for the protection of records.
+func TestRunWindow_PD_AC065_BothSidesOfTheClock(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		offset time.Duration
+		want   bool
+	}{
+		{"60:00 ago", -60 * time.Minute, false},
+		{"60:00 ago plus 1 ns", -60*time.Minute + 1, true},
+		{"59:59 ago", -(60*time.Minute - time.Second), true},
+		{"now", 0, true},
+		{"59:59 ahead", 60*time.Minute - time.Second, true},
+		{"60:00 ahead minus 1 ns", 60*time.Minute - 1, true},
+		{"60:00 ahead", 60 * time.Minute, false},
+		{"61 minutes ahead", 61 * time.Minute, false},
+		{"61 minutes ago", -61 * time.Minute, false},
+		{"ten years ahead", 10 * 365 * 24 * time.Hour, false},
+	} {
+		t.Run("[AC-065] "+c.name, func(t *testing.T) {
+			if got := InRunWindow(rotateNow.Add(c.offset), rotateNow); got != c.want {
+				t.Errorf("InRunWindow(now%+v) = %v, want %v", c.offset, got, c.want)
+			}
+		})
+	}
+	t.Run("[AC-065] the zero time is not recent", func(t *testing.T) {
+		if InRunWindow(time.Time{}, rotateNow) {
+			t.Error("a zero time was counted")
+		}
+	})
+}
+
+// TestClassify_PD_AC066_EverySummaryLineCounts is S1-04: every apt summary line of
+// the whole output counts, the whole line is compared, and [upgrade] may appear
+// only once. Text in the output can only move a record towards class Patch.
+func TestClassify_PD_AC066_EverySummaryLineCounts(t *testing.T) {
+	const zero = "0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n"
+	const nine = "9 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n"
+	cases := []struct {
+		name   string
+		mode   string
+		output string
+		want   HistoryClass
+	}{
+		{"the usual quiet run", "full", quietSteps, ClassQuiet},
+		{"zero line with 3 not upgraded", "full", strings.Replace(quietSteps, zero, "0 upgraded, 0 newly installed, 0 to remove and 3 not upgraded.\n", 1), ClassQuiet},
+		{"a forged [upgrade] and zero line in the refresh, before a real upgrade of 9 packages", "full",
+			"\n[configure]\n\n[refresh]\nHit:1 http://deb.example/\n[upgrade]\n" + zero + "\n[upgrade]\nCalculating upgrade...\n" + nine, ClassPatch},
+		{"a forged [upgrade] and zero line in the refresh, before a real section without a summary", "full",
+			"\n[configure]\n\n[refresh]\n[upgrade]\n" + zero + "\n[upgrade]\nE: Unable to correct problems\n", ClassPatch},
+		{"the real upgrade section twice with a zero line each", "full", quietSteps + "\n[upgrade]\n" + zero, ClassPatch},
+		{"a non-zero summary line in the [check] section", "full", quietSteps + "\n[check]\n" + nine, ClassPatch},
+		{"a non-zero summary line before the first section", "full", nine + quietSteps, ClassPatch},
+		{"10 upgraded", "full", strings.Replace(quietSteps, zero, "10 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n", 1), ClassPatch},
+		{"10 newly installed", "full", strings.Replace(quietSteps, zero, "0 upgraded, 10 newly installed, 0 to remove and 0 not upgraded.\n", 1), ClassPatch},
+		{"1 downgraded", "full", strings.Replace(quietSteps, zero, "0 upgraded, 0 newly installed, 1 downgraded, 0 to remove and 0 not upgraded.\n", 1), ClassPatch},
+		{"1 to remove", "full", strings.Replace(quietSteps, zero, "0 upgraded, 0 newly installed, 1 to remove and 0 not upgraded.\n", 1), ClassPatch},
+		{"1 not fully installed or removed", "full", strings.Replace(quietSteps, zero, zero+"1 not fully installed or removed.\n", 1), ClassPatch},
+		{"text after the zero line on the same line", "full", strings.Replace(quietSteps, zero, "0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded. 1 held\n", 1), ClassPatch},
+		{"a zero line with a trailing carriage return", "full", strings.Replace(quietSteps, zero, "0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\r\n", 1), ClassPatch},
+		{"a zero line with a leading space", "full", strings.Replace(quietSteps, zero, " "+zero, 1), ClassPatch},
+		{"an [upgrade] section with no zero line", "full", strings.Replace(quietSteps, zero, "Reading state information...\n", 1), ClassPatch},
+		{"an [upgrade] section in a repair record, even with a zero line", "repair", quietSteps, ClassPatch},
+		{"a security run with a non-zero line in the [refresh] section", "security", strings.Replace(quietSteps, "Hit:1 http://deb.example/ stable InRelease", "1 upgraded, 0 newly installed", 1), ClassPatch},
+		{"a zero line in a section that is not [upgrade], with no [upgrade] section", "full", "\n[configure]\n\n[check]\n" + zero, ClassQuiet},
+	}
+	for _, c := range cases {
+		t.Run("[AC-066] "+c.name, func(t *testing.T) {
+			if got := ClassifyRecord(finishedRecord(c.mode, c.output)); got != c.want {
+				t.Errorf("ClassifyRecord = %v, want %v", got, c.want)
+			}
+		})
+	}
 }
 
 func TestRotate_PD_AC066_TempFilesNeedAnHourOfDistance(t *testing.T) {
