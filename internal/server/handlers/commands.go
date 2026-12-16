@@ -1,8 +1,10 @@
 package handlers
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -40,12 +42,24 @@ func (h *Handlers) SendCommand(w http.ResponseWriter, r *http.Request) {
 		Action      string                 `json:"action"`
 		Params      map[string]interface{} `json:"params"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		http.Error(w, `{"error":"invalid request body"}`, http.StatusBadRequest)
+		return
+	}
+	if err := json.NewDecoder(bytes.NewReader(body)).Decode(&req); err != nil {
 		http.Error(w, `{"error":"invalid request body"}`, http.StatusBadRequest)
 		return
 	}
 	if !validActions[req.Action] {
 		http.Error(w, `{"error":"invalid action"}`, http.StatusBadRequest)
+		return
+	}
+	// PATCH-DASH-001 AD-008: struct decoding matches keys in any case and ignores
+	// unknown ones, so {"action":"os_update","mode":"security"} would be a full
+	// patch. An os_update body has exactly the keys action, params and confirm_host.
+	if req.Action == "os_update" && !exactTopLevelKeys(body) {
+		dockerError(w, 400, "invalid_request")
 		return
 	}
 	if req.Params == nil {

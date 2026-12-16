@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -38,6 +39,11 @@ func (h *Handlers) applyManualOSUpdateAuth(ctx context.Context, deviceID string,
 	if reservedParamVariants(params) {
 		return &authRejection{http.StatusBadRequest, "invalid_request"}, nil
 	}
+	// PATCH-DASH-001 AD-008: the parameters are a closed set. A misspelt key, an
+	// unknown key or a mode outside the list is refused, never read as full.
+	if models.CheckOSUpdateParams(params, false) != nil {
+		return &authRejection{http.StatusBadRequest, "invalid_request"}, nil
+	}
 	if !normalizeExclusion(params) {
 		return &authRejection{http.StatusBadRequest, "invalid_request"}, nil
 	}
@@ -62,6 +68,24 @@ func (h *Handlers) applyManualOSUpdateAuth(ctx context.Context, deviceID string,
 	}
 	params["include_reboot_class"] = true
 	return nil, nil
+}
+
+// exactTopLevelKeys reports whether every top-level key of a command request
+// is spelt exactly action, params or confirm_host (PATCH-DASH-001 AD-008). It
+// parses the whole body, so text after the object is refused.
+func exactTopLevelKeys(body []byte) bool {
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(body, &keys); err != nil {
+		return false
+	}
+	for key := range keys {
+		switch key {
+		case "action", "params", "confirm_host":
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // reservedParamVariants strips every case variant of include_reboot_class and

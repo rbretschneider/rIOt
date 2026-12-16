@@ -629,3 +629,24 @@ describe('[UIF AC-078] QA: patch-all double activation dispatches once', () => {
     expect(api.bulkPatchDevices).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('[DEVICE-OS-001] OS column', () => {
+  it('shows the OS icon left of the device name and sorts by it', () => {
+    vi.mocked(useDevices).mockReturnValue({
+      data: [
+        { id: 'a', hostname: 'a-win', short_id: 'a', arch: 'amd64', status: 'online', os_family: 'windows' },
+        { id: 'b', hostname: 'b-mac', short_id: 'b', arch: 'arm64', status: 'online', os_family: 'macos' },
+      ],
+      isLoading: false,
+      wsConnected: false,
+    } as unknown as ReturnType<typeof useDevices>)
+    renderWithProviders()
+    const names = () => screen.getAllByRole('row').slice(1).map(r => within(r).getAllByRole('link')[0].textContent)
+    const cells = within(screen.getAllByRole('row')[1]).getAllByRole('cell')
+    expect(within(cells[1]).getByRole('img', { name: 'Windows' })).toBeInTheDocument()
+    expect(cells[2]).toHaveTextContent('a-win')
+    expect(names()).toEqual(['a-win', 'b-mac'])
+    fireEvent.click(screen.getByRole('columnheader', { name: /^OS/ }))
+    expect(names()).toEqual(['b-mac', 'a-win'])
+  })
+})

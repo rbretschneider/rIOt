@@ -522,19 +522,18 @@ func (a *Agent) handleOSUpdateWithRun(ctx context.Context, payload models.Comman
 	if !a.config.Commands.AllowPatching {
 		return commandExecResult{Status: "error", Message: "patching not allowed by agent config (set commands.allow_patching: true)"}
 	}
+	// PATCH-DASH-001 AD-008: the same closed parameter set as the server. A
+	// misspelt key must never fall back to a full patch.
+	if err := models.CheckOSUpdateParams(payload.Params, true); err != nil {
+		return precheckFailure(err.Error())
+	}
 	if runtime.GOOS != "linux" {
 		return commandExecResult{Status: "error", Message: "os_update is only supported on Linux"}
 	}
 
-	mode, modeOK := payload.Params["mode"].(string)
-	if value, present := payload.Params["mode"]; present && (!modeOK || value == nil) {
-		return precheckFailure("OS update mode must be a string")
-	}
+	mode, _ := payload.Params[models.ParamMode].(string)
 	if mode == "" {
-		mode = "full"
-	}
-	if mode != "full" && mode != "security" && mode != "repair" {
-		return precheckFailure("OS update mode must be full, security or repair")
+		mode = models.OSUpdateModeFull
 	}
 	// Absent ⇒ false (FR-020 validation rule). Only in-window automated
 	// dispatches ever carry this param (server strips manual dispatches).

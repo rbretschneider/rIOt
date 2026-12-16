@@ -100,6 +100,8 @@ export function getDevices(): Device[] {
     docker_auto_update_container_count: 0,
     auto_patch: false,
     has_auto_update: false,
+    os_family: 'linux',
+    os_name: `${d.os.name} ${d.os.version}`,
     hardware_profile: { ...d.hw, cpu_threads: d.hw.cpu_threads ?? d.hw.cpu_cores },
     last_heartbeat: d.status === 'offline' ? ago(3 * DAY) : ago((i + 1) * 15_000),
     last_telemetry: d.status === 'offline' ? ago(3 * DAY) : ago((i + 1) * 30_000),
