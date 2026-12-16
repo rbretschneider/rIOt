@@ -560,15 +560,15 @@ func (h *Handlers) checkAutoPatch(ctx context.Context, deviceID string, data *mo
 	}
 	cooldown := time.Duration(cfg.OSPatch.CooldownMinutes) * time.Minute
 
-	// Check for recent os_update commands to avoid duplicates
-	cmds, err := h.commandRepo.ListByDevice(ctx, deviceID, 10)
+	// Cooldown against a recent os_update, chosen in SQL by device, action, mode,
+	// step and time (PATCH-DASH-001 AD-008). If the query fails, nothing is sent.
+	recent, err := h.commandRepo.OSUpdateCooldownActive(ctx, deviceID, now.Add(-cooldown))
 	if err != nil {
+		slog.Error("auto-patch: cooldown query", "device_id", deviceID, "error", err.Error())
 		return
 	}
-	for _, cmd := range cmds {
-		if cmd.Action == "os_update" && now.Sub(cmd.CreatedAt) < cooldown {
-			return // Already sent recently
-		}
+	if recent {
+		return // Already sent recently
 	}
 
 	// Reboot-class gate (PATCH-GATE AD-009): checkAutoPatch is the ONLY

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -1277,11 +1278,44 @@ func (m *MockCommandRepo) LatestFinishedOSUpdates(_ context.Context) (map[string
 		default:
 			continue
 		}
+		if isNewOSUpdateMode(c) {
+			continue
+		}
 		if prev, ok := out[c.DeviceID]; !ok || c.CreatedAt.After(prev.CreatedAt) {
 			out[c.DeviceID] = copyCommand(c)
 		}
 	}
 	return out, nil
+}
+
+// isNewOSUpdateMode mirrors COALESCE(params->>'mode','full') IN ('security_only','selected').
+func isNewOSUpdateMode(c *models.Command) bool {
+	mode, _ := c.Params[models.ParamMode].(string)
+	return mode == models.OSUpdateModeSecurityOnly || mode == models.OSUpdateModeSelected
+}
+
+// OSUpdateCooldownActive mirrors the SQL: any os_update of the device created
+// after since counts, except a cancelled, expired, refused or "nothing to do"
+// run of a new mode.
+func (m *MockCommandRepo) OSUpdateCooldownActive(_ context.Context, deviceID string, since time.Time) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.begin("OSUpdateCooldownActive"); err != nil {
+		return false, err
+	}
+	for _, c := range m.Commands {
+		if c.DeviceID != deviceID || c.Action != models.ActionOSUpdate || !c.CreatedAt.After(since) {
+			continue
+		}
+		harmless := models.CommandState(c.Status) == models.CommandCancelled ||
+			models.CommandState(c.Status) == models.CommandExpired ||
+			strings.HasPrefix(c.Step, "refused_") || c.Step == "nothing_to_do" || c.Step == "security_left_out" || c.Step == "download_failed"
+		if isNewOSUpdateMode(c) && harmless {
+			continue
+		}
+		return true, nil
+	}
+	return false, nil
 }
 
 func (m *MockCommandRepo) ListActive(_ context.Context, deviceID, targetKey string) ([]models.Command, error) {
