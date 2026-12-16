@@ -1099,6 +1099,9 @@ func (a *Agent) handleTriggerUpdate(ctx context.Context) (string, string) {
 	if a.version == "dev" {
 		return "error", "cannot auto-update dev builds"
 	}
+	if a.su.launcher != nil && !a.launcherManaged() { // macOS and Windows without a launcher
+		return "error", manualUpdateMessage
+	}
 
 	if a.config.Agent.AutoUpdate != nil && !*a.config.Agent.AutoUpdate {
 		return "error", "auto-update disabled by agent config"

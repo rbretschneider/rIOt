@@ -96,6 +96,7 @@ func TestConfigSEC011_ProductionValuesAreFixed(t *testing.T) {
 
 func TestEnvAD008_InheritedLauncherVariablesAreReplaced(t *testing.T) {
 	c := ProductionConfig(launchproto.LayoutIn("windows", t.TempDir()), "1.2.3")
+	c.GOOS = "windows" // the rule for PROGRAMDATA, tested on every system
 	base := []string{"PATH=x", "RIOT_LAUNCHER_SELF_UPDATE=yes", "riot_launcher_reason=forged", "PROGRAMDATA=C:\\Evil"}
 	env := BuildEnv(base, c, strings.Repeat("a", 32), false, "unsafe_folder", "/x: writable", "2.0.0")
 	assert.Equal(t, "no", envValue(env, launchproto.EnvSelfUpdate))

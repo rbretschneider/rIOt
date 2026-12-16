@@ -54,6 +54,9 @@ func Main(args []string, stdout, stderr io.Writer, version string) int {
 		fmt.Fprintln(stderr, "error:", err)
 		return ExitInternal
 	}
+	if err := ownByAdministrators(); err != nil && len(args) > 0 && (args[0] == "run" || args[0] == "stage") {
+		fmt.Fprintln(stderr, "warning: the owner of new files could not be set:", err)
+	}
 	cfg := ProductionConfig(layout, version)
 	return RunCLI(args, stdout, stderr, cfg, NewDeps(cfg, nil))
 }

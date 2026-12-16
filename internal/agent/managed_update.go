@@ -248,6 +248,10 @@ func (a *Agent) managedAutoUpdate(ctx context.Context, resp *UpdateCheckResponse
 		slog.Debug("not trying a version that was rolled back", "failed", m.failed, "offered", target)
 		return
 	}
+	if busy(m.layout) {
+		slog.Debug("another update is in progress; checking again later")
+		return // a trial runs: no event, the next check looks again
+	}
 	if a.hasUnreportedHandoff() {
 		return
 	}

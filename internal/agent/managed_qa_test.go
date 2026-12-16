@@ -3,7 +3,6 @@ package agent
 // Added by QA Engineer (AGENT-UPDATE-001).
 
 import (
-	"os"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -32,19 +31,13 @@ func TestQA_BR003_CheckDuringATrialStagesNothing(t *testing.T) {
 	assert.NoDirExists(t, h.layout.StagedDir, "nothing is staged during a trial")
 	assert.Equal(t, 0, countType(h.eventTypes(), models.EventAgentUpdateStarted))
 
-	if os.Getenv("RIOT_QA_DEFECTS") == "1" {
-		assert.LessOrEqual(t, len(h.failedEvents()), 1, "BR-003: the same failure is told once, not at every check")
-	} else {
-		t.Logf("QA finding Q-03: %d failed event(s) and %d available event(s) after 3 checks during a trial",
-			len(h.failedEvents()), countType(h.eventTypes(), models.EventAgentUpdateAvail))
-	}
+	assert.Empty(t, h.eventTypes(), "BR-003: nothing is told about a check during a trial")
 }
 
-// Covers FR-022: an unmanaged agent with auto_update switched off still refuses
-// the command, but the message does not name the manual update (the switch is
-// checked first). Pinned so a change in order is noticed.
+// Covers FR-022: an unmanaged agent with auto_update switched off names
+// the manual update as well.
 // Added by QA Engineer.
-func TestQA_FR022_UnmanagedCommandMessageDependsOnAutoUpdateSwitch(t *testing.T) {
+func TestQA_FR022_UnmanagedCommandMessageIgnoresAutoUpdateSwitch(t *testing.T) {
 	h := newMgdHarness(t)
 	h.a.su.launcher = &launcherMode{} // no launcher
 	status, msg := h.a.handleTriggerUpdate(t.Context())
@@ -55,5 +48,5 @@ func TestQA_FR022_UnmanagedCommandMessageDependsOnAutoUpdateSwitch(t *testing.T)
 	h.a.config.Agent.AutoUpdate = &off
 	status, msg = h.a.handleTriggerUpdate(t.Context())
 	assert.Equal(t, "error", status)
-	assert.NotEqual(t, manualUpdateMessage, msg, "QA finding Q-07: with auto_update off the text does not name the manual update")
+	assert.Equal(t, manualUpdateMessage, msg, "the manual update is named whatever the switch says")
 }
