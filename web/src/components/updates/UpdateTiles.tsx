@@ -31,13 +31,14 @@ export function tileCaveat(tile: TileModel, quality: DataQuality, ageNow: number
   const lines: string[] = []
   if (tile.key !== 'cant_tell' && quality.cantTell > 0) {
     const oldest = ageInWords(quality.oldestReportAt, ageNow)
-    const parts = [`Last known numbers. ${plural(quality.cantTell, 'host')} with old or unknown data`]
-    if (oldest) parts.push(`oldest report ${oldest} ago`)
-    if (quality.withoutReport > 0) parts.push(`${plural(quality.withoutReport, 'host')} with no report`)
-    lines.push(`${parts.join('; ')}.`)
+    lines.push(`${plural(quality.cantTell, 'host')} with old or unknown data${oldest ? `, oldest report ${oldest} ago` : ''}`)
   }
   if (tile.key === 'containers' && quality.containersUnchecked > 0) {
-    lines.push(`${plural(quality.containersUnchecked, 'container')} could not be checked.`)
+    lines.push(`${plural(quality.containersUnchecked, 'container')} could not be checked`)
+  }
+  // The count of hosts that never reported stands once, on the tile that is about those hosts.
+  if (tile.key === 'cant_tell' && quality.withoutReport > 0) {
+    lines.push(`${plural(quality.withoutReport, 'host')} with no report`)
   }
   return lines
 }
@@ -61,7 +62,7 @@ function Tile({ tile, quality, hostCount, ageNow }: { tile: TileModel; quality: 
         <span className={`block text-2xl font-bold ${valueClass(tile, quality, hostCount)}`}>{totalText(tile.value, quality, tile.key === 'cant_tell')}</span>
       </Link>
       {caveat.map(line => (
-        <p key={line} className="mt-1 text-xs text-warn-fg">
+        <p key={line} className="mt-1 text-xs text-text-muted">
           {line}
         </p>
       ))}

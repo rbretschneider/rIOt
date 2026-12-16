@@ -3262,7 +3262,7 @@ Search, filters (type, flag, server, host state), sorting by every column and **
 | `sort` | `<column>:asc` or `<column>:desc`, with column `server`, `item`, `installed`, `available`, `type`, `source` or `flags` |
 | `group` | `server` |
 
-A value the dashboard does not know is ignored and named in a notice above the table. The table draws only the rows in view, never more than 200 at a time, and states how many rows there are. "Nothing matches this filter", "Everything is up to date" and "Couldn't load updates" are three different messages, and "Everything is up to date" never appears while a host cannot tell. The page refreshes every 60 seconds (120 seconds with a live WebSocket). Every text that comes from an agent is shown as plain text.
+A value the dashboard does not know is ignored and named in a notice above the table. The page states how many rows there are; the table draws only the rows in view. "Nothing matches this filter", "Everything is up to date" and "Couldn't load updates" are three different messages, and "Everything is up to date" never appears while a host cannot tell. The page refreshes every 60 seconds (120 seconds with a live WebSocket). Every text that comes from an agent is shown as plain text.
 
 ### The device page
 

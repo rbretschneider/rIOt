@@ -12,6 +12,9 @@ import {
 } from '../../utils/updatesUrlState'
 import type { UpdateHost } from '../../types/models'
 
+/** The device page has no status rows, so it offers no filter for them. */
+const ITEM_TYPE_VALUES = TYPE_VALUES.filter(value => value !== 'status')
+
 function toggle<T>(list: readonly T[], value: T): T[] {
   return list.includes(value) ? list.filter(v => v !== value) : [...list, value]
 }
@@ -71,7 +74,7 @@ export function UpdateFilters({
   onChange: (next: UpdatesFilter) => void
   /** Typing replaces the history entry instead of adding one per keystroke. */
   onSearch: (next: UpdatesFilter) => void
-  /** One host only (the device page): no server filter, host state filter or grouping. */
+  /** One host only (the device page): no server, host status or host state filter, and no grouping. */
   compact?: boolean
 }) {
   const [text, setText] = useState(filter.q)
@@ -89,7 +92,7 @@ export function UpdateFilters({
             type="search"
             value={text}
             maxLength={200}
-            placeholder="Server, item, version or source"
+            placeholder={compact ? 'Item, version or source' : 'Server, item, version or source'}
             onChange={event => {
               setText(event.target.value)
               onSearch({ ...filter, q: event.target.value.trim() })
@@ -122,7 +125,7 @@ export function UpdateFilters({
         )}
       </div>
       <div className="flex flex-wrap gap-x-6 gap-y-3">
-        <ToggleGroup legend="Type" values={TYPE_VALUES} selected={filter.type} labels={TYPE_LABELS} onChange={type => onChange({ ...filter, type })} />
+        <ToggleGroup legend="Type" values={compact ? ITEM_TYPE_VALUES : TYPE_VALUES} selected={filter.type} labels={TYPE_LABELS} onChange={type => onChange({ ...filter, type })} />
         <ToggleGroup legend="Flag" values={FLAG_VALUES} selected={filter.flag} labels={FLAG_LABELS} onChange={flag => onChange({ ...filter, flag })} />
         {!compact && (
           <ToggleGroup legend="Host state" values={STATE_VALUES} selected={filter.state} labels={STATE_LABELS} onChange={state => onChange({ ...filter, state })} />

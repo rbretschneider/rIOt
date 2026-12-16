@@ -310,7 +310,7 @@ describe('[PATCH-DASH-001 AC-056] only the rows in view are drawn', () => {
     expect(drawn).toBeGreaterThan(0)
     expect(drawn).toBeLessThanOrEqual(200)
     expect(grid).toHaveAttribute('aria-rowcount', '1001')
-    expect(screen.getByText(/1000 rows\. Only the rows in view are drawn, never more than 200 at a time/)).toBeInTheDocument()
+    expect(screen.getByText(/1000 rows\. Data as of/)).toBeInTheDocument()
     expect(total()).toHaveTextContent('1000 outdated items')
   })
 })

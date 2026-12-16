@@ -90,7 +90,7 @@ describe('[PATCH-DASH-001 AC-016] a fleet that has been offline shows last known
     render()
     await screen.findByTestId('update-tile-security')
     for (const key of ['security', 'packages', 'reboots', 'containers']) {
-      expect(tile(key), key).toHaveTextContent('Last known numbers. 2 hosts with old or unknown data; oldest report 15 days ago.')
+      expect(tile(key), key).toHaveTextContent('2 hosts with old or unknown data, oldest report 15 days ago')
     }
   })
 
@@ -107,7 +107,9 @@ describe('[PATCH-DASH-001 AC-016] a fleet that has been offline shows last known
     vi.mocked(api.getFleetUpdates).mockResolvedValue(answer(cantTellHost('a', ['no_data'], { updates_at: null })))
     render()
     await screen.findByTestId('update-tile-packages')
-    expect(tile('packages')).toHaveTextContent('1 host with old or unknown data; 1 host with no report.')
+    expect(tile('packages')).toHaveTextContent('1 host with old or unknown data')
+    expect(tile('packages')).not.toHaveTextContent('no report')
+    expect(tile('cant_tell')).toHaveTextContent('1 host with no report')
   })
 
   it('shows the success colour only when every host can tell and the number is zero', async () => {
@@ -131,7 +133,7 @@ describe('[PATCH-DASH-001 AC-015] containers that could not be checked are state
     vi.mocked(api.getFleetUpdates).mockResolvedValue(answer(host('a', { containers_unchecked: 3 })))
     render()
     await screen.findByTestId('update-tile-containers')
-    expect(tile('containers')).toHaveTextContent('3 containers could not be checked.')
+    expect(tile('containers')).toHaveTextContent('3 containers could not be checked')
     expect(tile('packages')).not.toHaveTextContent('could not be checked')
   })
 })

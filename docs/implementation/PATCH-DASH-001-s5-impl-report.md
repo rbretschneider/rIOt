@@ -76,7 +76,7 @@ The stderr noise in the suite is the same files and counts as before, apart from
 
 1. `DataTable` gets `ariaLabel` and `fullRow` (not named in the ADD) so a group header and a host status line can span the row. The ADD's `rowLabel` and `selectionState` props are not added: they serve the selection boxes of slice 10.
 2. `labels.ts` is untouched; the old-mode label and its confirmation are constants in `patchFlow.ts` next to the other patch wording.
-3. The row-count line reads "N rows. Only the rows in view are drawn, never more than 200 at a time." (the table draws about 40, so the stated bound is a safe upper limit).
+3. The row-count line reads "N rows." and the table draws about 40 of them. Changed after the visual check: the tile notes are shorter and no longer in the warning colour, hosts without a report are counted on the Can't tell tile only, the columns are narrower so that the flags fit at 1440 pixels, and the device page offers no host status filter.
 4. Status rows are hidden when a type or flag filter excludes them; a note with a "Show those hosts" link takes their place. The device page has no status rows, because the host-state block already states the reasons.
 5. Tile caveats count every Can't tell host (conservative), not only those that contribute a number.
 6. Wording the FRD does not give: `lists_unknown` reads "Package list freshness not reported", `list_age_future` reads "Package list time is ahead of the clock".

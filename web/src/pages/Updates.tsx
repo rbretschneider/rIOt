@@ -118,7 +118,7 @@ function UpdatesContent({
           )}
         </p>
         <p className="text-xs text-text-muted">
-          {plural(rows.length, 'row')}. Only the rows in view are drawn, never more than 200 at a time. Data as of{' '}
+          {plural(rows.length, 'row')}. Data as of{' '}
           <RelativeTime value={generatedAt} pastOnly />.
         </p>
       </div>

@@ -30,7 +30,7 @@ function versionCell(item: UpdateItem, value: string | undefined): ReactNode {
 }
 
 function ItemName({ host, item }: { host: UpdateHost; item: UpdateItem }) {
-  if (item.summary) return <span className="italic text-text">{item.name}</span>
+  if (item.summary) return <span className="italic text-text" title={item.name}>{item.name}</span>
   if (item.type === 'container') {
     return (
       <Link to={containerPath(host.device_id, item.name)} className="text-link underline underline-offset-2" title={`Open container ${item.name}`}>
@@ -133,7 +133,7 @@ export function UpdatesTable({ rows, filter, onSort, showServer = true, label }:
       {
         key: 'item',
         title: 'Item',
-        width: 260,
+        width: 230,
         pinned: true,
         render: row => {
           const it = item(row)
@@ -145,7 +145,7 @@ export function UpdatesTable({ rows, filter, onSort, showServer = true, label }:
       base.push({
         key: 'server',
         title: 'Server',
-        width: 150,
+        width: 130,
         render: row => (
           <Link to={`/devices/${encodeURIComponent(row.host.device_id)}`} className="text-link underline underline-offset-2">
             {row.host.hostname}
@@ -156,9 +156,9 @@ export function UpdatesTable({ rows, filter, onSort, showServer = true, label }:
     base.push(
       { key: 'installed', title: 'Installed', width: 160, render: row => { const it = item(row); return it ? versionCell(it, it.installed) : null } },
       { key: 'available', title: 'Available', width: 160, render: row => { const it = item(row); return it ? versionCell(it, it.available) : null } },
-      { key: 'type', title: 'Type', width: 120, render: row => { const it = item(row); return it ? typeLabel(it.type) : null } },
-      { key: 'source', title: 'Source', width: 170, render: row => { const it = item(row); return it ? versionCell(it, it.source) : null } },
-      { key: 'flags', title: 'Flags', width: 240, grow: true, render: row => { const it = item(row); return it ? <FlagsCell item={it} /> : null } },
+      { key: 'type', title: 'Type', width: 100, render: row => { const it = item(row); return it ? typeLabel(it.type) : null } },
+      { key: 'source', title: 'Source', width: 140, render: row => { const it = item(row); return it ? versionCell(it, it.source) : null } },
+      { key: 'flags', title: 'Flags', width: 190, grow: true, render: row => { const it = item(row); return it ? <FlagsCell item={it} /> : null } },
     )
     return base
   }, [serverColumn])
