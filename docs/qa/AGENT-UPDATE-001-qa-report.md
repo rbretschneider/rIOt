@@ -3,9 +3,73 @@
 **QA Engineer:** QA Agent (Sonnet 5.5)
 **Date:** 2026-12-16
 **Branch:** `claude/inspiring-kepler-3dd941` at 530119b, compared with `origin/main` 2ddb02d (merge base, 129 files)
-**Verdict:** FAIL (one HIGH defect that breaks FR-031 on Windows, one risk that can fail the e2e job; the rest passes with notes)
+**Verdict:** PASS WITH NOTES at HEAD 880368c, once phases 3 to 6 of the e2e jobs are green (see "Second check"). The first check at 530119b was FAIL; its text is kept below.
 
 Nothing was run that touches this PC's services. No agent, launcher or installer script was started. Scripts were only parsed (`bash -n`, the PowerShell parse test of the repo).
+
+---
+
+## Second check (HEAD 880368c, diff 507b07f..HEAD)
+
+**Verdict of the second check: PASS WITH NOTES, depending on the pending CI run.** No new defect above LOW. The first verdict (FAIL) is replaced by this one, but only when the e2e jobs of the next run are green (see "Pending CI after the second check"). Phases 1 and 2 passed on both systems in run 49903401198 (commit 469b180); phases 3 to 6 are not yet seen at HEAD.
+
+Local run at HEAD: `go test` of launcher, launchproto, trustpath, startentry, agent, models, scripts, guard, stubserver, handlers: all packages `ok`, no failure. The Windows-only owner test skips (needs administrator rights). Nothing was started that touches this PC.
+
+### D-01 to D-08
+
+| Defect | Result | Where | Remark |
+|---|---|---|---|
+| D-01 (Windows move exits 4) | FIXED by decision (refusal kept, exact commands printed) | `install-windows.ps1` `Write-FolderHelp` (L384-420), README L1662-1669, e2e `safety_test.go` phase "D-01" | The three icacls lines are right for the strict own-folder rule: owner Administrators, protected DACL with SYSTEM and Administrators only, children reset to inherit. The e2e runs the printed lines exactly and then needs exit 6 (or the next folder named) of the older release. The text tells Ryan to look first, and says that planted files get full control. Pending CI for HEAD. |
+| D-02 (e2e time) | FIXED | `e2e-selfupdate.yml` timeout-minutes 85, `go test -timeout 70m` | Nominal 40-45 min, now 25 min of room in the test and 15 more in the job. |
+| D-03 (task stays disabled) | FIXED by decision | `Write-DoNotClose` (ps1 L814-817, called at L861 and L873), README "Do not close the window" | The remaining risk is stated plainly: the agent stays stopped until the script runs again. It does not say "also after a reboot", which is the real danger (a disabled task does not start at boot). Suggest adding those words. Not blocking. |
+| D-04 (events repeat in a trial) | FIXED | `managed_update.go:251-254` (`busy` before the event); `TestQA_BR003_CheckDuringATrialStagesNothing` now asserts that no event at all is told | Test fails if the line is removed. |
+| D-05 (cache in release job) | FIXED | `release.yml:109` `cache: false` in `agent-binaries`; the other `setup-go` (L23) is in the test job | |
+| D-06 (trailing LF) | FIXED | ps1 L133, L168, L176, L179, L208 use `\z` (and `-cmatch` for hex); sh `whole_match` (L139-146) used at L211-215, L259, L724 | Test `RegexesMatchTheWholeValue` pins both scripts (static text). No behaviour test with a real LF value; acceptable. |
+| D-07 (15 minute bound) | PARTLY FIXED | ps1 L49-58, L338-340, L842-846; sh L57-69, L315-330, L833-836 | Waits and downloads are bounded and the script refuses to change anything when it is already slow. It is not a hard bound, see N-01. |
+| D-08 (manual text) | FIXED | `commands.go:1102-1104` before the auto_update check; test renamed `...MessageIgnoresAutoUpdateSwitch` and asserts equality | |
+
+### The three CI bugs and their siblings
+
+All three fixes are right (`trust.go:13-24` agent file optional and its folder still required; `@(...)` at ps1 L480/L486; owner by token in `owner_windows.go` plus `Set-AdminOwner` and `SetOwner` in the script). Unit test `trust_test.go` pins the path lists; the owner test runs on the runner only.
+
+Siblings looked for, by reading:
+- Other "not there yet" states: `requiredPaths` is now ProgramDir, LauncherPath, LauncherDir, LogDir, DataRoot, RootDir. All exist when `check` runs: the script creates the folders and installs the launcher before `Invoke-Check $false`, and phases 1 and 2 (fresh, move, upgrade) passed. The `previous` file is optional. No new case found.
+- Strict mode (PowerShell 5.1, version 2.0): every `.Count`, `.Length`, `[-1]`, `[0]`, `$Matches` and `foreach` over a function result was read. `Get-ListedHash` (`$found = @()`), `Write-FolderHelp` (`$named = @()`), the `-split` results and the string returns of `Get-TaskXml` and `Get-EmbeddedVersion` are safe. The only unwrapped `.Count` were the two fixed ones. The remaining callers of `Get-RiotProcesses` use `foreach`, which is safe for 0 and 1 item.
+- Owner of created files: the script sets Administrators on the temp launcher, `.new`, `.previous`, the config temp file, `task.xml` and `case`, and new folders carry the owner in their security descriptor. The launcher sets the token owner for `run` and `stage`; the other commands (`verify`, `version`, `check`, `wait`) create no files in the layout. Files made while started by Task Scheduler belong to SYSTEM, which is allowed. Downloaded assets in the temp folder are outside the checked paths. A failure to set the owner prints a warning only; the later folder check then names the file (exit 4), the safe direction. Nothing found.
+
+### Time limit
+
+Constants: overall 900 s, downloads 150, idle 120, healthy 120, trial 420; the guard refuses to change anything after 300 s (900 - 120 - 420 - 60).
+- Interrupted-run path: healthy check 20 s, idle wait up to 120 s, then the restore (Stop-Entry up to 105 s). All of it is before the guard, so a slow run ends with "Nothing was changed" at the latest at the 300 s point. Good.
+- The two waits after the change: 120 + 420 + 60 margin = 600 s from the guard. Normal sums are far below this.
+- Trial wait: the install request has no own confirmation time and gets `ConfirmInstall` = 300 s (`proto.go:51`, `ClampConfirmSeconds`). A failed trial ends at about 300 s plus rollback, so 420 s leaves about 110 s. The 2 to 7 minute setting applies to updates from the dashboard, not to this wait. It can be too short only if the launcher's used-time counter runs slower than the wall clock (machine asleep, launcher restarts).
+- A trial still running when the wait ends (exit 12): upgrade case keeps the new launcher, removes the backup and exits 1 with a text that says the previous agent runs (wrong in this case, N-02). Move and fresh case restore: the trial is stopped and the old state returns. Both are safe.
+
+### New findings
+
+- **N-01 (LOW) the 15 minutes are not a hard bound.** `install-windows.ps1` L430 (check 120 s), L685 (stage 180 s), L660 (healthy 150 s), L666 (trial 450 s), and Stop-Entry up to 105 s per call; the guard keeps only 60 s of margin. Failure case: the run reaches the guard at 290 s, then stage hangs for 180 s, then the restore needs Stop-Entry, create and start: the script ends after about 20 minutes with the machine restored. `install-macos.sh` L707-709 runs `stage` and `check` with no time limit at all. README L1672 says "The whole run ends within 15 minutes" without a condition. Fix: say "normally ends within 15 minutes (each program it starts has its own limit)". Not blocking: it needs a hung system tool and the end state is still restored.
+- **N-02 (LOW) wrong text after exit 12 in the upgrade case.** ps1 L669-675 `Wait-Id`: when the trial is still running, the warning says the previous agent runs. The new agent is still on trial and the launcher decides alone. Fix: "The result of the trial is not known yet; check the dashboard".
+- **N-03 (INFO)** macOS exit-4 help (`install-macos.sh` L367-387) finds the folder name by regular expression from the message and prints chown, `chmod -N`, `chmod go-w` for it, not recursive. Correct; a planted file below is named by the next run.
+- **N-04 (INFO)** README L1662 says "every hand-installed Windows device" is refused. That holds only when `%ProgramData%\riot` was made by hand with inherited rights. Wording slightly wide but safe.
+
+### README against code
+
+All statements of the new text match the code (150 s downloads, 2 min idle, 7 min trial, the exit-4 text, the three icacls lines, the macOS commands, the do-not-close notice), except in wording: "ends within 15 minutes" (N-01), and the D-03 remark about a reboot.
+
+### Weak-test notes of the first report
+
+- SEC-001/002/003 script tests were static only: the e2e `safety_test.go` now adds behaviour tests (planted folder and backup, fake tool in the search path, foreign temp folder) on both systems. Pending CI. SEC-008 stays static.
+- AC-017 "starts not reset" assertion weak: still stands.
+- AC-025 asserts the `logged` flag, not the log text: still stands.
+- AC-009 Windows exit-0 case not in CI: still stands.
+- AC-042 macOS only: still stands.
+- New static-text tests (`ExitFourPrintsTheExactCommands`, `DoNotCloseNoticeAndOverallLimit`, `WindowsOwnerIsAdministrators`) have their behaviour covered by e2e (pending).
+
+### Pending CI after the second check
+
+Waiting for GitHub at HEAD: phases 3 to 6 (AC-002 with the corrected assert, rollback, process, uninstall), the D-01 phase, the SEC-001/002/003 behaviour tests and the Windows owner unit test. Phases 1 and 2 are green in run 49903401198. test-go jobs fail only on Docker Hub (429), as given. If a later phase fails, this verdict becomes FAIL for that AC.
+
+Tests added in the second check: none. The first report's QA tests no longer need the RIOT_QA_DEFECTS switch.
 
 ---
 
