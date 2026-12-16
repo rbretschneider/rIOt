@@ -542,6 +542,7 @@ Wrong mode types and unknown mode values are refused. The server removes every c
 |---|---|
 | `/usr/local/lib/riot/riot-maintenance` | root:root 0755, signed fixed worker. With no arguments it runs the worker. It accepts only two other forms: `--capabilities` (read-only probe) and `--run-extra dietpi` (the DietPi launcher, started only by the worker itself). Any other argument is an error |
 | `/etc/riot-maintenance/extra-updaters.json` | root:root 0644, written only by `install.sh`. Lists the extra updaters the root side allows. Absent on hosts that never opted in |
+| `/etc/riot-maintenance/run-limit.json` | root:root 0644, created by `install.sh` only when missing, with `{"version":1,"max_runs_per_hour":12}`. Only root edits it. Read by the helper at each start and by `doctor`. See [History rotation, run limit and hold time](#history-rotation-run-limit-and-hold-time-patch-dash-001) |
 | `/etc/systemd/system/riot-maintenance.service.d/50-riot-extra-updaters.conf` | root:root 0644, written only by `install.sh`. Sets `RuntimeMaxSec` to 85 minutes (opted in) or 35 minutes (revoked) |
 | `/usr/local/lib/riot/riot-agent-apply` | root:root 0755, signed agent installer with shared exclusion protocol |
 | `/etc/systemd/system/riot-maintenance.service` | root:root 0644, fixed independent service |
@@ -613,7 +614,30 @@ sudo cat /var/lib/riot-maintenance/current.json
 
 Match the record `command_id` to the dashboard/API command before attributing a result. Records include phases, timestamps, outcome/exit status, interruption, hold cleanup and proven version changes. Command results use existing output redaction and delivery. Captured output is capped at 256 KiB with truncation marked; journald retains fuller local output subject to host journal policy and may contain operational details.
 
-Terminal history is immutable and never automatically expired or deleted. A capacity gate of **32 terminal records or 16 MiB**, reserving space for a maximum-size next record, refuses new work before package mutation. At capacity, review evidence and arrange explicitly approved root archival/cleanup. Preserve current/unfinished records and hold-recovery evidence; do not casually delete records or the exclusion/native package locks. This guide intentionally provides no automatic history purge.
+### History rotation, run limit and hold time (PATCH-DASH-001)
+
+The helper keeps its history bounded by itself. A start never deletes a record whose `updated_at` is in the last 60 minutes, and it never deletes the archive of the run that `current.json` still names. After a run the directory holds at most **28 records and 10 MiB**, at every run limit. This replaces the earlier rule that history was never expired or deleted.
+
+- **Two classes.** A record that provably did nothing (not interrupted, output not cut, no `[configure]` text, no `[repair]` section, no extra updater started, and for `full` and `security` either no `[upgrade]` section or a first apt summary that starts `0 upgraded, 0 newly installed`) is "quiet". Everything else, and every case of doubt, is "patch". At a start the directory may keep at most 12 quiet records (2 MiB) and 15 patch records (6 MiB); the run then adds its own. Quiet runs therefore never push out a record that changed packages.
+- **Order of deletion.** Records dated in the future first, then the oldest `started_at`, then the command ID.
+- **Refusal.** If a class could only reach its limit by deleting a record of the last 60 minutes, the start is refused with `maintenance history has no room`, and nothing is deleted or written. Wait for the hour to pass.
+- **Journal.** Each deletion writes one line first: `history removed id=<uuid> mode=<mode> outcome=<outcome> started=<time> sha256=<hash>`. If the line cannot be written, the record stays. Read them with `sudo journalctl -u riot-maintenance.service`. On a host whose journal lives in memory they are lost at restart, so the `sha256` is the only trace of a record that was removed.
+- **Going back.** Three runs of the previous helper still start from a full history of this one. After that, a fourth start of the old helper is refused at 32 records or 16 MiB, as before.
+- **Leftover temp files** (`.record-<hex>`) are ignored by every reader. A start removes one only when it is a regular, root-owned, single-link file more than an hour away from now.
+
+**Run limit.** At most N runs may start in any 60 minutes, counted from `started_at` of the archives in `/var/lib/riot-maintenance/` (a run that has not been archived yet counts too). A start at exactly 60 minutes after the oldest counted run is allowed. The default is 12. The setting lives in `/etc/riot-maintenance/run-limit.json`:
+
+```json
+{"version":1,"max_runs_per_hour":12}
+```
+
+The file is root:root, mode 0644, one link, at most 512 bytes, exactly these two keys, plain digits. The range is 6 to 24. Only root changes it (edit it in place; `install.sh` creates it only when it is missing and never rewrites or judges an existing one). A missing file or directory means 12. **Every other fault means 6**: a link, a foreign owner or writable mode, bad JSON, a wrong version, an unknown or repeated key, a value outside 6 to 24, or an unreadable file. The helper then writes one journal line `run limit setting /etc/riot-maintenance/run-limit.json is faulty: <reason>; 6 runs per hour apply`, and `riot-agent doctor` shows a warning. The fault never reaches the run output or the records. The same run limit applies to `full`, `security` and `repair`.
+
+A limit above 12 may refuse earlier than the limit says: the history cannot hold more than 12 quiet or 15 patch records from the last hour, so with a limit of 24 a run that follows 15 recent patch runs is refused with `maintenance history has no room`. Hold recovery never depends on the setting or the history: package holds are put back first.
+
+`riot-agent doctor` (apt hosts) shows four states: the file is valid and its value; the file is missing and 12 applies; the file is faulty and 6 applies; or the file cannot be read by this account (run doctor as root).
+
+**Hold time.** The hold and unhold commands get a 10 s termination grace (they shared the package-run grace before), so within the 2 min cleanup budget a slow host has 1 min 45 s of work time.
 
 ## Validation gate and remaining operational risks
 
