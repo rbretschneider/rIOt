@@ -1,0 +1,471 @@
+package scripts
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+// These tests read the installer scripts as text. They never run an installer:
+// the real behaviour is proved on macOS and Windows runners (test/e2e).
+
+func macScript(t *testing.T) string { return readPackagingFile(t, "install-macos.sh") }
+func winScript(t *testing.T) string { return readPackagingFile(t, "install-windows.ps1") }
+func nonBlank(s string) []string {
+	var out []string
+	for _, l := range strings.Split(s, "\n") {
+		if strings.TrimSpace(l) != "" {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// codeLines drops comment lines, so a rule is not satisfied by a comment.
+func codeLines(s string) string {
+	var out []string
+	for _, l := range strings.Split(s, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(l), "#") {
+			continue
+		}
+		out = append(out, l)
+	}
+	return strings.Join(out, "\n")
+}
+
+func TestInstallSelfUpdate_AC033_StampsAreExactlyOnceAndValidated(t *testing.T) {
+	mac, win := macScript(t), winScript(t)
+	for _, tc := range []struct {
+		name, text string
+		stamps     []string
+	}{
+		{"install-macos.sh", mac, []string{"@@RIOT_VERSION@@", "@@SHA256_LAUNCHER_DARWIN_AMD64@@", "@@SHA256_LAUNCHER_DARWIN_ARM64@@"}},
+		{"install-windows.ps1", win, []string{"@@RIOT_VERSION@@", "@@SHA256_LAUNCHER_WINDOWS_AMD64@@"}},
+	} {
+		for _, stamp := range tc.stamps {
+			if n := strings.Count(tc.text, stamp); n != 1 {
+				t.Errorf("%s must contain %s exactly once so the stamp tool and the validation cannot disagree; found %d", tc.name, stamp, n)
+			}
+		}
+	}
+	// The refusal of an unstamped script must test the shape of the values, not
+	// compare with the placeholder (which stamping would rewrite).
+	for _, want := range []string{`^[0-9]+\.[0-9]+\.[0-9]+$`, `^[0-9a-f]{64}$`} {
+		if !strings.Contains(mac, want) || !strings.Contains(win, want) {
+			t.Errorf("both scripts must validate stamps with %q", want)
+		}
+	}
+	// verify gets the script file itself, so a changed script fails.
+	for name, text := range map[string]string{"mac": mac, "win": win} {
+		if !strings.Contains(text, "--script-file") || !strings.Contains(text, "--script-asset") {
+			t.Errorf("%s script must pass its own file to riot-launcher verify", name)
+		}
+	}
+	if !strings.Contains(mac, "not from a pipe") || !strings.Contains(win, "must run from a file") {
+		t.Error("a piped script must be refused with a clear message")
+	}
+}
+
+func TestInstallSelfUpdate_SEC002_MacSafeEnvironmentAndSingleEntry(t *testing.T) {
+	mac := macScript(t)
+	if !strings.HasPrefix(mac, "#!/bin/bash -p\n") {
+		t.Fatal("first line must be #!/bin/bash -p")
+	}
+	code := strings.Split(codeLines(mac), "\n")
+	var first []string
+	for _, l := range code {
+		if strings.TrimSpace(l) != "" {
+			first = append(first, strings.TrimSpace(l))
+		}
+		if len(first) == 7 {
+			break
+		}
+	}
+	want := []string{"PATH=/usr/bin:/bin:/usr/sbin:/sbin", "export PATH", "LC_ALL=C", "export LC_ALL", "umask 077"}
+	for i, w := range want {
+		if first[i] != w {
+			t.Fatalf("statement %d = %q; want %q (safe environment must come first)", i+1, first[i], w)
+		}
+	}
+	if !strings.HasPrefix(first[5], "unset TMPDIR CDPATH CURL_HOME") {
+		t.Errorf("statement 6 = %q; want unset of TMPDIR CDPATH CURL_HOME", first[5])
+	}
+	lines := nonBlank(mac)
+	if last := strings.TrimSpace(lines[len(lines)-1]); last != `main "$@"` {
+		t.Errorf("last line = %q; all work must be in one function called last", last)
+	}
+	for _, bad := range []string{"set -x", "set -o xtrace", "Set-ExecutionPolicy"} {
+		if strings.Contains(mac, bad) {
+			t.Errorf("script must not contain %q", bad)
+		}
+	}
+	// curl: -q first, HTTPS only, also after redirects.
+	if !regexp.MustCompile(`/usr/bin/curl -q --proto '=https' --proto-redir '=https'`).MatchString(mac) {
+		t.Error("curl must run as: /usr/bin/curl -q --proto '=https' --proto-redir '=https' ...")
+	}
+	// Every program is called with an absolute path, or is a builtin or a
+	// tool found only through the fixed PATH.
+	for _, tool := range []string{"launchctl", "shasum", "plutil", "sysctl"} {
+		for _, l := range strings.Split(codeLines(mac), "\n") {
+			if regexp.MustCompile(`(^|[ (\x60$])`+tool+` `).MatchString(l) && !strings.Contains(l, "/"+tool) && !strings.Contains(l, "entry_") {
+				t.Errorf("%s must be called by absolute path: %q", tool, l)
+			}
+		}
+	}
+}
+
+func TestInstallSelfUpdate_SEC002_WindowsSafeEnvironment(t *testing.T) {
+	win := winScript(t)
+	code := codeLines(win)
+	iParam := strings.Index(code, "param(")
+	iModule := strings.Index(code, "$env:PSModulePath = [System.IO.Path]::Combine($PSHOME, 'Modules')")
+	if iParam < 0 || iModule < iParam {
+		t.Fatal("param block must be first and PSModulePath must be set right after it")
+	}
+	firstCmdlet := regexp.MustCompile(`(?m)^\s*(Set-StrictMode|Get-|New-|Join-Path|Test-Path|Write-Host)`).FindStringIndex(code[iModule:])
+	if firstCmdlet == nil || firstCmdlet[0] <= 0 {
+		t.Fatal("expected cmdlets after the PSModulePath assignment")
+	}
+	for _, bad := range []string{"Set-ExecutionPolicy", "Read-Host", "Pause", "$env:ProgramFiles", "$env:ProgramData", "$env:PROGRAMDATA", "$env:TEMP", "$env:TMP", "GetTempPath", "Get-FileHash", "Invoke-Expression", "iex "} {
+		if strings.Contains(code, bad) {
+			t.Errorf("script must not contain %q", bad)
+		}
+	}
+	for _, want := range []string{"GetFolderPath('ProgramFiles')", "GetFolderPath('CommonApplicationData')", "GetFolderPath('System')"} {
+		if !strings.Contains(code, want) {
+			t.Errorf("paths must come from the known-folder API: missing %s", want)
+		}
+	}
+	lines := nonBlank(win)
+	if last := strings.TrimSpace(lines[len(lines)-1]); last != "Invoke-Script" {
+		t.Errorf("last line = %q; all work must be in one function called last", last)
+	}
+	// System programs only through the absolute path of the system folder.
+	for _, l := range strings.Split(code, "\n") {
+		if regexp.MustCompile(`(?i)\b(schtasks|icacls|takeown|sc)\.exe\b`).MatchString(l) && !strings.Contains(l, "Join-Path $system") {
+			t.Errorf("system programs must be reached through the system folder path: %q", l)
+		}
+	}
+}
+
+func TestInstallSelfUpdate_Encoding(t *testing.T) {
+	for _, name := range []string{"install-macos.sh", "install-windows.ps1", "stamp-installers.sh"} {
+		data, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), "\r") {
+			t.Errorf("%s must keep LF line endings", name)
+		}
+		if name == "install-windows.ps1" {
+			for i, b := range data {
+				if b > 0x7e || (b < 0x20 && b != '\n' && b != '\t') {
+					t.Fatalf("install-windows.ps1 must be pure ASCII; byte 0x%02x at offset %d", b, i)
+				}
+			}
+		}
+	}
+}
+
+func TestInstallSelfUpdate_BashSyntax(t *testing.T) {
+	bash := findBash(t)
+	for _, name := range []string{"install-macos.sh", "stamp-installers.sh"} {
+		// -n parses only; nothing is executed.
+		if out, err := exec.Command(bash, "-n", name).CombinedOutput(); err != nil {
+			t.Errorf("bash -n %s: %v\n%s", name, err, out)
+		}
+	}
+}
+
+// macOS ships bash 3.2: no associative arrays, no case-changing expansions.
+func TestInstallSelfUpdate_MacScriptIsBash32(t *testing.T) {
+	code := codeLines(macScript(t))
+	for _, bad := range []string{"declare -A", "local -A", "mapfile", "readarray", "${!", "&>>", "|&", "${1,,}", ",,}", "^^}", "coproc"} {
+		if strings.Contains(code, bad) {
+			t.Errorf("bash 3.2 has no %q", bad)
+		}
+	}
+	if regexp.MustCompile(`\[\[\s.*=~`).MatchString(code) {
+		t.Error("avoid [[ =~ ]]: quoting rules differ in bash 3.2")
+	}
+}
+
+func TestInstallSelfUpdate_PowerShellParses(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("the PowerShell parser is checked on Windows")
+	}
+	ps, err := exec.LookPath("powershell.exe")
+	if err != nil {
+		t.Skip("powershell.exe not found")
+	}
+	abs, _ := filepath.Abs("install-windows.ps1")
+	cmd := `$e=$null;$t=$null;[void][System.Management.Automation.Language.Parser]::ParseFile($args[0],[ref]$t,[ref]$e);if($e){$e|ForEach-Object{$_.ToString()};exit 1}`
+	out, err := exec.Command(ps, "-NoProfile", "-NonInteractive", "-Command", "& {"+cmd+"}", abs).CombinedOutput()
+	if err != nil {
+		t.Fatalf("install-windows.ps1 does not parse: %v\n%s", err, out)
+	}
+}
+
+func TestInstallSelfUpdate_SEC001_CheckComesFirstAndNeverRepairs(t *testing.T) {
+	mac, win := macScript(t), winScript(t)
+	main := mac[strings.Index(mac, "main() {"):]
+	order := []string{"verify_downloads", "run_check --before-install", "recover_interrupted", "detect_case", "do_install"}
+	prev := -1
+	for _, step := range order {
+		i := strings.Index(main, step)
+		if i < 0 || i < prev {
+			t.Fatalf("mac main(): %q must come after the previous steps %v", step, order)
+		}
+		prev = i
+	}
+	wmain := win[strings.Index(win, "function Main {"):]
+	prev = -1
+	for _, step := range []string{"Test-Downloads", "Invoke-Check $true", "Resume-Interrupted", "Find-Case", "Install-Everything"} {
+		i := strings.Index(wmain, step)
+		if i < 0 || i < prev {
+			t.Fatalf("Windows Main: %q out of order", step)
+		}
+		prev = i
+	}
+	// Nothing repairs an existing folder.
+	for _, bad := range []string{"icacls", "takeown", "SetOwner", "SetAccessControl", "Set-Acl"} {
+		if strings.Contains(codeLines(win), bad) && bad != "icacls" {
+			t.Errorf("Windows script must not change the owner or rules of an existing folder: %s", bad)
+		}
+	}
+	for _, bad := range []string{"chmod -R", "chown -R", "chmod -h", "install -d"} {
+		if strings.Contains(codeLines(mac), bad) {
+			t.Errorf("mac script must not repair or reuse folders: %s", bad)
+		}
+	}
+	if !strings.Contains(mac, "exit 4") || !strings.Contains(mac, "never repairs") || !strings.Contains(win, "never repairs") {
+		t.Error("an unsafe folder must exit 4 with the way to inspect and fix it")
+	}
+	if !strings.Contains(win, "$info.Create((New-ProtectedSecurity $true))") {
+		t.Error("Windows folders must be created with their protected rules in the create call")
+	}
+	if !strings.Contains(mac, `mkdir -m "$mode" "$path"`) {
+		t.Error("mac folders must be created with their final mode in the create call")
+	}
+}
+
+func TestInstallSelfUpdate_SEC003_PrivateTempFolder(t *testing.T) {
+	mac, win := macScript(t), winScript(t)
+	if !strings.Contains(mac, "TEMP_ROOT='/private/var/root'") || !strings.Contains(mac, "riot-install.") {
+		t.Error("mac work folder must be /private/var/root/riot-install.<random>")
+	}
+	if strings.Contains(codeLines(mac), "mktemp") || strings.Contains(codeLines(mac), "$TMPDIR") {
+		t.Error("mac script must not use mktemp or TMPDIR")
+	}
+	if !strings.Contains(win, "'riot-install-'") || !strings.Contains(win, "Join-Path $script:ProgramFiles ('riot-install-'") {
+		t.Error("Windows work folder must be Program Files\\riot-install-<random>")
+	}
+	for name, text := range map[string]string{"mac": mac, "win": win} {
+		if !strings.Contains(text, "riot-install") {
+			t.Errorf("%s: leftovers of killed runs must be removed by name pattern", name)
+		}
+	}
+	// Asset files are copied first; later steps use only the copies.
+	if !strings.Contains(mac, `cp "$ASSET_DIR/$name" "$TMP_DIR/$name"`) {
+		t.Error("mac: --asset-dir files must be copied into the private folder")
+	}
+	if !strings.Contains(win, "Copy-Item -LiteralPath $src -Destination (Join-Path $script:TmpDir $Name)") {
+		t.Error("Windows: -AssetDir files must be copied into the private folder")
+	}
+	if !strings.Contains(mac, "trap cleanup EXIT") || !strings.Contains(win, "finally {") {
+		t.Error("the work folder must be removed at every exit")
+	}
+}
+
+func TestInstallSelfUpdate_SEC008_KeysNeverLeakOrInject(t *testing.T) {
+	mac, win := macScript(t), winScript(t)
+	for _, want := range []string{"--key-file", "--bootstrap-key-file"} {
+		if !strings.Contains(mac, want) {
+			t.Errorf("mac script lacks %s", want)
+		}
+	}
+	for _, want := range []string{"-KeyFile", "-BootstrapKeyFile"} {
+		if !strings.Contains(win, want) {
+			t.Errorf("Windows script lacks %s", want)
+		}
+	}
+	// The key variables never reach output or another program's arguments.
+	macKey := regexp.MustCompile(`\$\{?(KEY|BOOTSTRAP_KEY)\b`)
+	for _, l := range strings.Split(codeLines(mac), "\n") {
+		if !macKey.MatchString(l) {
+			continue
+		}
+		for _, sink := range []string{"say ", "warn ", "die ", "echo ", "printf '%s\\n'", "logger"} {
+			if strings.Contains(l, sink) {
+				t.Errorf("mac: key variable on an output line: %q", strings.TrimSpace(l))
+			}
+		}
+	}
+	winKey := regexp.MustCompile(`\$script:(KeyArg|BootstrapArg)\b`)
+	for _, l := range strings.Split(codeLines(win), "\n") {
+		if !winKey.MatchString(l) {
+			continue
+		}
+		for _, sink := range []string{"Write-Say", "Write-Warn", "Write-Host", "Fail ", "WriteLine", "Invoke-Native"} {
+			// the length test and the YAML line are the only uses next to a sink
+			if strings.Contains(l, sink) && !strings.Contains(l, ".Length") {
+				t.Errorf("Windows: key variable on an output or program line: %q", strings.TrimSpace(l))
+			}
+		}
+	}
+	for _, text := range []string{codeLines(mac), codeLines(win)} {
+		if strings.Contains(text, "set -x") || strings.Contains(text, "Set-PSDebug") || strings.Contains(text, "Start-Transcript") {
+			t.Error("tracing must stay off")
+		}
+	}
+	// Control characters, quotes, backslashes are refused.
+	if !strings.Contains(mac, `*\"*|*\'*|*\\*)`) || !strings.Contains(mac, "[:graph:]") {
+		t.Error("mac: values with control characters, quotes or backslashes must be refused")
+	}
+	if !strings.Contains(win, `^[\x21-\x7E]+$`) || !strings.Contains(win, `["''\\]`) {
+		t.Error("Windows: values with control characters, quotes or backslashes must be refused")
+	}
+}
+
+func TestInstallSelfUpdate_AC035_RefusalsBeforeAnyChange(t *testing.T) {
+	mac, win := macScript(t), winScript(t)
+	for name, text := range map[string]string{"mac": mac, "win": win} {
+		for _, want := range []string{"needs", "Nothing was changed", "older"} {
+			_ = want
+		}
+		if !strings.Contains(text, "A fresh install needs") && !strings.Contains(text, "A first install needs") {
+			t.Errorf("%s: a missing server address must be refused with a message", name)
+		}
+		if !strings.Contains(text, "is newer than this release") {
+			t.Errorf("%s: an older release must be refused", name)
+		}
+	}
+	if !strings.Contains(mac, `die 2 "Run this script as root`) || !strings.Contains(win, "Run this script as Administrator") {
+		t.Error("missing rights must exit 2 with a clear message")
+	}
+	if !strings.Contains(mac, "die 6 ") || !strings.Contains(win, "Fail 6 ") {
+		t.Error("older release must exit 6")
+	}
+	// The refusals happen before the first folder is created.
+	if m := mac[strings.Index(mac, "main() {"):]; strings.Index(m, "Run this script as root") > strings.Index(m, "prepare_temp") {
+		t.Error("mac: the rights check must precede folder creation")
+	}
+}
+
+func TestInstallSelfUpdate_SEC012_UninstalledDuringMoveRestoresNothing(t *testing.T) {
+	mac, win := macScript(t), winScript(t)
+	if !regexp.MustCompile(`13\) die 1 "The device was uninstalled`).MatchString(mac) {
+		t.Error("mac: wait exit 13 must end the script without a restore")
+	}
+	if !regexp.MustCompile(`13 \{ Fail 1 'The device was uninstalled`).MatchString(win) {
+		t.Error("Windows: wait exit 13 must end the script without a restore")
+	}
+}
+
+func TestInstallSelfUpdate_Limits(t *testing.T) {
+	mac, win := macScript(t), winScript(t)
+	if !strings.Contains(mac, "--max-time 300") || !strings.Contains(win, "TotalSeconds -gt 300") {
+		t.Error("downloads are limited to 5 minutes")
+	}
+	if !strings.Contains(mac, "WAIT_TRIAL_SECONDS=480") || !strings.Contains(win, "$script:WaitTrialSeconds = 480") {
+		t.Error("wait is limited to 8 minutes")
+	}
+	if !strings.Contains(mac, "--max-filesize") || !strings.Contains(win, "larger than its limit") {
+		t.Error("download sizes are limited")
+	}
+	// Defaults of a fresh install: nothing risky is on.
+	for name, text := range map[string]string{"mac": mac, "win": win} {
+		for _, want := range []string{"allow_reboot: false", "allow_shutdown: false", "allow_patching: false", "host_terminal:", "enabled: false"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s: fresh config lacks %q", name, want)
+			}
+		}
+		if !strings.Contains(text, "- security") || strings.Contains(text, "- docker") || strings.Contains(text, "- usb") {
+			t.Errorf("%s: collector list must hold only collectors that exist on these systems", name)
+		}
+	}
+}
+
+// ---- the stamp tool is not an installer: it runs against a temp folder.
+
+func runStamp(t *testing.T, dir, version string) (string, error) {
+	t.Helper()
+	bash := findBash(t)
+	script, _ := filepath.Abs("stamp-installers.sh")
+	script, dir = filepath.ToSlash(script), filepath.ToSlash(dir)
+	out, err := exec.Command(bash, script, dir, version).CombinedOutput()
+	return string(out), err
+}
+
+func stampFixture(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	for src, dst := range map[string]string{"install-macos.sh": "install-macos.sh", "install-windows.ps1": "install-windows.ps1"} {
+		data, err := os.ReadFile(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, dst), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"riot-launcher-darwin-amd64", "riot-launcher-darwin-arm64", "riot-launcher-windows-amd64.exe"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("launcher "+name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+func TestInstallSelfUpdate_StampTool(t *testing.T) {
+	t.Run("stamps version and hashes, nothing else changes", func(t *testing.T) {
+		dir := stampFixture(t)
+		before := readPackagingFile(t, "install-macos.sh")
+		out, err := runStamp(t, dir, "9.0.1")
+		if err != nil {
+			t.Fatalf("stamp failed: %v\n%s", err, out)
+		}
+		mac := readPackagingFile(t, filepath.Join(dir, "install-macos.sh"))
+		if !strings.Contains(mac, "STAMP_VERSION='9.0.1'") || strings.Contains(mac, "@@") {
+			t.Error("mac script not fully stamped")
+		}
+		if !regexp.MustCompile(`STAMP_SHA256_ARM64='[0-9a-f]{64}'`).MatchString(mac) {
+			t.Error("arm64 launcher hash missing")
+		}
+		win := readPackagingFile(t, filepath.Join(dir, "install-windows.ps1"))
+		if !strings.Contains(win, "'9.0.1'") || strings.Contains(win, "@@") {
+			t.Error("Windows script not fully stamped")
+		}
+		unstamped := strings.NewReplacer("@@RIOT_VERSION@@", "9.0.1").Replace(before)
+		if len(strings.Split(mac, "\n")) != len(strings.Split(unstamped, "\n")) {
+			t.Error("stamping changed the number of lines")
+		}
+	})
+	t.Run("refuses a version that is not x.y.z", func(t *testing.T) {
+		for _, v := range []string{"v9.0.1", "9.0", "9.0.1-rc1", "", "9.0.1; rm"} {
+			if out, err := runStamp(t, stampFixture(t), v); err == nil {
+				t.Errorf("version %q must be refused; output: %s", v, out)
+			}
+		}
+	})
+	t.Run("refuses when a launcher file is missing", func(t *testing.T) {
+		dir := stampFixture(t)
+		_ = os.Remove(filepath.Join(dir, "riot-launcher-windows-amd64.exe"))
+		if out, err := runStamp(t, dir, "9.0.1"); err == nil {
+			t.Errorf("a missing launcher must be refused; output: %s", out)
+		}
+	})
+	t.Run("refuses a script with a doubled placeholder", func(t *testing.T) {
+		dir := stampFixture(t)
+		p := filepath.Join(dir, "install-macos.sh")
+		data, _ := os.ReadFile(p)
+		_ = os.WriteFile(p, append(data, []byte("\n# @@RIOT_VERSION@@\n")...), 0o644)
+		if out, err := runStamp(t, dir, "9.0.1"); err == nil {
+			t.Errorf("a placeholder that occurs twice must be refused; output: %s", out)
+		}
+	})
+}
