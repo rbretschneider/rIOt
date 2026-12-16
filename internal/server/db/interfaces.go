@@ -59,6 +59,46 @@ type TelemetryRepository interface {
 	// from the latest telemetry snapshots. Uses JSONB projection to avoid decoding
 	// full blobs (AD-011).
 	GetFleetContainerLeaderboard(ctx context.Context) ([]FleetContainerProjection, error)
+	// GetFleetUpdateInputs returns, per device, what the fleet updates answer is
+	// built from: the device row, the newest stored updates section and the
+	// outdated containers of the newest Docker section. deviceID "" means every
+	// device. One index lookup per device and section; only the allowlisted
+	// fields of those two sections leave the database (PATCH-DASH-001 AD-009).
+	GetFleetUpdateInputs(ctx context.Context, deviceID string) ([]FleetUpdateInput, error)
+}
+
+// FleetUpdateInput is the data of one device behind GET /api/v1/fleet/updates.
+type FleetUpdateInput struct {
+	DeviceID     string
+	Hostname     string
+	Status       string
+	OSFamily     string
+	OSName       string
+	AgentVersion string
+	AutoPatch    bool
+	// UpdatesAt is the time of the snapshot that Updates came from. Both are nil
+	// when none of the device's newest snapshots carries an updates section.
+	UpdatesAt *time.Time
+	Updates   *models.UpdateInfo
+	// Containers is empty when no snapshot carries a Docker section.
+	Containers FleetUpdateContainers
+}
+
+// FleetUpdateContainers is the container part of a FleetUpdateInput.
+type FleetUpdateContainers struct {
+	// Outdated are the containers with status update_available, at most 200.
+	Outdated []FleetUpdateContainer
+	// OutdatedTotal counts all of them.
+	OutdatedTotal int
+	// Unchecked counts running containers whose status is check_failed or empty.
+	Unchecked int
+}
+
+// FleetUpdateContainer is one outdated container, cut in SQL.
+type FleetUpdateContainer struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Image string `json:"image"`
 }
 
 // FleetContainerProjection holds the per-device container data returned by the
@@ -181,6 +221,12 @@ type CommandRepository interface {
 	// after since that counts for the automatic-patch cooldown. Runs of the new
 	// modes that were cancelled, expired, refused or did nothing do not count.
 	OSUpdateCooldownActive(ctx context.Context, deviceID string, since time.Time) (bool, error)
+	// RecentUpdateCommands returns, per device, the two facts the fleet updates
+	// answer needs: the newest finished os_update that counts for "Repair package
+	// state", and the newest Check now created after checkSince that ran or may
+	// run. Devices with neither are absent. One lookup per device and fact; no
+	// output or result text is read (PATCH-DASH-001 AD-009).
+	RecentUpdateCommands(ctx context.Context, checkSince time.Time) (map[string]UpdateCommandFacts, error)
 	// ClaimQueued atomically moves up to limit queued, unexpired commands of the
 	// device to dispatched (heartbeat delivery), ordered by created_at.
 	ClaimQueued(ctx context.Context, deviceID string, now time.Time, limit int) ([]models.Command, error)
@@ -194,6 +240,24 @@ type CommandRepository interface {
 	ListOverdue(ctx context.Context, deviceID string, now time.Time, limit int) ([]models.Command, error)
 	SaveCommandOutput(ctx context.Context, output *models.CommandOutput) error
 	GetCommandOutput(ctx context.Context, commandID string) ([]models.CommandOutput, error)
+}
+
+// UpdateCommandFacts is what RecentUpdateCommands finds for one device.
+type UpdateCommandFacts struct {
+	// Run is the newest finished os_update that counts for "Repair package
+	// state": refused runs of the new modes are skipped, except the one refused
+	// because the package state is broken. nil when there is none.
+	Run *UpdateRunFact
+	// CheckAt is the creation time of the newest Check now inside the window
+	// that was not refused, cancelled or expired. nil when there is none.
+	CheckAt *time.Time
+}
+
+// UpdateRunFact is the part of an os_update command that the answer reads.
+type UpdateRunFact struct {
+	Mode   string
+	Status string
+	Step   string
 }
 
 // SelfUpdateRepository is the persistence of agent self-update records
