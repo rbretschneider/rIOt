@@ -108,11 +108,12 @@ func (e *Engine) preflight(p launchproto.Pending) (sum string, err error) {
 			return "", r
 		}
 	}
-	if err := e.hit("preflight-before-incoming"); err != nil {
-		return "", err
-	}
 	_ = os.Remove(l.IncomingPath)
-	if werr := writeExclusive(l.IncomingPath, agent, 0o755); werr != nil {
+	werr := e.hit("write-incoming") // a test fault stands for the write error
+	if werr == nil {
+		werr = writeExclusive(l.IncomingPath, agent, 0o755)
+	}
+	if werr != nil {
 		os.Remove(l.IncomingPath)
 		if isCrash(werr) {
 			return "", werr

@@ -370,6 +370,21 @@ func (e *Engine) accept(now time.Time, p launchproto.Pending) error {
 		return err
 	}
 	l := e.cfg.Layout
+	if hashOrEmpty(l.AgentPath) == sum {
+		// The installed agent already is this file (the move at the same version):
+		// there is nothing to swap and nothing to try.
+		_ = os.Remove(l.IncomingPath)
+		e.st.Last = &launchproto.LastResult{ID: p.ID, Origin: p.Origin, State: launchproto.ResultInstalled, SHA256: sum,
+			TargetVersion: p.TargetVersion, RunningVersion: p.TargetVersion, At: laterOf(now, p.RequestedAt).UTC()}
+		if err := e.saveBestEffort(); err != nil {
+			return err
+		}
+		if err := e.writeStatus(launchproto.ResultInstalled, sum, "", p.RequestedAt); err != nil && isCrash(err) {
+			return err
+		}
+		e.cleanup()
+		return nil
+	}
 	e.st.State = launchproto.StateReady
 	e.st.Update = &launchproto.UpdateState{
 		ID: p.ID, Origin: p.Origin, TargetVersion: p.TargetVersion, FromVersion: p.FromVersion,

@@ -57,7 +57,10 @@ func (e *Engine) swap(now time.Time) error {
 	}
 	// 7: keep the current agent as the one previous version.
 	if u.ShaOld != "" {
-		err := copyAtomic(l.AgentPath, l.PreviousPath, 0o755, e.renameRetry)
+		err := e.hit("copy-previous") // a test fault stands for the copy error
+		if err == nil {
+			err = copyAtomic(l.AgentPath, l.PreviousPath, 0o755, e.renameRetry)
+		}
 		if err == nil {
 			err = e.hit("swap-previous-copied")
 		}
