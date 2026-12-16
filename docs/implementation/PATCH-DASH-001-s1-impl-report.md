@@ -141,3 +141,13 @@ Commits, in order (none rewritten): `abf158c` (the two reports, as they came), `
 - The simulation runs one step size (10 minutes, 7 hours) instead of also trying 3 minutes: a second size would have cost another 100 real starts on a slow disk.
 - `TestRunLimit_PD_AC065_FarClockNeverStopsPatching`: with an attempt every 10 minutes no attempt is refused at all, because the rotation deletes the seeded records that are far ahead as soon as the first admitted runs fill a class, before the clock reaches them. The longest gap is the step itself. The test therefore proves the ADD's bound but not that a block was ever entered; `ClockBackKeepsTheLimit` is the test that enters a block.
 - Scratch files of this round are in a subdirectory (`.../scratchpad/s1b`); the earlier scratch files of this task are in the parent directory.
+
+## Round 3 (last short round)
+
+- S1-08: `docs/ops/os-maintenance.md` now names the two exceptions to "cannot happen" and "within the hour": very large records, and a clock that went back (then less than a day). README and CHANGELOG did not carry the claim.
+- S1-09: `Store.checkUpdateFile` reads `update.json` once more when the opened file has link count 0 (`readSafeAtHook`, seam `Store.afterOpenUpdate`); any other fault refuses as before. Test `TestRotate_PD_AC066_UpdateFileReplacedWhileReadGetsOneMoreTry`: replaced once passes (2 opens), twice refuses (exactly 2 opens), another fault refuses at once (1 open), `Begin` takes the same path.
+- S1-10: the full-disk test skips without `/.dockerenv`, fails before writing unless `RIOT_SMALL_FS` is a tmpfs of at most 1 MiB, and removes its filler with `t.Cleanup`. Passes with `--tmpfs /small:size=96k`.
+- S1-07: rule unchanged; the sentence in the ops guide and in the `ClassifyRecord` and test comments now names the exception (a root package script on a host whose apt prints no summary line).
+- QA tests adopted: `TestRunLimit_PD_AC065_ClockBlockIsEnteredAndEnds` (`cmd/riot-maintenance/main_block_linux_test.go`; both blocks entered, longest gaps 1h1m and 1h17m) and `TestRotate_PD_AC066_ListingBoundsAreTheNumbersOfTheADD` (`internal/maintenance/listing_bounds_test.go`). The 4 h 40 min assertion is removed from the 28-dense-records simulation, which now asserts only that patching is admitted.
+- Hold test lower edge is 12 s (the old 10 s split still fails it).
+- Run: Windows `go test -count=1 ./...` ok; `-race` root and uid 1000, `internal/maintenance` and `cmd/riot-maintenance` ok; vet amd64, arm64, arm clean; CI rollback step on bookworm: hold test PASS (15.0 s), rollback PASS (28 records, 10,455,978 bytes, then 29/30/31).

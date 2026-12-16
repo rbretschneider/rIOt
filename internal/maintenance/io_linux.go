@@ -129,12 +129,30 @@ func readSafeMode(path string, max int64, uid, agentUID int, maxMode uint32) ([]
 // following a link. The file must be owned by uid, have one link and a mode
 // within maxMode, and be at most max bytes.
 func readSafeAt(dir *os.File, name string, max int64, uid int, maxMode uint32) ([]byte, error) {
+	return readSafeAtHook(dir, name, max, uid, maxMode, nil)
+}
+
+// errReplacedWhileRead is returned when the opened file has no link left: it was
+// replaced (renamed over) between the open and the check.
+var errReplacedWhileRead = errors.New("unsafe regular file ownership, mode or links: the file was replaced while it was read")
+
+// readSafeAtHook is readSafeAt with a seam: afterOpen, if not nil, runs between
+// opening the file and checking it. Tests use it to replace the file at exactly
+// that moment, without relying on timing.
+func readSafeAtHook(dir *os.File, name string, max int64, uid int, maxMode uint32, afterOpen func()) ([]byte, error) {
 	fd, err := unix.Openat(int(dir.Fd()), name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
 	f := os.NewFile(uintptr(fd), name)
 	defer f.Close()
+	if afterOpen != nil {
+		afterOpen()
+	}
+	var st0 unix.Stat_t
+	if err = unix.Fstat(fd, &st0); err == nil && st0.Nlink == 0 {
+		return nil, errReplacedWhileRead
+	}
 	if err = validateFile(f, uid, maxMode); err != nil {
 		return nil, err
 	}
@@ -336,6 +354,9 @@ type Store struct {
 	// journal writes one line to the system journal. Rotation writes a line
 	// before it deletes a record, and keeps the record if the line fails.
 	journal func(string) error
+	// afterOpenUpdate is a test seam: it runs between opening update.json and
+	// checking it (S1-09).
+	afterOpenUpdate func()
 }
 
 func OpenStore() (*Store, error) {

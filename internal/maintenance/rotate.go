@@ -115,7 +115,11 @@ func CountRuns(starts []time.Time, now time.Time) int {
 //     "N not fully installed or removed." (S1-04).
 //
 // Text in the output can only add lines, and every rule gets stricter with more
-// lines, so text can move a record to class Patch and never to class Quiet.
+// lines, so text can move a record to class Patch and not to class Quiet. One
+// exception remains: on a host whose apt prints no summary line (quiet "2" or
+// newer), a package script that already runs as root can print the zero summary
+// line itself and make its own run quiet (S1-07). The class is a record-keeping
+// rule, not a barrier against root.
 //
 // A repair that configured or installed anything is therefore class Patch and
 // cannot be pushed out by quiet runs (SEC-023).

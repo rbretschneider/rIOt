@@ -433,7 +433,9 @@ func TestRunWindow_PD_AC065_BothSidesOfTheClock(t *testing.T) {
 
 // TestClassify_PD_AC066_EverySummaryLineCounts is S1-04: every apt summary line of
 // the whole output counts, the whole line is compared, and [upgrade] may appear
-// only once. Text in the output can only move a record towards class Patch.
+// only once. Text in the output can only move a record towards class Patch,
+// except for a root package script that prints the zero summary line itself on a
+// host whose apt prints none (S1-07).
 func TestClassify_PD_AC066_EverySummaryLineCounts(t *testing.T) {
 	const zero = "0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n"
 	const nine = "9 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n"

@@ -64,12 +64,11 @@ func TestRunLimit_PD_AC065_FarClockNeverStopsPatching(t *testing.T) {
 		}
 	})
 	for _, step := range []time.Duration{10 * time.Minute} {
-		t.Run(fmt.Sprintf("[AC-065] 28 dense records, clock 5 hours back, an attempt every %v: no long gap between admitted runs", step), func(t *testing.T) {
+		t.Run(fmt.Sprintf("[AC-065] 28 dense records, clock 5 hours back, an attempt every %v: patching keeps being admitted", step), func(t *testing.T) {
 			g := newStartRig(t)
 			g.runner.alternate = true
 			g.seedRunsAt(g.clock().Add(-27*time.Minute), 28, time.Minute)
 			jump := g.clock().Add(-5 * time.Hour)
-			lastAdmitted, longest := jump, time.Duration(0)
 			admitted, refused := 0, 0
 			end := jump.Add(7 * time.Hour)
 			for at := jump; at.Before(end); at = at.Add(step) {
@@ -77,10 +76,6 @@ func TestRunLimit_PD_AC065_FarClockNeverStopsPatching(t *testing.T) {
 				err := g.start()
 				switch {
 				case err == nil:
-					if gap := at.Sub(lastAdmitted); gap > longest {
-						longest = gap
-					}
-					lastAdmitted = at
 					admitted++
 				case errors.Is(err, maintenance.ErrRunLimit) || errors.Is(err, maintenance.ErrHistoryFull):
 					refused++
@@ -88,15 +83,13 @@ func TestRunLimit_PD_AC065_FarClockNeverStopsPatching(t *testing.T) {
 					t.Fatalf("attempt %v after the jump: %v", at.Sub(jump), err)
 				}
 			}
-			if gap := end.Sub(lastAdmitted); gap > longest {
-				longest = gap
-			}
-			t.Logf("%d attempts admitted, %d refused, longest gap between admitted runs %v", admitted, refused, longest)
+			// This run never enters a block (rotation deletes the far-ahead seeded
+			// records first), so it proves only that patching is admitted and that
+			// no unexpected error appears. The block bound is covered by
+			// TestRunLimit_PD_AC065_ClockBlockIsEnteredAndEnds.
+			t.Logf("%d attempts admitted, %d refused", admitted, refused)
 			if admitted == 0 {
 				t.Fatal("no run was admitted in 7 hours")
-			}
-			if limit := 4*time.Hour + 40*time.Minute + step; longest > limit {
-				t.Errorf("the longest gap between admitted runs was %v, more than %v", longest, limit)
 			}
 		})
 	}

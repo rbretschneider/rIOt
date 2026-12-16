@@ -54,7 +54,7 @@ while :; do sleep 0.2; done
 		t.Fatalf("[AC-079] unreadable marker %q: %v", data, err)
 	}
 	t.Logf("SIGTERM %.1f s after the start, the call took %v", float64(ms)/1000, took)
-	if ms < 13000 || ms > 17500 {
+	if ms < 12000 || ms > 17500 {
 		t.Errorf("[AC-079] SIGTERM after %.1f s; the short grace (10 s) gives about 15 s of work with 30 s left, the package-run split would give 10 s", float64(ms)/1000)
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -142,12 +143,26 @@ func TestRotate_PD_AC066_FullDiskDuringRotation(t *testing.T) {
 	if root == "" || os.Geteuid() != 0 {
 		t.Skip("needs RIOT_SMALL_FS=<small tmpfs> and root")
 	}
+	// The test fills the file system it is given, so it first proves that this is
+	// a disposable container and a small tmpfs (S1-10).
+	if _, err := os.Stat("/.dockerenv"); err != nil {
+		t.Skip("not a Docker container: the test fills a file system")
+	}
+	var fs syscall.Statfs_t
+	if err := syscall.Statfs(root, &fs); err != nil {
+		t.Fatal(err)
+	}
+	const tmpfsMagic = 0x01021994
+	if fs.Type != tmpfsMagic || uint64(fs.Blocks)*uint64(fs.Bsize) > 1<<20 {
+		t.Fatalf("RIOT_SMALL_FS=%s is not a tmpfs of at most 1 MiB (type %#x, %d bytes); refusing to fill it", root, fs.Type, uint64(fs.Blocks)*uint64(fs.Bsize))
+	}
 	fill := func(t *testing.T, ballast string) {
 		t.Helper()
 		f, err := os.Create(ballast)
 		if err != nil {
 			t.Fatal(err)
 		}
+		t.Cleanup(func() { os.Remove(ballast) })
 		defer f.Close()
 		chunk := make([]byte, 512)
 		for {

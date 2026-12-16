@@ -84,7 +84,7 @@ func (s *Store) readHistory() ([]historyFile, []string, error) {
 		switch {
 		case name == "current.json":
 		case name == "update.json":
-			if _, err := readSafeAt(s.dir, name, 8192, 0, 0640); err != nil {
+			if err := s.checkUpdateFile(name); err != nil {
 				return nil, nil, err
 			}
 		default:
@@ -104,6 +104,18 @@ func (s *Store) readHistory() ([]historyFile, []string, error) {
 		}
 	}
 	return files, temps, nil
+}
+
+// checkUpdateFile reads update.json. riot-agent-apply replaces that file without
+// the lock, so it can be renamed over between the open and the check, which
+// leaves the opened file with no link. That one case gets exactly one more try;
+// every other fault refuses, as before (S1-09).
+func (s *Store) checkUpdateFile(name string) error {
+	_, err := readSafeAtHook(s.dir, name, 8192, 0, 0640, s.afterOpenUpdate)
+	if errors.Is(err, errReplacedWhileRead) {
+		_, err = readSafeAtHook(s.dir, name, 8192, 0, 0640, s.afterOpenUpdate)
+	}
+	return err
 }
 
 // CheckRunLimit refuses a run when limit or more runs started in the last 60
