@@ -138,18 +138,20 @@ func TestSimulation_PD_AC047_DowngradeInFullPlanIsR12(t *testing.T) {
 
 func TestSimulation_PD_AC050_ProofOfRecordedOutput(t *testing.T) {
 	for _, rel := range plainReleases {
+		heldState := recordedState(t, rel, "dpkgquery_held.stdout")
+		cleanState := recordedState(t, rel, "dpkgquery.stdout")
 		t.Run(rel+"/held and kept back", func(t *testing.T) {
 			plan, err := parseFullPlan(recorded(t, rel, "F_held"))
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := plan.Proof("held-e", "all", "amd64"); got != proofKeptBack {
+			if got := plan.proof(heldState, "held-e", "all"); got != proofKeptBack {
 				t.Errorf("[AC-075] held-e = %v, want kept back", got)
 			}
-			if got := plan.Proof("zfs-dkms", "all", "amd64"); got != proofKeptBack {
+			if got := plan.proof(heldState, "zfs-dkms", "all"); got != proofKeptBack {
 				t.Errorf("[AC-075] zfs-dkms = %v, want kept back", got)
 			}
-			if got := plan.Proof("libc6", "amd64", "amd64"); got != proofCurrent {
+			if got := plan.proof(heldState, "libc6", "amd64"); got != proofCurrent {
 				t.Errorf("[AC-075] an unrelated package = %v, want current", got)
 			}
 		})
@@ -158,7 +160,7 @@ func TestSimulation_PD_AC050_ProofOfRecordedOutput(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := plan.Proof("libc6", "amd64", "amd64"); got != proofCurrent {
+			if got := plan.proof(cleanState, "libc6", "amd64"); got != proofCurrent {
 				t.Errorf("[AC-075] with 0 not upgraded, libc6 = %v, want current", got)
 			}
 		})
@@ -173,7 +175,7 @@ func TestSimulation_PD_AC050_ProofOfRecordedOutput(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if got := plan.Proof("libc6", "amd64", "amd64"); got != want {
+				if got := plan.proof(cleanState, "libc6", "amd64"); got != want {
 					t.Errorf("[AC-075][C17] a host setting hid apt's text, proof = %v, want %v", got, want)
 				}
 			})
@@ -190,20 +192,20 @@ func TestSimulation_PD_AC075_ProofTable(t *testing.T) {
 		arch   string
 		want   currencyProof
 	}{
-		{"zero not upgraded", "1 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n" + upgrades, "x", "all", proofCurrent},
-		{"count equals block, not in block", "The following packages have been kept back:\n  k1 k2\n1 upgraded, 0 newly installed, 0 to remove and 2 not upgraded.\n" + upgrades, "x", "all", proofCurrent},
+		{"zero not upgraded", "1 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n" + upgrades, "xx", "all", proofCurrent},
+		{"count equals block, not in block", "The following packages have been kept back:\n  k1 k2\n1 upgraded, 0 newly installed, 0 to remove and 2 not upgraded.\n" + upgrades, "xx", "all", proofCurrent},
 		{"count equals block, in block", "The following packages have been kept back:\n  k1 k2\n1 upgraded, 0 newly installed, 0 to remove and 2 not upgraded.\n" + upgrades, "k2", "all", proofKeptBack},
 		{"foreign architecture in block", "The following packages have been kept back:\n  k1:i386\n1 upgraded, 0 newly installed, 0 to remove and 1 not upgraded.\n" + upgrades, "k1", "i386", proofKeptBack},
 		{"native name does not match the foreign token", "The following packages have been kept back:\n  k1:i386\n1 upgraded, 0 newly installed, 0 to remove and 1 not upgraded.\n" + upgrades, "k1", "amd64", proofCurrent},
-		{"no summary line", upgrades, "x", "all", proofUnknown},
-		{"another wording", "Summary:\n  Upgrading: 1, Installing: 0, Removing: 0, Not Upgrading: 0\n" + upgrades, "x", "all", proofUnknown},
-		{"numbers do not match", "The following packages have been kept back:\n  k1\n1 upgraded, 0 newly installed, 0 to remove and 2 not upgraded.\n" + upgrades, "x", "all", proofUnknown},
-		{"not upgraded but no block", "1 upgraded, 0 newly installed, 0 to remove and 2 not upgraded.\n" + upgrades, "x", "all", proofUnknown},
-		{"an unreadable name in the block", "The following packages have been kept back:\n  k1 Bad/Name\n1 upgraded, 0 newly installed, 0 to remove and 2 not upgraded.\n" + upgrades, "x", "all", proofUnknown},
-		{"a block although zero not upgraded", "The following packages have been kept back:\n  k1\n1 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n" + upgrades, "x", "all", proofUnknown},
-		{"two summary lines", "1 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n1 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n" + upgrades, "x", "all", proofUnknown},
-		{"a name twice in the block", "The following packages have been kept back:\n  k1 k1\n1 upgraded, 0 newly installed, 0 to remove and 2 not upgraded.\n" + upgrades, "x", "all", proofUnknown},
-		{"two blocks", "The following packages have been kept back:\n  k1\nThe following packages have been kept back:\n  k2\n1 upgraded, 0 newly installed, 0 to remove and 2 not upgraded.\n" + upgrades, "x", "all", proofUnknown},
+		{"no summary line", upgrades, "xx", "all", proofUnknown},
+		{"another wording", "Summary:\n  Upgrading: 1, Installing: 0, Removing: 0, Not Upgrading: 0\n" + upgrades, "xx", "all", proofUnknown},
+		{"numbers do not match", "The following packages have been kept back:\n  k1\n1 upgraded, 0 newly installed, 0 to remove and 2 not upgraded.\n" + upgrades, "xx", "all", proofUnknown},
+		{"not upgraded but no block", "1 upgraded, 0 newly installed, 0 to remove and 2 not upgraded.\n" + upgrades, "xx", "all", proofUnknown},
+		{"an unreadable name in the block", "The following packages have been kept back:\n  k1 Bad/Name\n1 upgraded, 0 newly installed, 0 to remove and 2 not upgraded.\n" + upgrades, "xx", "all", proofUnknown},
+		{"a block although zero not upgraded", "The following packages have been kept back:\n  k1\n1 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n" + upgrades, "xx", "all", proofUnknown},
+		{"two summary lines", "1 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n1 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n" + upgrades, "xx", "all", proofUnknown},
+		{"a name twice in the block", "The following packages have been kept back:\n  k1 k1\n1 upgraded, 0 newly installed, 0 to remove and 2 not upgraded.\n" + upgrades, "xx", "all", proofUnknown},
+		{"two blocks", "The following packages have been kept back:\n  k1\nThe following packages have been kept back:\n  k2\n1 upgraded, 0 newly installed, 0 to remove and 2 not upgraded.\n" + upgrades, "xx", "all", proofUnknown},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -211,7 +213,7 @@ func TestSimulation_PD_AC075_ProofTable(t *testing.T) {
 			if err != nil {
 				t.Fatalf("parse: %v", err)
 			}
-			if got := plan.Proof(tc.pkg, tc.arch, "amd64"); got != tc.want {
+			if got := plan.proof(stateForProof(t, plan, tc.pkg, tc.arch), tc.pkg, tc.arch); got != tc.want {
 				t.Errorf("[AC-075] proof of %s:%s = %v, want %v", tc.pkg, tc.arch, got, tc.want)
 			}
 		})
@@ -444,7 +446,7 @@ func FuzzSimulationOutput_PD_AC050(f *testing.F) {
 		// A parsed plan must answer every proof query without panicking, and an
 		// answer of "current" needs a summary that says so.
 		for _, pkg := range []string{"a", "b", "zzz"} {
-			if plan.Proof(pkg, "amd64", "amd64") == proofCurrent && plan.summary == nil {
+			if plan.proof(stateForProof(t, plan, pkg, "amd64"), pkg, "amd64") == proofCurrent && plan.summary == nil {
 				t.Fatalf("[AC-075] proof of current without a summary line")
 			}
 		}
@@ -608,22 +610,25 @@ func TestSelection_PD_AC044_EarlyRefusals(t *testing.T) {
 func TestSelection_PD_AC044_NotUpgradableIsJudgedAgainstF(t *testing.T) {
 	for _, rel := range plainReleases {
 		state := recordedState(t, rel, "dpkgquery.stdout")
-		plan, changes := resolvedF(t, rel, "F_clean", state)
+		plan, changes := resolvedFWithoutRemoval(t, rel, state)
 		in := newTargetInput(plan, changes, state)
 		// zz-user is installed and has no change in F.
 		r := wantRefusal(t, func() error { _, err := selectedTarget(in, []string{"plain-b", "zz-user"}); return err }(), PlanRefuseNotUpgradable)
 		if !equalStrings(r.Names, []string{"zz-user"}) {
 			t.Errorf("[AC-044] R9 names %v, want [zz-user]", r.Names)
 		}
-		// gone-pkg is a removal in F, not an upgrade.
+		// gone-pkg is installed and has no change in this F.
 		wantRefusal(t, func() error { _, err := selectedTarget(in, []string{"gone-pkg"}); return err }(), PlanRefuseNotUpgradable)
+		// With the removal back in, F removes a package and every selection ends in R12 (S8-01).
+		full, fullChanges := resolvedF(t, rel, "F_clean", state)
+		wantRefusal(t, func() error { _, err := selectedTarget(newTargetInput(full, fullChanges, state), []string{"plain-b"}); return err }(), PlanRefuseRemovalDowngrade)
 	}
 }
 
 func TestSelection_PD_AC036_NameCoversEveryInstance(t *testing.T) {
 	for _, rel := range plainReleases {
 		state := recordedState(t, rel, "dpkgquery.stdout")
-		plan, changes := resolvedF(t, rel, "F_clean", state)
+		plan, changes := resolvedFWithoutRemoval(t, rel, state)
 		tg, err := selectedTarget(newTargetInput(plan, changes, state), []string{"ms"})
 		if err != nil {
 			t.Fatalf("[AC-036] %v", err)

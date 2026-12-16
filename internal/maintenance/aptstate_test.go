@@ -35,7 +35,7 @@ func TestState_PD_AC076_HalfConfiguredIsBroken(t *testing.T) {
 		}
 		wantRefusal(t, stateRefusal(state, PlanOutput{}), PlanRefuseStateBroken)
 		r := stateRefusal(state, audit)
-		if r == nil || r.Code != PlanRefuseStateBroken {
+		if RefusalCode(r) != PlanRefuseStateBroken {
 			t.Errorf("[AC-076] %s: refusal = %v, want R14", rel, r)
 		}
 	}
@@ -52,7 +52,7 @@ func TestState_PD_AC076_AuditFailureIsBroken(t *testing.T) {
 		"audit text on stdout cut": {StdoutCut: true},
 	}
 	for name, out := range cases {
-		if r := stateRefusal(state, out); r == nil || r.Code != PlanRefuseStateBroken {
+		if r := stateRefusal(state, out); RefusalCode(r) != PlanRefuseStateBroken {
 			t.Errorf("[AC-076] %s: refusal = %v, want R14", name, r)
 		}
 	}

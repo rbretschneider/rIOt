@@ -169,7 +169,7 @@ func TestArchive_PD_AC033_UbuntuRowIgnoresCodenameWhenItNamesASuite(t *testing.T
 	if row.matches(t2) {
 		t.Error("[AC-033] noble-updates is not the security archive")
 	}
-	d := debianRow(t, "trixie")
+	d, _ := archiveRowFor(debianRow(t, "trixie"))
 	t3 := indexTarget{Origin: "Debian", Label: "Debian-Security", Codename: "trixie-security", Suite: "stable-security", CreatedBy: "Packages"}
 	if !d.matches(t3) {
 		t.Error("[AC-033] the Debian security stanza must match whatever its suite")

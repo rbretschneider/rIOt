@@ -151,18 +151,20 @@ func TestLock_PD_AC061_QA_FullDiskIsR16AndHoldsNothing(t *testing.T) {
 	}
 }
 
-// Known defect S8-04 (medium), at the reader: a command that fails or times out
-// after it wrote one stanza leaves runPlanCommand with err == nil and the sink's
-// Finish with nil, so nothing tells the caller that the list is partial. The test
-// asserts today's behaviour; when S8-04 is fixed it must be turned round.
+// Finding S8-04 (medium), fixed at the reader: a command that fails, times out or
+// is cut leaves the list unfinished, and an unfinished list is R13 and never
+// complete. The test asserted the defect; it now asserts the refusal.
 // Covers AC-033
-func TestReader_PD_AC033_QA_KnownDefectS8_04_FailedCommandStillFinishesTheList(t *testing.T) {
+func TestReader_PD_AC033_QA_S8_04_FailedCommandDoesNotFinishTheList(t *testing.T) {
 	allow := func(string, []string) bool { return true }
 	for name, script := range map[string]string{
-		"exit 100":    "printf 'Package: other\\nVersion: 1\\nArchitecture: all\\n\\n'; exit 100",
-		"cut, exit 0": "printf 'Package: other\\nVersion: 1\\nArchitecture: all\\n\\n'; exit 0",
+		"exit 100":           "printf 'Package: other\\nVersion: 1\\nArchitecture: all\\n\\n'; exit 100",
+		"cut inside a line":  "printf 'Package: other\\nVersion: 1\\nArchitecture: al'; exit 0",
+		"cut before blank":   "printf 'Package: other\\nVersion: 1\\nArchitecture: all\\n'; exit 0",
+		"nothing and exit 0": "exit 0",
 	} {
-		reader := newIndexReader(map[string]bool{"sec-a": true}, newIndexOffers(), 0)
+		offers := newIndexOffers()
+		reader := newIndexReader(map[string]bool{"sec-a": true}, offers, newListBudget(MaxIndexBytes))
 		out, err := runPlanCommand(context.Background(), allow, planCommandSpec{
 			Command: planCommand{Path: "/bin/sh", Args: []string{"-c", script}},
 			Limits:  CommandLimits{Timeout: 10e9, Grace: 2e9},
@@ -171,9 +173,12 @@ func TestReader_PD_AC033_QA_KnownDefectS8_04_FailedCommandStillFinishesTheList(t
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if ferr := reader.Finish(); ferr != nil {
-			t.Errorf("%s: Finish refused (S8-04 seems fixed): %v", name, ferr)
+		ferr := reader.finish(out)
+		if RefusalCode(ferr) != PlanRefuseSecurityUnknown {
+			t.Errorf("[AC-033] %s: finish = %v, want %s", name, ferr, PlanRefuseSecurityUnknown)
 		}
-		t.Logf("%s: exit %d, err nil, Finish nil", name, out.ExitCode)
+		if offers.complete() {
+			t.Errorf("[AC-033] %s: the offers of an unfinished list are complete", name)
+		}
 	}
 }

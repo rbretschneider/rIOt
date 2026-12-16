@@ -152,7 +152,9 @@ type indexTarget struct {
 }
 
 // validListFile accepts a file directly inside /var/lib/apt/lists/ and nothing
-// else, so `apt-helper cat-file` is never pointed outside it.
+// else, so `apt-helper cat-file` is never pointed outside it. The name may hold
+// ":" and "%": apt writes a port with the first and an underscore of the path
+// with the second (S8-06). Neither has a meaning as a path; "/" stays forbidden.
 func validListFile(path string) bool {
 	rest, ok := strings.CutPrefix(path, listsDir+"/")
 	if !ok || rest == "" || len(rest) > 255 {
@@ -165,7 +167,7 @@ func validListFile(path string) bool {
 	for i := 0; i < len(rest); i++ {
 		c := rest[i]
 		if !(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') && !(c >= '0' && c <= '9') &&
-			c != '_' && c != '.' && c != '+' && c != '~' && c != '-' {
+			c != '_' && c != '.' && c != '+' && c != '~' && c != '-' && c != ':' && c != '%' {
 			return false
 		}
 	}
@@ -182,11 +184,13 @@ func parseIndexTargets(out PlanOutput) ([]indexTarget, error) {
 	var cur indexTarget
 	seen := map[string]bool{}
 	started := false
+	lastKey := ""
 	flush := func() error {
 		if !started {
 			return nil
 		}
 		started = false
+		lastKey = ""
 		clear(seen)
 		if cur.Filename == "" {
 			return r13("an index target has no file name")
@@ -210,6 +214,19 @@ func parseIndexTargets(out PlanOutput) ([]indexTarget, error) {
 		if len(line) > maxIndexLine {
 			return nil, r13("an index target line is too long")
 		}
+		// A line that starts with a space continues the field before it and never
+		// starts a new one. apt prints such lines for a key that is embedded in a
+		// source entry (apt 3) and for a label with a line break. The field then
+		// holds a value that matches no archive row and no keyring; refusing the
+		// whole output would let any third-party repository switch off Security
+		// only (S8-05).
+		if line[0] == ' ' {
+			if lastKey == "" {
+				return nil, r13("an index target line is unreadable")
+			}
+			cur.continueField(lastKey, line[1:])
+			continue
+		}
 		key, value, ok := strings.Cut(line, ":")
 		if !ok || key == "" || strings.ContainsAny(key, " \t") {
 			return nil, r13("an index target line is unreadable")
@@ -220,6 +237,7 @@ func parseIndexTargets(out PlanOutput) ([]indexTarget, error) {
 			return nil, r13("an index target repeats %s", key)
 		}
 		seen[key] = true
+		lastKey = key
 		switch key {
 		case "Origin":
 			cur.Origin = value
@@ -245,9 +263,36 @@ func parseIndexTargets(out PlanOutput) ([]indexTarget, error) {
 	return targets, nil
 }
 
+// continueField adds a continuation line to the field before it.
+func (t *indexTarget) continueField(key, text string) {
+	switch key {
+	case "Origin":
+		t.Origin += "\n" + text
+	case "Label":
+		t.Label += "\n" + text
+	case "Suite":
+		t.Suite += "\n" + text
+	case "Codename":
+		t.Codename += "\n" + text
+	case "Site":
+		t.Site += "\n" + text
+	case "Filename":
+		t.Filename += "\n" + text
+	case "Created-By":
+		t.CreatedBy += "\n" + text
+	case "Signed-By":
+		t.SignedBy += "\n" + text
+	}
+}
+
 // matches compares every field the row names. A field the row leaves empty is
-// not compared: Debian names the archive by Codename, Ubuntu by Suite.
+// not compared: Debian names the archive by Codename, Ubuntu by Suite. A row that
+// does not name its archive by origin, label and one of codename and suite
+// matches nothing: it would count every unlabelled repository (S8-07).
 func (r archiveRow) matches(t indexTarget) bool {
+	if r.Name == "" || r.Origin == "" || r.Label == "" || (r.Codename == "" && r.Suite == "") {
+		return false
+	}
 	return t.CreatedBy == "Packages" && t.Origin == r.Origin && t.Label == r.Label &&
 		(r.Codename == "" || t.Codename == r.Codename) && (r.Suite == "" || t.Suite == r.Suite)
 }
@@ -272,12 +317,17 @@ type indexSelection struct {
 //	Signed-By names anything else: dropped.
 //	Signed-By is missing: counts only if no matching stanza is proven.
 //
-// "On this host" is read as "among the stanzas that match the archive": a
+// The step takes the system and not a row, so that an empty row cannot be passed
+// (S8-07). "On this host" is read as "among the stanzas that match the archive": a
 // host whose main archive names its key, and whose security entry does not, is
 // a correct host (M8) and must not be refused. No match, a file outside the lists
 // directory or an unreadable file name is R13.
-func selectSecurityIndexes(row archiveRow, targets []indexTarget) (indexSelection, error) {
+func selectSecurityIndexes(osr osRelease, targets []indexTarget) (indexSelection, error) {
 	var sel indexSelection
+	row, known := archiveRowFor(osr)
+	if !known {
+		return sel, r13("this system has no recognised security archive")
+	}
 	var matching []indexTarget
 	for _, t := range targets {
 		if t.HasSignedBy {
@@ -409,9 +459,32 @@ func formatSources(targets []indexTarget) string {
 // of indexes offers.
 type indexOffers struct {
 	byName map[string][]indexOffer
+	// pending counts the readers that were made for these offers and have not been
+	// finished without a fault. A set with a pending reader is incomplete: it may
+	// hold part of a list, and part of a list reads as "no security updates"
+	// (S8-04).
+	pending int
 }
 
 type indexOffer struct{ arch, version string }
+
+// complete reports that every list that fed these offers was read to its end.
+func (o *indexOffers) complete() bool { return o.pending == 0 }
+
+// listBudget is the byte budget that all the lists of one run share (S8-09). A
+// reader draws every byte from it, and when nothing is left it refuses.
+type listBudget struct{ left int64 }
+
+// newListBudget returns a budget of n bytes. n <= 0 is an empty budget.
+func newListBudget(n int64) *listBudget { return &listBudget{left: max(n, 0)} }
+
+func (b *listBudget) take(n int) bool {
+	if b == nil || int64(n) > b.left {
+		return false
+	}
+	b.left -= int64(n)
+	return true
+}
 
 // newIndexOffers returns an empty set.
 func newIndexOffers() *indexOffers { return &indexOffers{byName: map[string][]indexOffer{}} }
@@ -458,10 +531,13 @@ func (o *indexOffers) OffersHigher(name, arch, installed string, cmp func(a, b s
 // Package, Version and Architecture are looked at, and only for installed
 // package names. It is an io.Writer: a write error ends the command (SIGPIPE).
 type indexReader struct {
-	wanted  map[string]bool
-	offers  *indexOffers
-	limit   int64
-	total   int64
+	wanted map[string]bool
+	offers *indexOffers
+	budget *listBudget
+	// tail holds the last two bytes written: a genuine list ends with a line end
+	// and a blank line (M19).
+	tail    [2]byte
+	written int64
 	line    []byte
 	overrun bool
 	stanza  struct {
@@ -471,15 +547,15 @@ type indexReader struct {
 	}
 	stanzas int
 	err     error
+	done    bool
 }
 
 // newIndexReader returns a reader that collects the offers of the packages in
-// wanted into offers. limit is the most bytes it accepts; 0 means MaxIndexBytes.
-func newIndexReader(wanted map[string]bool, offers *indexOffers, limit int64) *indexReader {
-	if limit <= 0 {
-		limit = MaxIndexBytes
-	}
-	return &indexReader{wanted: wanted, offers: offers, limit: limit}
+// wanted into offers. It takes every byte from budget, which all the lists of a
+// run share. The offers stay incomplete until finish has succeeded.
+func newIndexReader(wanted map[string]bool, offers *indexOffers, budget *listBudget) *indexReader {
+	offers.pending++
+	return &indexReader{wanted: wanted, offers: offers, budget: budget}
 }
 
 // Write implements io.Writer.
@@ -487,10 +563,17 @@ func (r *indexReader) Write(p []byte) (int, error) {
 	if r.err != nil {
 		return 0, r.err
 	}
-	r.total += int64(len(p))
-	if r.total > r.limit {
+	if !r.budget.take(len(p)) {
 		r.err = errIndexTooLarge
 		return 0, r.err
+	}
+	if len(p) > 0 {
+		if len(p) >= 2 {
+			r.tail = [2]byte{p[len(p)-2], p[len(p)-1]}
+		} else {
+			r.tail = [2]byte{r.tail[1], p[0]}
+		}
+		r.written += int64(len(p))
 	}
 	n := len(p)
 	for len(p) > 0 {
@@ -588,26 +671,47 @@ func (r *indexReader) endStanza() error {
 	return r.offers.add(s.pkg, s.arch, s.version)
 }
 
-// Finish ends the last line and stanza and returns the first fault. A list
-// without any package stanza is a fault: it proves nothing.
-func (r *indexReader) Finish() error {
+// finish ends the list and returns the first fault. out is how the command that
+// printed it ended: a list counts only if it was read to its end (S8-04), so the
+// command must have exited 0, in time and not interrupted (a cut .lz4 list makes
+// apt-helper exit 100), and the text must end with a line end and a blank line
+// (a cut .gz or plain list makes it exit 0 with half the text). A list without
+// any package stanza proves nothing. Only a list that passed makes its offers
+// complete.
+func (r *indexReader) finish(out PlanOutput) error {
+	if r.done {
+		return nil
+	}
 	if r.err != nil {
 		return r.err
 	}
+	fail := func(msg string) error {
+		r.err = refuse(PlanRefuseSecurityUnknown, "%s", msg)
+		return r.err
+	}
+	switch {
+	case out.TimedOut:
+		return fail("the command that read the package list ran out of time")
+	case out.Interrupted:
+		return fail("the command that read the package list was interrupted")
+	case !out.Succeeded():
+		return fail("the command that read the package list did not exit 0")
+	case r.written < 2 || r.tail != [2]byte{'\n', '\n'}:
+		return fail("the package list does not end with a line end and a blank line")
+	}
 	if len(r.line) > 0 || r.overrun {
-		if err := r.endLine(); err != nil {
-			r.err = err
-			return err
-		}
+		return fail("the package list ends inside a line")
 	}
 	if err := r.endStanza(); err != nil {
 		r.err = err
 		return err
 	}
 	if r.stanzas == 0 {
-		r.err = errors.New("the package list holds no package")
-		return r.err
+		return fail("the package list holds no package")
 	}
+	r.offers.pending--
+	r.done = true
+	r.err = errors.New("the package list reader is finished")
 	return nil
 }
 
@@ -654,7 +758,7 @@ func computeLeftOut(state *dpkgState, counted, dropped *indexOffers, droppedAny 
 	sum := LeftOutSummary{ListsDropped: droppedAny}
 	seen := map[string]bool{}
 	for _, p := range state.Installed() {
-		if inT[p.Name] || seen[p.Name] {
+		if inT[p.Name+":"+p.Arch] || seen[p.Name] {
 			continue
 		}
 		var item LeftOut

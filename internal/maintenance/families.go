@@ -192,6 +192,25 @@ func (fs *familySet) Of(name string) (Family, bool) {
 	return Family{}, false
 }
 
+// pinVerdict is the second answer of "proof that a member is current": does a pin
+// hide a newer version from apt? (AD-013, S8-03)
+type pinVerdict int
+
+const (
+	// pinUnknown means nothing decided. It only ever refuses.
+	pinUnknown pinVerdict = iota
+	// pinNone means no pin hides a newer version of the member.
+	pinNone
+	// pinPinned means a pin keeps the member back.
+	pinPinned
+)
+
+// pinOracle gives the second answer for one installed member that F does not
+// change and whose first answer was "nothing newer". A nil oracle is "not known".
+type pinOracle interface {
+	member(p installedPackage) pinVerdict
+}
+
 // familyEval is what completeness is measured against.
 type familyEval struct {
 	State *dpkgState
@@ -200,12 +219,14 @@ type familyEval struct {
 	Plan *simPlan
 	// Changes are the resolved lines of F.
 	Changes []PlanChange
-	// InT holds the names of the upgrades the action would install, before any
-	// family is taken out.
+	// InT holds the instances ("name:arch") of the upgrades the action would
+	// install, before any family is taken out.
 	InT map[string]bool
 	// Class is collectors.ClassifyPackage.
 	Class func(name string) string
 	Set   *familySet
+	// Pins answers the second question about pins. Absent evidence is a refusal.
+	Pins pinOracle
 }
 
 // familyReport says whether a family may move, and if not, which packages stand
@@ -214,22 +235,24 @@ type familyReport struct {
 	Family   Family
 	Held     []string
 	KeptBack []string
+	Pinned   []string
 	Unproven []string
 	Missing  []string
 }
 
 // Complete is true when nothing stands in the way.
 func (r familyReport) Complete() bool {
-	return len(r.Held)+len(r.KeptBack)+len(r.Unproven)+len(r.Missing) == 0
+	return len(r.Held)+len(r.KeptBack)+len(r.Pinned)+len(r.Unproven)+len(r.Missing) == 0
 }
 
 // Groups lists the reasons in the order a message names them: held members
-// first, then kept-back ones, then those that could not be checked, then the
-// changes the action does not make.
+// first, then kept-back ones, then pinned ones, then those that could not be
+// checked, then the changes the action does not make.
 func (r familyReport) Groups() []RefusalGroup {
 	var out []RefusalGroup
 	for _, g := range []RefusalGroup{
-		{GroupHeld, r.Held}, {GroupKeptBack, r.KeptBack}, {GroupUnproven, r.Unproven}, {GroupMissing, r.Missing},
+		{GroupHeld, r.Held}, {GroupKeptBack, r.KeptBack}, {GroupPinned, r.Pinned},
+		{GroupUnproven, r.Unproven}, {GroupMissing, r.Missing},
 	} {
 		if len(g.Names) > 0 {
 			out = append(out, g)
@@ -245,14 +268,15 @@ func (r familyReport) Groups() []RefusalGroup {
 //     T, so a family that needs one is never complete;
 //  2. every installed member that F does not change is proven current. A held
 //     member is named whatever the proof says, a kept-back one is named, and one
-//     that apt's text does not prove current counts as not provable.
+//     that apt's text does not prove current counts as not provable. Apt's text
+//     is only the first answer: a pin can hide a newer version, so a member that
+//     the text calls current needs the second answer of the pin oracle too.
 //
 // The ZFS family adds one rule: it is also incomplete when F changes a package of
 // class kernel or of a kernel family, or when an installed one is held, kept back
 // or not proven current, because the module may sit inside the kernel package.
 func evaluateFamily(in familyEval, fam Family) familyReport {
 	rep := familyReport{Family: fam}
-	native := in.State.Native()
 	// An instance is moving when F changes exactly that instance. A change to or
 	// from "all" replaces the installed instance, so it is keyed by the old one.
 	moving := map[string]bool{}
@@ -279,7 +303,7 @@ func evaluateFamily(in familyEval, fam Family) familyReport {
 		if c.Kind == ChangeRemove || !member(c.Name) {
 			continue
 		}
-		if c.Kind != ChangeUpgrade || in.Class(c.Name) != "" || !in.InT[c.Name] {
+		if c.Kind != ChangeUpgrade || in.Class(c.Name) != "" || !in.InT[c.Name+":"+c.Arch] {
 			rep.Missing = append(rep.Missing, c.Token)
 		}
 	}
@@ -287,19 +311,29 @@ func evaluateFamily(in familyEval, fam Family) familyReport {
 		if !member(p.Name) || moving[p.Name+":"+p.Arch] {
 			continue
 		}
-		switch {
-		case p.Held:
+		if p.Held {
 			rep.Held = append(rep.Held, p.Name)
+			continue
+		}
+		switch in.Plan.proof(in.State, p.Name, p.Arch) {
+		case proofKeptBack:
+			rep.KeptBack = append(rep.KeptBack, p.Name)
+		case proofUnknown:
+			rep.Unproven = append(rep.Unproven, p.Name)
 		default:
-			switch in.Plan.Proof(p.Name, p.Arch, native) {
-			case proofKeptBack:
-				rep.KeptBack = append(rep.KeptBack, p.Name)
-			case proofUnknown:
+			verdict := pinUnknown
+			if in.Pins != nil {
+				verdict = in.Pins.member(p)
+			}
+			switch verdict {
+			case pinPinned:
+				rep.Pinned = append(rep.Pinned, p.Name)
+			case pinUnknown:
 				rep.Unproven = append(rep.Unproven, p.Name)
 			}
 		}
 	}
-	rep.Held, rep.KeptBack = sortedUnique(rep.Held), sortedUnique(rep.KeptBack)
+	rep.Held, rep.KeptBack, rep.Pinned = sortedUnique(rep.Held), sortedUnique(rep.KeptBack), sortedUnique(rep.Pinned)
 	rep.Unproven, rep.Missing = sortedUnique(rep.Unproven), sortedUnique(rep.Missing)
 	return rep
 }

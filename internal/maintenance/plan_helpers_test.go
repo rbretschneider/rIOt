@@ -1,6 +1,7 @@
 package maintenance
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -197,7 +198,7 @@ func resolvedF(t *testing.T, rel, fName string, state *dpkgState) (*simPlan, []P
 }
 
 func newTargetInput(plan *simPlan, changes []PlanChange, state *dpkgState) targetInput {
-	return targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare}
+	return targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare, Pins: noPinsEvidence{}}
 }
 
 func wantRefusal(t *testing.T, err error, code string) *Refusal {
@@ -240,7 +241,6 @@ func hasString(list []string, want string) bool {
 	return false
 }
 
-
 // mustRecordingF is mustRecording for fuzz seeds, which have no *testing.T.
 func mustRecordingF(rel, name string) string {
 	data, err := os.ReadFile(filepath.Join("testdata", "apt", rel, name))
@@ -248,4 +248,105 @@ func mustRecordingF(rel, name string) string {
 		panic(err)
 	}
 	return strings.ReplaceAll(string(data), "\r\n", "\n")
+}
+
+// stateForProof is a state in which the queried instance and every name of the
+// plan's kept-back block are installed, so that a proof query is about the text
+// of the plan and not about a missing package. A bare name in the block is
+// installed as the architecture that is asked about.
+func stateForProof(t *testing.T, plan *simPlan, name, arch string) *dpkgState {
+	t.Helper()
+	seen := map[string]bool{}
+	var rows strings.Builder
+	add := func(n, a string) {
+		if key := n + ":" + a; !seen[key] {
+			seen[key] = true
+			rows.WriteString(n + "\t" + a + "\t1\tinstall\tinstalled\n")
+		}
+	}
+	add(name, arch)
+	for _, tok := range sortedKeys(plan.keptBack) {
+		n, a := SplitToken(tok)
+		if a == "" {
+			a = arch
+		}
+		add(n, a)
+	}
+	return stateFrom(t, "amd64", rows.String())
+}
+
+// noPinsEvidence is the pin oracle of a host without pins: no pin hides a newer
+// version of any member. It is what every test used implicitly before the second
+// answer of AD-013 existed.
+type noPinsEvidence struct{}
+
+func (noPinsEvidence) member(installedPackage) pinVerdict { return pinNone }
+
+// pinsOf answers with a fixed verdict per package name; any other package is
+// "not known".
+type pinsOf map[string]pinVerdict
+
+func (p pinsOf) member(pkg installedPackage) pinVerdict { return p[pkg.Name] }
+
+// consistentPlan puts a hand-written simulation into the form real apt prints:
+// the lines that are no plan lines (summary, kept-back block) first, the plan
+// lines after them, and the numbers of upgraded, newly installed and removed
+// packages in the summary equal to the plan lines. Tests of the proof care about
+// the "not upgraded" count and the block, not about the other three numbers; the
+// parser now refuses a summary that contradicts the lines (S8-02).
+func consistentPlan(text string) string {
+	var head, plan []string
+	var up, ins, rem int
+	for _, l := range strings.SplitAfter(text, "\n") {
+		if l == "" {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(l, "Inst "):
+			if strings.Contains(l, " [") && strings.Index(l, " [") < strings.Index(l, " (") {
+				up++
+			} else {
+				ins++
+			}
+			plan = append(plan, l)
+		case strings.HasPrefix(l, "Remv "):
+			rem++
+			plan = append(plan, l)
+		case strings.HasPrefix(l, "Conf ") || strings.HasPrefix(l, "Purg "):
+			plan = append(plan, l)
+		default:
+			head = append(head, l)
+		}
+	}
+	for i, l := range head {
+		if s, ok := parseSummaryLine(strings.TrimSuffix(l, "\n")); ok {
+			head[i] = fmt.Sprintf("%d upgraded, %d newly installed, %d to remove and %d not upgraded.\n", up, ins, rem, s.NotUpgraded)
+		}
+	}
+	return strings.Join(head, "") + strings.Join(plan, "")
+}
+
+// resolvedFWithoutRemoval is resolvedF for the recording F_clean with its one
+// removal (gone-pkg) taken out and the summary corrected. Since the plan check
+// moved into every target (S8-01) a plan that removes anything refuses every
+// selection; tests that look at other rules need a plan that does not.
+func resolvedFWithoutRemoval(t *testing.T, rel string, state *dpkgState) (*simPlan, []PlanChange) {
+	t.Helper()
+	text := recorded(t, rel, "F_clean").Stdout
+	for _, cut := range []string{"The following packages will be REMOVED:\n  gone-pkg\n", "Remv gone-pkg [1]\n"} {
+		if !strings.Contains(text, cut) {
+			t.Fatalf("%s: F_clean lacks %q", rel, cut)
+		}
+		text = strings.Replace(text, cut, "", 1)
+	}
+	text = strings.Replace(text, "1 to remove", "0 to remove", 1)
+	plan, err := parseFullPlan(PlanOutput{Stdout: text})
+	if err != nil {
+		t.Fatalf("%s: %v", rel, err)
+	}
+	changes, err := plan.Resolve(state, testCompare)
+	if err != nil {
+		t.Fatalf("%s resolve: %v", rel, err)
+	}
+	return plan, changes
 }

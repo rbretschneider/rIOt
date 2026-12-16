@@ -197,7 +197,7 @@ func (s *dpkgState) ResolveToken(token string) (installedPackage, bool) {
 // from" (AD-002): no half-installed package and an empty `dpkg --audit`. The
 // journal test is journalRefusal. A failed audit command is R14 too: the state
 // could not be shown to be sound.
-func stateRefusal(state *dpkgState, audit PlanOutput) *Refusal {
+func stateRefusal(state *dpkgState, audit PlanOutput) error {
 	// Unfinished packages are named first: that is the more useful answer, and
 	// `dpkg --audit` lists the same packages in prose.
 	if names := state.Unfinished(); len(names) > 0 {
@@ -212,7 +212,7 @@ func stateRefusal(state *dpkgState, audit PlanOutput) *Refusal {
 // journalRefusal is the third test (SEC-016): dpkg's journal must be readable
 // and empty. Under Debug::NoLocking apt does not make this test itself, and
 // `dpkg --audit` can be silent while the journal holds an unfinished run.
-func journalRefusal(nonEmpty bool, readErr error) *Refusal {
+func journalRefusal(nonEmpty bool, readErr error) error {
 	switch {
 	case readErr != nil:
 		return refuse(PlanRefuseStateBroken, "dpkg's journal could not be read: %v", readErr)

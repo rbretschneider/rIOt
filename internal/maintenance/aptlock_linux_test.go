@@ -569,7 +569,7 @@ func TestReader_PD_AC033_SinkErrorEndsTheCommand(t *testing.T) {
 func TestReader_PD_AC033_SinkReadsAWholeList(t *testing.T) {
 	allow := func(string, []string) bool { return true }
 	offers := newIndexOffers()
-	r := newIndexReader(map[string]bool{"sec-a": true}, offers, 0)
+	r := newIndexReader(map[string]bool{"sec-a": true}, offers, newListBudget(MaxIndexBytes))
 	text := mustRecording(t, "trixie", "packages_sec.stdout")
 	path := filepath.Join(t.TempDir(), "list")
 	if err := os.WriteFile(path, []byte(text), 0644); err != nil {
@@ -581,7 +581,7 @@ func TestReader_PD_AC033_SinkReadsAWholeList(t *testing.T) {
 	if err != nil || out.ExitCode != 0 {
 		t.Fatalf("[AC-033] %+v, %v", out, err)
 	}
-	if err := r.Finish(); err != nil || !offers.Has("sec-a", "all", "2") {
+	if err := r.finish(out); err != nil || !offers.Has("sec-a", "all", "2") {
 		t.Errorf("[AC-033] finish %v, offers sec-a = %v", err, offers.Has("sec-a", "all", "2"))
 	}
 }

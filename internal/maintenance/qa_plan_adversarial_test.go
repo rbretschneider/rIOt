@@ -1,7 +1,6 @@
 package maintenance
 
 import (
-	"os"
 	"strings"
 	"testing"
 )
@@ -25,7 +24,7 @@ func qaState(t *testing.T, rows ...string) *dpkgState {
 // qaPlan parses and resolves an F text against a state.
 func qaPlan(t *testing.T, state *dpkgState, text string) (*simPlan, []PlanChange) {
 	t.Helper()
-	plan, err := parseFullPlan(PlanOutput{Stdout: text})
+	plan, err := parseFullPlan(PlanOutput{Stdout: consistentPlan(text)})
 	if err != nil {
 		t.Fatalf("parse: %v\n%s", err, text)
 	}
@@ -60,29 +59,19 @@ func TestSimulation_PD_AC050_QA_CRLFEndingsRefuse(t *testing.T) {
 	}
 }
 
-// Known defect QA8-D1 (low, hardening): a plan line that is not at the start of a
-// line is ignored without a word. A removal behind a carriage return (a progress
-// text that apt overwrote) is therefore not seen, and P would equal T although the
-// install removes a package. Real apt prints each Remv on a line of its own, so
-// this needs output that apt does not produce; the parser should still refuse any
-// stdout that holds a control character other than a line feed. The test is
-// skipped unless RIOT_QA_KNOWN_DEFECTS=1 so that it shows the defect on demand.
+// Finding QA8-D1 (low, hardening), fixed: a plan line behind a carriage return (a
+// progress text that apt overwrote) was ignored without a word, so a removal could
+// stay unseen. Any carriage return in the output is now refused, for F and for P.
+// The test is no longer gated; it asserts the refusal.
 // Covers AC-050, AC-047
-func TestSimulation_PD_AC050_QA_KnownDefectCarriageReturnHidesARemoval(t *testing.T) {
-	if os.Getenv("RIOT_QA_KNOWN_DEFECTS") != "1" {
-		t.Skip("known defect QA8-D1; set RIOT_QA_KNOWN_DEFECTS=1 to show it")
-	}
+func TestSimulation_PD_AC050_QA_QA8_D1_CarriageReturnHidesNothing(t *testing.T) {
 	text := "Reading package lists... Done\rRemv bar [1.0]\n" + qaInst("foo", "1.0", "2.0", "amd64") + qaConf("foo", "2.0", "amd64")
-	plan, err := parseProofPlan(PlanOutput{Stdout: text})
-	if err != nil {
-		return
+	if _, err := parseProofPlan(PlanOutput{Stdout: text}); RefusalCode(err) != PlanRefusePlanUnverified {
+		t.Errorf("[AC-050][QA8-D1] proof plan: err = %v, want %s", err, PlanRefusePlanUnverified)
 	}
-	for _, l := range plan.lines {
-		if l.remove && l.token == "bar" {
-			return
-		}
+	if _, err := parseFullPlan(PlanOutput{Stdout: text + qaSummaryNone}); RefusalCode(err) != PlanRefusePlanUnverified {
+		t.Errorf("[AC-050][QA8-D1] full plan: err = %v, want %s", err, PlanRefusePlanUnverified)
 	}
-	t.Errorf("[AC-050] a removal behind a carriage return was dropped without a refusal")
 }
 
 // A package that is both installed and removed in one plan must never reach
@@ -94,11 +83,19 @@ func TestSimulation_PD_AC047_QA_InstalledAndRemovedPackageIsR12(t *testing.T) {
 	plan, changes := qaPlan(t, state, text)
 	wantRefusal(t, checkFullPlan(changes), PlanRefuseRemovalDowngrade)
 
-	target, err := selectedTarget(targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare}, []string{"foo"})
-	if err != nil {
-		t.Fatalf("[AC-047] T for foo: %v", err)
+	// The selection itself ends in R12 at once (S8-01); before, T for foo was built
+	// and only the proof comparison refused. Both routes are kept.
+	wantRefusal(t, func() error {
+		_, err := selectedTarget(targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare, Pins: noPinsEvidence{}}, []string{"foo"})
+		return err
+	}(), PlanRefuseRemovalDowngrade)
+	target := &planTarget{}
+	for _, c := range changes {
+		if c.Kind != ChangeRemove {
+			target.Changes = append(target.Changes, c)
+		}
 	}
-	proof, err := parseProofPlan(PlanOutput{Stdout: text})
+	proof, err := parseProofPlan(PlanOutput{Stdout: consistentPlan(text)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,8 +140,10 @@ func TestResolve_PD_AC047_QA_VersionOrderWithEpochsTildesAndPlus(t *testing.T) {
 func TestSelection_PD_AC044_QA_DowngradeNameIsNotUpgradable(t *testing.T) {
 	state := qaState(t, qaRow("foo", "amd64", "2.0", "install"))
 	plan, changes := qaPlan(t, state, qaInst("foo", "2.0", "1.0", "amd64")+qaConf("foo", "1.0", "amd64")+qaSummaryNone)
-	_, err := selectedTarget(targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare}, []string{"foo"})
-	wantRefusal(t, err, PlanRefuseNotUpgradable)
+	// A downgrade in F refuses the whole plan (S8-01) before the name is judged;
+	// the name alone is not an upgrade either, which the check on F carries.
+	_, err := selectedTarget(targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare, Pins: noPinsEvidence{}}, []string{"foo"})
+	wantRefusal(t, err, PlanRefuseRemovalDowngrade)
 	wantRefusal(t, checkFullPlan(changes), PlanRefuseRemovalDowngrade)
 }
 
@@ -160,10 +159,10 @@ func TestSimulation_PD_AC075_QA_TranslatedOrRepeatedSummaryProvesNothing(t *test
 			qaRow("zfsutils-linux", "amd64", "2.1.0", "install"),
 			qaRow("libzfs4linux", "amd64", "2.1.0", "install"))
 		plan, changes := qaPlan(t, state, qaInst("zfsutils-linux", "2.1.0", "2.1.1", "amd64")+qaConf("zfsutils-linux", "2.1.1", "amd64")+tail)
-		if got := plan.Proof("libzfs4linux", "amd64", qaNative); got != proofUnknown {
+		if got := plan.proof(stateForProof(t, plan, "libzfs4linux", "amd64"), "libzfs4linux", "amd64"); got != proofUnknown {
 			t.Errorf("[AC-075] %s: proof = %v, want proofUnknown", name, got)
 		}
-		_, err := selectedTarget(targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare}, []string{"zfsutils-linux"})
+		_, err := selectedTarget(targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare, Pins: noPinsEvidence{}}, []string{"zfsutils-linux"})
 		r := wantRefusal(t, err, PlanRefuseIncompleteFamily)
 		if len(r.Groups) == 0 || r.Groups[0].Reason != GroupUnproven || !hasString(r.Groups[0].Names, "libzfs4linux") {
 			t.Errorf("[AC-075] %s: groups %+v, want not_provable with libzfs4linux", name, r.Groups)
@@ -180,7 +179,7 @@ func TestSimulation_PD_AC075_QA_ProvenCurrentMemberLetsTheFamilyMove(t *testing.
 		qaRow("libzfs4linux", "amd64", "2.1.0", "install"))
 	plan, changes := qaPlan(t, state, qaInst("zfsutils-linux", "2.1.0", "2.1.1", "amd64")+qaConf("zfsutils-linux", "2.1.1", "amd64")+
 		"1 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n")
-	target, err := selectedTarget(targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare}, []string{"zfsutils-linux"})
+	target, err := selectedTarget(targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare, Pins: noPinsEvidence{}}, []string{"zfsutils-linux"})
 	if err != nil || len(target.Changes) != 1 {
 		t.Fatalf("[AC-075] %v %+v", err, target)
 	}
@@ -199,7 +198,7 @@ func TestFamilies_PD_AC075_QA_KeptBackForeignInstanceBlocksTheFamily(t *testing.
 		"The following packages have been kept back:\n  libsystemd0:i386\n" +
 		"2 upgraded, 0 newly installed, 0 to remove and 1 not upgraded.\n"
 	plan, changes := qaPlan(t, state, text)
-	_, err := selectedTarget(targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare}, []string{"systemd", "libsystemd0"})
+	_, err := selectedTarget(targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare, Pins: noPinsEvidence{}}, []string{"systemd", "libsystemd0"})
 	r := wantRefusal(t, err, PlanRefuseIncompleteFamily)
 	if len(r.Groups) == 0 || r.Groups[0].Reason != GroupKeptBack || !hasString(r.Groups[0].Names, "libsystemd0") {
 		t.Errorf("[AC-075] groups %+v, want kept_back with libsystemd0", r.Groups)
@@ -221,7 +220,7 @@ func TestSimulation_PD_AC075_QA_KeptBackBlockMustAddUpToTheCount(t *testing.T) {
 		if err != nil {
 			t.Fatalf("[AC-075] %s: %v", name, err)
 		}
-		if got := plan.Proof("c-pkg", "amd64", qaNative); got != proofUnknown {
+		if got := plan.proof(stateForProof(t, plan, "c-pkg", "amd64"), "c-pkg", "amd64"); got != proofUnknown {
 			t.Errorf("[AC-075] %s: proof of an unlisted package = %v, want proofUnknown", name, got)
 		}
 	}
@@ -238,7 +237,7 @@ func TestFamilies_PD_AC075_QA_HeldForeignInstanceBlocksTheFamily(t *testing.T) {
 		qaInst("libsystemd0", "250", "251", "amd64") + qaConf("libsystemd0", "251", "amd64") +
 		"2 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n"
 	plan, changes := qaPlan(t, state, text)
-	in := targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare}
+	in := targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare, Pins: noPinsEvidence{}}
 	// The name is held on one instance: the early rules already treat it as held.
 	_, err := selectedTarget(in, []string{"systemd", "libsystemd0"})
 	if code := RefusalCode(err); code != PlanRefuseHeldOrKernelGPU && code != PlanRefuseIncompleteFamily {
@@ -262,7 +261,7 @@ func TestFamilies_PD_AC047_QA_RemovedMemberEndsInR12AtTheProof(t *testing.T) {
 	text := qaInst("systemd", "250", "251", "amd64") + "Remv libsystemd0 [250]\n" + qaConf("systemd", "251", "amd64") +
 		"1 upgraded, 0 newly installed, 1 to remove and 0 not upgraded.\n"
 	plan, changes := qaPlan(t, state, text)
-	target, err := selectedTarget(targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare}, []string{"systemd"})
+	target, err := selectedTarget(targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare, Pins: noPinsEvidence{}}, []string{"systemd"})
 	if err != nil {
 		t.Logf("[AC-047] T refused early: %v", err)
 		return
@@ -288,7 +287,7 @@ func TestState_PD_AC076_QA_HalfInstalledFamilyMemberIsCaughtByTheStateTest(t *te
 		t.Fatalf("[AC-076] a half-configured package counted as installed")
 	}
 	r := stateRefusal(state, PlanOutput{})
-	if r == nil || r.Code != PlanRefuseStateBroken || !hasString(r.Names, "libsystemd0") {
+	if ref, ok := r.(*Refusal); !ok || ref.Code != PlanRefuseStateBroken || !hasString(ref.Names, "libsystemd0") {
 		t.Errorf("[AC-076] stateRefusal = %v, want R14 naming libsystemd0", r)
 	}
 }
@@ -301,7 +300,7 @@ func TestFamilies_PD_AC063_QA_RemovedMemberIsNotRequired(t *testing.T) {
 		"libzfs4linux\tamd64\t2.1.0\tdeinstall\tconfig-files\n")
 	plan, changes := qaPlan(t, state, qaInst("zfsutils-linux", "2.1.0", "2.1.1", "amd64")+qaConf("zfsutils-linux", "2.1.1", "amd64")+
 		"1 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n")
-	if _, err := selectedTarget(targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare}, []string{"zfsutils-linux"}); err != nil {
+	if _, err := selectedTarget(targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare, Pins: noPinsEvidence{}}, []string{"zfsutils-linux"}); err != nil {
 		t.Errorf("[AC-063] a package that is only removed with its configuration blocked the family: %v", err)
 	}
 }
@@ -333,7 +332,7 @@ func TestSimulation_PD_AC050_QA_NamesThatLookLikeOtherLines(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := plan.Proof("inst", "amd64", qaNative); got != proofKeptBack {
+	if got := plan.proof(stateForProof(t, plan, "inst", "amd64"), "inst", "amd64"); got != proofKeptBack {
 		t.Errorf("[AC-050] proof of inst = %v, want proofKeptBack", got)
 	}
 }
@@ -344,7 +343,7 @@ func TestSimulation_PD_AC050_QA_NamesThatLookLikeOtherLines(t *testing.T) {
 func TestTarget_PD_AC050_QA_TwoSpellingsOfOneInstanceInTheProofRefuse(t *testing.T) {
 	state := qaState(t, qaRow("foo", "amd64", "1.0", "install"))
 	plan, changes := qaPlan(t, state, qaInst("foo", "1.0", "2.0", "amd64")+qaConf("foo", "2.0", "amd64")+"1 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n")
-	target, err := selectedTarget(targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare}, []string{"foo"})
+	target, err := selectedTarget(targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare, Pins: noPinsEvidence{}}, []string{"foo"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -367,7 +366,7 @@ func TestVerify_PD_AC049_QA_AnyOtherChangeIsNamed(t *testing.T) {
 		qaRow("bar", "amd64", "1.0", "install"),
 		qaRow("baz", "amd64", "1.0", "hold"))
 	plan, changes := qaPlan(t, before, qaInst("foo", "1.0", "2.0", "amd64")+qaConf("foo", "2.0", "amd64")+"1 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n")
-	target, err := selectedTarget(targetInput{State: before, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare}, []string{"foo"})
+	target, err := selectedTarget(targetInput{State: before, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare, Pins: noPinsEvidence{}}, []string{"foo"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -400,8 +399,8 @@ func TestVerify_PD_AC049_QA_AnyOtherChangeIsNamed(t *testing.T) {
 
 // Covers AC-033, AC-034
 func TestKeyRule_PD_AC033_QA_ImitationsAmongRealStanzas(t *testing.T) {
-	row, ok := archiveRowFor(osRelease{ID: "debian", Codename: "bookworm"})
-	if !ok {
+	sys := osRelease{ID: "debian", Codename: "bookworm"}
+	if _, ok := archiveRowFor(sys); !ok {
 		t.Fatal("no row")
 	}
 	stanza := func(site, signed string, hasSigned bool, file string) indexTarget {
@@ -419,7 +418,7 @@ func TestKeyRule_PD_AC033_QA_ImitationsAmongRealStanzas(t *testing.T) {
 		stanza("evil6.example.com", "/usr/share/keyrings/debian-archive-keyring.gpg\n", true, "h_Packages"),
 		stanza("evil7.example.com", "/usr/share/keyrings/ubuntu-archive-keyring.gpg", true, "i_Packages"),
 	}
-	sel, err := selectSecurityIndexes(row, targets)
+	sel, err := selectSecurityIndexes(sys, targets)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -496,7 +495,7 @@ func TestSecurityTarget_PD_AC033_QA_OnlyTheExactVersionOfFCounts(t *testing.T) {
 		}
 	}
 	target, err := securityTarget(securityInput{
-		targetInput: targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare},
+		targetInput: targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare, Pins: noPinsEvidence{}},
 		Counted:     counted,
 	})
 	if err != nil {
@@ -545,57 +544,71 @@ func TestIndexReader_PD_AC033_QA_ListsThatProveNothingRefuse(t *testing.T) {
 		"repeated package": "Package: foo\nPackage: bar\nVersion: 1\nArchitecture: amd64\n\n",
 		"not a field":      "Package: foo\nVersion: 1\nArchitecture: amd64\ngarbage\n\n",
 	} {
-		r := newIndexReader(map[string]bool{"foo": true}, newIndexOffers(), 0)
+		r := newIndexReader(map[string]bool{"foo": true}, newIndexOffers(), newListBudget(MaxIndexBytes))
 		_, werr := r.Write([]byte(text))
-		ferr := r.Finish()
+		ferr := r.finish(PlanOutput{})
 		if werr == nil && ferr == nil {
 			t.Errorf("[AC-033] %s: no error from a list that proves nothing", name)
 		}
 	}
 }
 
-// The three tests below confirm findings S8-02, S8-03 and S8-04 of the security
-// review of slice 8. Each asserts today's behaviour, which is the defect: an
-// approval (or a "nothing to do") where a refusal belongs. When the finding is
-// fixed, the test fails and must be turned round to expect the refusal.
-
-// Known defect S8-02 (medium): apt text that contradicts itself counts as proof.
+// Finding S8-02 (medium), fixed: apt text that contradicts itself proves nothing.
+// The test confirmed today's behaviour (an approval) before the fix; it now asserts
+// the refusal for each row of the review's table.
 // Covers AC-075
-func TestFamilies_PD_AC075_QA_KnownDefectS8_02_ContradictorySummaryCountsAsProof(t *testing.T) {
+func TestSimulation_PD_AC075_ContradictionsProveNothing(t *testing.T) {
 	state := qaState(t,
 		qaRow("systemd", "amd64", "250", "install"),
 		qaRow("libsystemd0", "amd64", "250", "install"))
-	in := func(plan *simPlan, changes []PlanChange) targetInput {
-		return targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare}
+	inst := qaInst("systemd", "250", "251", "amd64") + qaConf("systemd", "251", "amd64")
+	// Rows 1 and 2: the summary counts do not equal the parsed lines.
+	for name, text := range map[string]string{
+		"summary says 2 upgraded, one Inst line": "2 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n" + inst,
+		"summary says 3 to remove, no Remv line": "1 upgraded, 0 newly installed, 3 to remove and 0 not upgraded.\n" + inst,
+		"summary says 1 new, no new package":     "1 upgraded, 1 newly installed, 0 to remove and 0 not upgraded.\n" + inst,
+		"summary says 0 upgraded, one Inst line": "0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n" + inst,
+	} {
+		_, err := parseFullPlan(PlanOutput{Stdout: text})
+		if RefusalCode(err) != PlanRefusePlanUnverified {
+			t.Errorf("[AC-075][S8-02] %s: err = %v, want %s", name, err, PlanRefusePlanUnverified)
+		}
 	}
-	// 1. The summary says 2 upgraded, only one Inst line was read.
-	plan, changes := qaPlan(t, state, qaInst("systemd", "250", "251", "amd64")+qaConf("systemd", "251", "amd64")+
-		"2 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n")
-	if _, err := selectedTarget(in(plan, changes), []string{"systemd"}); err != nil {
-		t.Logf("S8-02 (counts) seems fixed: %v", err)
-	} else {
-		t.Log("S8-02 confirmed: systemd approved without libsystemd0 although the summary counts 2 upgrades")
+	// Rows 3 and 4: a kept-back block that cannot be read, or whose names are no
+	// installed instance, proves no package current.
+	for name, text := range map[string]string{
+		"unreadable name, 0 not upgraded":       "The following packages have been kept back:\n  Libsystemd0\n0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n",
+		"name of no installed instance":         "The following packages have been kept back:\n  libsystemd0:i386\n0 upgraded, 0 newly installed, 0 to remove and 1 not upgraded.\n",
+		"block although 0 not upgraded":         "The following packages have been kept back:\n  libsystemd0\n0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n",
+		"foreign architecture of an installed":  "The following packages have been kept back:\n  libsystemd0:arm64\n0 upgraded, 0 newly installed, 0 to remove and 1 not upgraded.\n",
+	} {
+		plan, err := parseFullPlan(PlanOutput{Stdout: text})
+		if err != nil {
+			continue // a refusal at the parser proves nothing either
+		}
+		if got := plan.proof(state, "systemd", "amd64"); got == proofCurrent {
+			t.Errorf("[AC-075][S8-02] %s: proof = current, want unknown or kept back", name)
+		}
 	}
-	if _, err := selectedTarget(in(plan, changes), []string{"systemd"}); err != nil {
-		t.Errorf("expected today's approval (defect S8-02), got %v; if this is now a refusal, flip the test", err)
+	// A consistent plan with a kept-back member still names it and proves the rest.
+	plan, err := parseFullPlan(PlanOutput{Stdout: "The following packages have been kept back:\n  libsystemd0\n1 upgraded, 0 newly installed, 0 to remove and 1 not upgraded.\n" + inst})
+	if err != nil {
+		t.Fatal(err)
 	}
-	// 2. A kept-back block with an unreadable name and "0 not upgraded".
-	plan, _ = qaPlan(t, state, "The following packages have been kept back:\n  Libsystemd0\n0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n")
-	if got := plan.Proof("libsystemd0", "amd64", qaNative); got != proofCurrent {
-		t.Errorf("S8-02: proof with an unreadable kept-back name = %v, defect expects proofCurrent", got)
+	if got := plan.proof(state, "libsystemd0", "amd64"); got != proofKeptBack {
+		t.Errorf("[AC-075] kept-back member = %v, want kept back", got)
 	}
-	// 3. A kept-back name that matches no installed instance.
-	plan, _ = qaPlan(t, state, "The following packages have been kept back:\n  libsystemd0:amd64\n1 upgraded, 0 newly installed, 0 to remove and 1 not upgraded.\n")
-	if got := plan.Proof("libsystemd0", "amd64", qaNative); got != proofCurrent {
-		t.Errorf("S8-02: proof with a kept-back name that no lookup finds = %v, defect expects proofCurrent", got)
+	if got := plan.proof(state, "systemd", "amd64"); got != proofCurrent && got != proofKeptBack {
+		t.Errorf("[AC-075] an unrelated member = %v", got)
 	}
 }
 
-// Known defect S8-03 (medium): a member pinned to its old version looks current
-// ("0 not upgraded"), so a family is approved while a counted index offers the
-// newer member, which the result then lists as left out.
+// Finding S8-03 (medium), fixed: a member pinned to its old version no longer
+// counts as current. Security only: a counted list offers a higher version than the
+// installed one, so evidence 1 says "pinned" and the family is left out as a whole.
+// The test asserted the defect before the fix.
 // Covers AC-075, AC-034
-func TestFamilies_PD_AC075_QA_KnownDefectS8_03_PinnedMemberCountsAsCurrent(t *testing.T) {
+func TestFamilies_PD_AC075_QA_S8_03_PinnedMemberIsNotCurrent(t *testing.T) {
 	state := qaState(t,
 		qaRow("grub-fix", "amd64", "1", "install"),
 		qaRow("shim-fix", "amd64", "1", "install"))
@@ -607,58 +620,67 @@ func TestFamilies_PD_AC075_QA_KnownDefectS8_03_PinnedMemberCountsAsCurrent(t *te
 			t.Fatal(err)
 		}
 	}
+	counted.pending = 0
+	pins := &pinEvidence{state: state, cmp: testCompare, counted: counted}
 	target, err := securityTarget(securityInput{
-		targetInput: targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare},
-		Counted:     counted,
+		targetInput: targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare, Pins: pins},
+		Counted:     counted, Dropped: newIndexOffers(),
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if got := target.Tokens(); len(got) != 0 {
+		t.Errorf("[AC-075][S8-03] T = %v, want nothing: shim-fix is pinned, so its family is incomplete", got)
 	}
 	var left []string
 	for _, it := range target.LeftOut.Items {
 		left = append(left, it.Name)
 	}
-	if got := target.Tokens(); len(got) != 1 || got[0] != "grub-fix" || !hasString(left, "shim-fix") {
-		t.Errorf("S8-03: T = %v, left out %v; defect expects grub-fix approved and shim-fix left out", got, left)
+	if !hasString(left, "grub-fix") {
+		t.Errorf("[AC-075][S8-03] left out %v, want grub-fix named", left)
 	}
-}
-
-// Known defect S8-04 (medium): an index list that was read only in part looks
-// complete. Finish knows nothing about how the command ended, so a list cut after
-// one stanza gives no offers, no refusal and "No security updates are available".
-// Covers AC-033, AC-034
-func TestIndexReader_PD_AC033_QA_KnownDefectS8_04_PartialListLooksComplete(t *testing.T) {
-	state := qaState(t, qaRow("sec-a", "amd64", "1", "install"))
-	plan, changes := qaPlan(t, state, qaSummaryNone)
-	offers := newIndexOffers()
-	r := newIndexReader(map[string]bool{"sec-a": true}, offers, 0)
-	// One stanza of another package; the stanza of sec-a was never delivered.
-	if _, err := r.Write([]byte("Package: other\nVersion: 1\nArchitecture: all\n\n")); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.Finish(); err != nil {
-		t.Fatalf("Finish refused (S8-04 seems fixed): %v", err)
-	}
-	target, err := securityTarget(securityInput{
-		targetInput: targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare},
-		Counted:     offers,
+	// The same host with no evidence at all: not known, so the family is refused too.
+	target, err = securityTarget(securityInput{
+		targetInput: targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare, Pins: &pinEvidence{}},
+		Counted:     newIndexOffers(), Dropped: newIndexOffers(),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !target.LeftOut.NoneAvailableProven() {
-		t.Errorf("S8-04: defect expects NoneAvailableProven() == true after a partial list")
+	if got := target.Tokens(); len(got) != 0 {
+		t.Errorf("[AC-075][S8-03] without evidence T = %v, want nothing", got)
 	}
 }
 
-// Known defect QA8-D2 (low): Security only evaluates the ZFS family with every
-// counted candidate in T, including a kernel-family package that is taken out of T
-// afterwards. AD-013 says ZFS is incomplete when F changes a package of a kernel
-// family; here the tools are approved while the kernel package is left out. It
-// needs a kernel-family package that a counted index offers, which only a forged
-// label can cause. The test asserts today's behaviour; flip it when fixed.
+// Finding S8-04 (medium), fixed: an index list that was read only in part is
+// refused (R13) and its offers never become complete, so a result can no longer
+// claim "no security updates are available". The test asserted the defect before.
+// Covers AC-033, AC-034
+func TestIndexReader_PD_AC033_QA_S8_04_PartialListIsNotComplete(t *testing.T) {
+	state := qaState(t, qaRow("sec-a", "amd64", "1", "install"))
+	plan, changes := qaPlan(t, state, qaSummaryNone)
+	offers := newIndexOffers()
+	r := newIndexReader(map[string]bool{"sec-a": true}, offers, newListBudget(MaxIndexBytes))
+	// One stanza of another package; the stanza of sec-a was never delivered and
+	// the command was cut.
+	if _, err := r.Write([]byte("Package: other\nVersion: 1\nArchitecture: all\n\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.finish(PlanOutput{ExitCode: 100}); RefusalCode(err) != PlanRefuseSecurityUnknown {
+		t.Fatalf("[AC-033][S8-04] finish = %v, want %s", err, PlanRefuseSecurityUnknown)
+	}
+	_, err := securityTarget(securityInput{
+		targetInput: targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare, Pins: noPinsEvidence{}},
+		Counted:     offers, Dropped: newIndexOffers(),
+	})
+	wantRefusal(t, err, PlanRefuseSecurityUnknown)
+}
+
+// Finding QA8-D2 (low), fixed: Security only builds the counted set only after the
+// kernel-family packages were taken out, so ZFS tools are not approved while the
+// kernel package they wait for is left out. The test asserted the defect before.
 // Covers AC-063
-func TestFamilies_PD_AC063_QA_KnownDefectQA8_D2_ZFSApprovedWhileKernelFamilyIsLeftOut(t *testing.T) {
+func TestFamilies_PD_AC063_QA_QA8_D2_ZFSWaitsWhileKernelFamilyIsLeftOut(t *testing.T) {
 	state := qaState(t,
 		qaRow("proxmox-kernel-6.8", "amd64", "1", "install"),
 		qaRow("zfsutils-linux", "amd64", "1", "install"))
@@ -671,14 +693,15 @@ func TestFamilies_PD_AC063_QA_KnownDefectQA8_D2_ZFSApprovedWhileKernelFamilyIsLe
 			t.Fatal(err)
 		}
 	}
+	counted.pending = 0
 	target, err := securityTarget(securityInput{
-		targetInput: targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare},
-		Counted:     counted,
+		targetInput: targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare, Pins: noPinsEvidence{}},
+		Counted:     counted, Dropped: newIndexOffers(),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := target.Tokens(); len(got) != 1 || got[0] != "zfsutils-linux" {
-		t.Errorf("QA8-D2: T = %v; defect expects zfsutils-linux alone (AD-013 wants nothing)", got)
+	if got := target.Tokens(); len(got) != 0 {
+		t.Errorf("[AC-063][QA8-D2] T = %v, want nothing: zfsutils-linux waits for the kernel family", got)
 	}
 }

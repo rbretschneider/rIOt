@@ -84,14 +84,14 @@ func TestFamilies_PD_AC075_QA_KernelPackageAndZFSTools(t *testing.T) {
 	}
 	// A kernel package that F changes keeps the ZFS tools back (the module may sit in it).
 	state, plan, changes := build(false)
-	_, err := selectedTarget(targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare}, []string{"zfsutils-linux"})
+	_, err := selectedTarget(targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare, Pins: noPinsEvidence{}}, []string{"zfsutils-linux"})
 	r := wantRefusal(t, err, PlanRefuseIncompleteFamily)
 	if len(r.Groups) == 0 || r.Groups[0].Reason != GroupMissing || !hasString(r.Groups[0].Names, "linux-image-6.1-amd64") {
 		t.Errorf("[AC-063] groups %+v, want missing with the kernel package", r.Groups)
 	}
 	// A held kernel does the same, and is named first.
 	state, plan, changes = build(true)
-	_, err = selectedTarget(targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare}, []string{"zfsutils-linux"})
+	_, err = selectedTarget(targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare, Pins: noPinsEvidence{}}, []string{"zfsutils-linux"})
 	r = wantRefusal(t, err, PlanRefuseIncompleteFamily)
 	if len(r.Groups) == 0 || r.Groups[0].Reason != GroupHeld || !hasString(r.Groups[0].Names, "linux-image-6.1-amd64") {
 		t.Errorf("[AC-075] groups %+v, want held with the kernel package", r.Groups)
@@ -101,19 +101,19 @@ func TestFamilies_PD_AC075_QA_KernelPackageAndZFSTools(t *testing.T) {
 // A stanza with a key that names no distribution keyring does not prove the host.
 // Covers AC-033
 func TestKeyRule_PD_AC033_QA_ForeignKeyDoesNotProveTheHost(t *testing.T) {
-	row, _ := archiveRowFor(osRelease{ID: "debian", Codename: "bookworm"})
+	sys := osRelease{ID: "debian", Codename: "bookworm"}
 	mk := func(file string, signed string, has bool) indexTarget {
 		return indexTarget{Origin: "Debian", Label: "Debian-Security", Codename: "bookworm-security", CreatedBy: "Packages",
 			Filename: "/var/lib/apt/lists/" + file, SignedBy: signed, HasSignedBy: has}
 	}
-	sel, err := selectSecurityIndexes(row, []indexTarget{mk("a_Packages", "/tmp/other.gpg", true), mk("b_Packages", "", false)})
+	sel, err := selectSecurityIndexes(sys, []indexTarget{mk("a_Packages", "/tmp/other.gpg", true), mk("b_Packages", "", false)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(sel.Dropped) != 1 || sel.Dropped[0].Filename != "/var/lib/apt/lists/a_Packages" || len(sel.Counted) != 1 || !sel.CountedWithoutKey {
 		t.Errorf("[AC-033] counted %+v dropped %+v: want the unsigned one counted (no stanza is proven) and the foreign one dropped", sel.Counted, sel.Dropped)
 	}
-	if _, err = selectSecurityIndexes(row, []indexTarget{mk("../x", "", false)}); err == nil {
+	if _, err = selectSecurityIndexes(sys, []indexTarget{mk("../x", "", false)}); err == nil {
 		t.Errorf("[AC-033] a file outside the lists directory was accepted")
 	}
 }
@@ -122,7 +122,7 @@ func TestKeyRule_PD_AC033_QA_ForeignKeyDoesNotProveTheHost(t *testing.T) {
 // Covers AC-033
 func TestIndexReader_PD_AC033_QA_DefaultLimitIs256MiB(t *testing.T) {
 	block := []byte("X: " + strings.Repeat("v", 1<<20-4) + "\n")
-	r := newIndexReader(map[string]bool{"foo": true}, newIndexOffers(), 0)
+	r := newIndexReader(map[string]bool{"foo": true}, newIndexOffers(), newListBudget(MaxIndexBytes))
 	for i := 0; i < MaxIndexBytes>>20; i++ {
 		if _, err := r.Write(block); err != nil {
 			t.Fatalf("[AC-033] block %d of the limit: %v", i, err)

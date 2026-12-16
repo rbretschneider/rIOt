@@ -35,6 +35,7 @@ const (
 const (
 	GroupHeld       = "held"
 	GroupKeptBack   = "kept_back"
+	GroupPinned      = "pinned"
 	GroupUnproven   = "not_provable"
 	GroupMissing    = "missing"
 	GroupKernelFam  = "kernel_family"
@@ -247,12 +248,19 @@ type simSummary struct {
 type simPlan struct {
 	lines   []simLine
 	summary *simSummary
-	// keptBack is the block "The following packages have been kept back:". It is
-	// only usable together with a summary whose "not upgraded" count equals its
-	// length (AD-013).
-	keptBack     map[string]bool
-	keptBackSize int
-	keptBackOK   bool
+	// keptBack is the block "The following packages have been kept back:", nil if
+	// there was none. It is only usable together with a summary whose "not
+	// upgraded" count equals its length, and only after resolve has matched every
+	// name of it to an installed instance (AD-013, S8-02).
+	keptBack map[string]bool
+	// keptTokens counts the names of the block as printed; keptReadable is false if
+	// one of them failed the grammar or the block came twice.
+	keptTokens   int
+	keptReadable bool
+	// keptInstances caches the installed instances that the block names, for keptState.
+	keptInstances map[string]bool
+	keptResolved  bool
+	keptState     *dpkgState
 }
 
 // parseFullPlan parses the simulation F of `apt-get -s dist-upgrade`. Unmet
@@ -267,6 +275,18 @@ func parseProofPlan(out PlanOutput) (*simPlan, error) {
 	return parseSimulation(out, PlanRefuseNeedsOthers)
 }
 
+// parseSimulation reads a simulation. Besides the line forms of AD-002 it makes
+// these tests, each of which only ever refuses:
+//
+//   - no carriage return anywhere in stdout: a "\r" would hide the rest of a line
+//     from every parser that splits at "\n" (QA8-D1);
+//   - after the first plan line every line that is not empty is a plan line: a
+//     repository label with a line break makes apt print the rest of a plan line on
+//     a line of its own, and read alone, the first half shows a wrong architecture
+//     (S8-08);
+//   - if the summary line is there, its counts of upgraded, newly installed and
+//     removed packages equal the plan lines that were read (S8-02);
+//   - a package is never named twice, a repeated Conf line included (S8-12).
 func parseSimulation(out PlanOutput, unmetCode string) (*simPlan, error) {
 	if out.Unusable() {
 		return nil, refuse(PlanRefusePlanUnverified, "the simulation was cut, timed out or was interrupted")
@@ -280,13 +300,16 @@ func parseSimulation(out PlanOutput, unmetCode string) (*simPlan, error) {
 		}
 		return nil, refuse(PlanRefusePlanUnverified, "the simulation exited with code %d", out.ExitCode)
 	}
-	plan := &simPlan{}
+	if strings.IndexByte(out.Stdout, '\r') >= 0 {
+		return nil, refuse(PlanRefusePlanUnverified, "the simulation holds a carriage return")
+	}
+	plan := &simPlan{keptReadable: true}
 	seen := map[string]bool{}
 	confs := []simLine{}
 	summaries := 0
 	inKept := false
-	keptTokens := 0
-	keptValid := true
+	seenPlanLine := false
+	var upgraded, installed, removed int
 	rest := out.Stdout
 	for rest != "" {
 		line := rest
@@ -298,9 +321,9 @@ func parseSimulation(out PlanOutput, unmetCode string) (*simPlan, error) {
 		if inKept {
 			if strings.HasPrefix(line, "  ") {
 				for _, tok := range strings.Fields(line) {
-					keptTokens++
-					if keptTokens > maxKeptBack || !ValidToken(tok) {
-						keptValid = false
+					plan.keptTokens++
+					if plan.keptTokens > maxKeptBack || !ValidToken(tok) {
+						plan.keptReadable = false
 						continue
 					}
 					plan.keptBack[tok] = true
@@ -309,8 +332,12 @@ func parseSimulation(out PlanOutput, unmetCode string) (*simPlan, error) {
 			}
 			inKept = false
 		}
+		if seenPlanLine && line != "" && !isPlanKeyword(line) {
+			return nil, refuse(PlanRefusePlanUnverified, "a line that is not a plan line follows the plan lines")
+		}
 		switch {
 		case isPlanKeyword(line):
+			seenPlanLine = true
 			if len(line) > maxPlanLine {
 				return nil, refuse(PlanRefusePlanUnverified, "a plan line is longer than %d bytes", maxPlanLine)
 			}
@@ -322,18 +349,26 @@ func parseSimulation(out PlanOutput, unmetCode string) (*simPlan, error) {
 				return nil, refuse(PlanRefusePlanUnverified, "unreadable plan line: %v", err)
 			}
 			key := kind + " " + sl.token
-			if kind != "Conf" && seen[key] {
+			if seen[key] {
 				return nil, refuse(PlanRefusePlanUnverified, "duplicate plan line for %s", sl.token)
 			}
 			seen[key] = true
-			if kind == "Conf" {
+			switch {
+			case kind == "Conf":
 				confs = append(confs, sl)
-			} else {
+			case sl.remove:
+				removed++
+				plan.lines = append(plan.lines, sl)
+			case sl.old != "":
+				upgraded++
+				plan.lines = append(plan.lines, sl)
+			default:
+				installed++
 				plan.lines = append(plan.lines, sl)
 			}
 		case line == "The following packages have been kept back:":
 			if plan.keptBack != nil {
-				keptValid = false
+				plan.keptReadable = false
 			}
 			plan.keptBack = map[string]bool{}
 			inKept = true
@@ -346,23 +381,25 @@ func parseSimulation(out PlanOutput, unmetCode string) (*simPlan, error) {
 			}
 		}
 	}
-	for _, c := range confs {
-		found := false
-		for _, l := range plan.lines {
-			if !l.remove && l.token == c.token && l.new == c.new {
-				found = true
-				break
-			}
+	unpacked := map[string]string{}
+	for _, l := range plan.lines {
+		if !l.remove {
+			unpacked[l.token] = l.new
 		}
-		if !found {
+	}
+	for _, c := range confs {
+		if v, ok := unpacked[c.token]; !ok || v != c.new {
 			return nil, refuse(PlanRefusePlanUnverified, "configure line for %s has no unpack line", c.token)
 		}
 	}
 	if summaries != 1 {
 		plan.summary = nil
 	}
-	plan.keptBackSize = keptTokens
-	plan.keptBackOK = keptValid && plan.summary != nil && plan.summary.NotUpgraded == len(plan.keptBack) && keptTokens == len(plan.keptBack)
+	if s := plan.summary; s != nil && (s.Upgraded != upgraded || s.NewlyInstalled != installed || s.ToRemove != removed) {
+		return nil, refuse(PlanRefusePlanUnverified,
+			"the summary counts %d upgraded, %d new and %d removed, the plan lines %d, %d and %d",
+			s.Upgraded, s.NewlyInstalled, s.ToRemove, upgraded, installed, removed)
+	}
 	return plan, nil
 }
 
@@ -599,31 +636,62 @@ const (
 	proofKeptBack
 )
 
-// Proof returns what the simulation says about an installed instance that it
-// does not change. native is the native architecture. The text is used only to
-// prove that a package is current or kept back, never that something is
-// missing (ADD 12.4 rule 22): a host setting that removes it gives proofUnknown.
-func (p *simPlan) Proof(name, arch, native string) currencyProof {
+// proof returns what the simulation says about an installed instance that it
+// does not change. The text is used only to prove that a package is current or
+// kept back, never that something is missing (ADD 12.4 rule 22): a host setting
+// that removes it gives proofUnknown, and so does any contradiction (S8-02):
+//
+//   - no summary line, or another wording;
+//   - a block of kept-back names together with "0 not upgraded";
+//   - "not upgraded" numbers that differ from the names of the block, a name that
+//     is repeated or fails the grammar, a block that comes twice;
+//   - a name of the block that matches no installed instance, or two names that
+//     match the same one.
+func (p *simPlan) proof(st *dpkgState, name, arch string) currencyProof {
 	if p == nil || p.summary == nil {
 		return proofUnknown
 	}
 	if p.summary.NotUpgraded == 0 {
-		if p.keptBack != nil && len(p.keptBack) != 0 {
+		if p.keptBack != nil {
 			return proofUnknown
 		}
 		return proofCurrent
 	}
-	if !p.keptBackOK {
+	if p.keptBack == nil || !p.keptReadable || p.keptTokens != len(p.keptBack) || p.summary.NotUpgraded != len(p.keptBack) {
 		return proofUnknown
 	}
-	tok := name
-	if arch != native && arch != "all" {
-		tok = name + ":" + arch
+	inst := p.keptInstancesIn(st)
+	if inst == nil {
+		return proofUnknown
 	}
-	if p.keptBack[tok] {
+	if inst[name+":"+arch] {
 		return proofKeptBack
 	}
 	return proofCurrent
+}
+
+// keptInstancesIn resolves the names of the kept-back block against the installed
+// state. It returns nil if one name matches no installed instance or if two names
+// match the same one.
+func (p *simPlan) keptInstancesIn(st *dpkgState) map[string]bool {
+	if p.keptResolved && p.keptState == st {
+		return p.keptInstances
+	}
+	p.keptResolved, p.keptState, p.keptInstances = true, st, nil
+	out := make(map[string]bool, len(p.keptBack))
+	for tok := range p.keptBack {
+		inst, ok := st.ResolveToken(tok)
+		if !ok {
+			return nil
+		}
+		key := inst.Name + ":" + inst.Arch
+		if out[key] {
+			return nil
+		}
+		out[key] = true
+	}
+	p.keptInstances = out
+	return out
 }
 
 // ChangeKind classifies a resolved plan line.
@@ -758,6 +826,9 @@ type targetInput struct {
 	Compare func(a, b string) int
 	// Limit is the most packages one run may install; 0 means MaxPlanTokens.
 	Limit int
+	// Pins answers the second question about a member that apt calls current: does
+	// a pin hide a newer version? nil means "not known" (S8-03).
+	Pins pinOracle
 }
 
 func (in targetInput) limit() int {
@@ -768,7 +839,22 @@ func (in targetInput) limit() int {
 }
 
 func (in targetInput) familyInput(set *familySet, inT map[string]bool) familyEval {
-	return familyEval{State: in.State, Plan: in.Plan, Changes: in.Changes, InT: inT, Class: in.Class, Set: set}
+	return familyEval{State: in.State, Plan: in.Plan, Changes: in.Changes, InT: inT, Class: in.Class, Set: set, Pins: in.Pins}
+}
+
+// precheck is what both target builders require on their own, so that a caller
+// that skipped a step still cannot get a target out of a state that failed it
+// (S8-01): the injected rules exist, no package is unfinished (R14), and F has no
+// removal or downgrade (R12). A missing classifier or comparison is a refusal,
+// not a crash.
+func (in targetInput) precheck() error {
+	if in.State == nil || in.Plan == nil || in.Class == nil || in.Compare == nil {
+		return refuse(PlanRefusePlanUnverified, "the plan, the state or a rule for the target is missing")
+	}
+	if names := in.State.Unfinished(); len(names) > 0 {
+		return refuseNames(PlanRefuseStateBroken, "packages are not fully installed", names)
+	}
+	return checkFullPlan(in.Changes)
 }
 
 // checkSelectionEarly makes the refusals that need nothing but the state query
@@ -816,6 +902,9 @@ func checkSelectionEarly(state *dpkgState, class func(string) string, names []st
 // every ticked name covers all its instances in F; a name that is no upgrade in F
 // is R9; and a family of which a part is ticked must be complete, else R17.
 func selectedTarget(in targetInput, names []string) (*planTarget, error) {
+	if err := in.precheck(); err != nil {
+		return nil, err
+	}
 	if err := checkSelectionEarly(in.State, in.Class, names); err != nil {
 		return nil, err
 	}
@@ -824,10 +913,12 @@ func selectedTarget(in targetInput, names []string) (*planTarget, error) {
 		ticked[n] = true
 	}
 	upgradable := map[string]bool{}
+	inT := map[string]bool{}
 	var t0 []PlanChange
 	for _, c := range in.Changes {
 		if c.Kind == ChangeUpgrade && ticked[c.Name] {
 			upgradable[c.Name] = true
+			inT[c.Name+":"+c.Arch] = true
 			t0 = append(t0, c)
 		}
 	}
@@ -849,7 +940,7 @@ func selectedTarget(in targetInput, names []string) (*planTarget, error) {
 		}
 	}
 	for _, key := range sortedKeys(families) {
-		rep := evaluateFamily(in.familyInput(set, ticked), families[key])
+		rep := evaluateFamily(in.familyInput(set, inT), families[key])
 		if !rep.Complete() {
 			var all []string
 			for _, g := range rep.Groups() {
@@ -876,7 +967,8 @@ func sortedKeys[V any](m map[string]V) []string {
 
 // securityInput adds the security indexes to targetInput. Counted holds the
 // offers of the indexes that count, Dropped those of the indexes that matched
-// the archive but did not; Selection says which is which.
+// the archive but did not; Selection says which is which. Both must have been
+// read to their end (S8-04).
 type securityInput struct {
 	targetInput
 	Selection        indexSelection
@@ -885,11 +977,21 @@ type securityInput struct {
 
 // securityTarget builds T for Security only (AD-002, AD-003, AD-013): the
 // upgrades of F that a counted index offers with exactly that name, version and
-// architecture, minus held and kernel/GPU packages, minus every kernel family
-// and every incomplete family, which are left out and named. A security update
-// that Patch everything would not install is never in T, because F is the upper
-// limit.
+// architecture, minus held and kernel/GPU packages, minus every package of which
+// F moves more instances than the list offers, minus every kernel family and every
+// incomplete family, which are left out and named. A security update that Patch
+// everything would not install is never in T, because F is the upper limit.
+//
+// The order matters (QA8-D2): kernel families are taken out first, and the set
+// that the other families are measured against is built from what is left. A
+// family is measured by instance, name and architecture (S8-10).
 func securityTarget(in securityInput) (*planTarget, error) {
+	if err := in.precheck(); err != nil {
+		return nil, err
+	}
+	if in.Counted == nil || !in.Counted.complete() || (in.Dropped != nil && !in.Dropped.complete()) {
+		return nil, r13("a package list was not read to its end")
+	}
 	why := map[string]LeftOut{}
 	for _, p := range in.State.Installed() {
 		switch {
@@ -899,49 +1001,66 @@ func securityTarget(in securityInput) (*planTarget, error) {
 			why[p.Name] = LeftOut{Name: p.Name, Reason: LeftOutKernelGPU}
 		}
 	}
-	var cand []PlanChange
+	moved := map[string]int{}
 	for _, c := range in.Changes {
-		if c.Kind == ChangeUpgrade && in.Counted.Has(c.Name, c.NewArch, c.New) {
-			if _, out := why[c.Name]; !out {
-				cand = append(cand, c)
-			}
+		if c.Kind == ChangeUpgrade || c.Kind == ChangeNew {
+			moved[c.Name]++
 		}
 	}
+	offered := map[string]int{}
+	var cand []PlanChange
+	for _, c := range in.Changes {
+		if _, out := why[c.Name]; out || c.Kind != ChangeUpgrade || !in.Counted.Has(c.Name, c.NewArch, c.New) {
+			continue
+		}
+		offered[c.Name]++
+		cand = append(cand, c)
+	}
+	// apt moves all instances of a Multi-Arch package together (M6). If the list
+	// offers only some of them, the proof would show the others as extras and end
+	// the whole run, so the package is left out alone.
+	for name, n := range offered {
+		if n != moved[name] {
+			why[name] = LeftOut{Name: name, Reason: LeftOutOther, Detail: "not every installed architecture of it is in the security list"}
+		}
+	}
+	cand = withoutNames(cand, why)
 	set := newFamilySet(in.State, in.Changes)
+	// Kernel families first: they are never installed here.
+	var rest []PlanChange
+	for _, c := range cand {
+		if f, ok := set.Of(c.Name); ok && f.Kernel {
+			why[c.Name] = LeftOut{Name: c.Name, Reason: LeftOutFamily, Detail: f.Label + " packages are only upgraded by Patch everything"}
+			continue
+		}
+		rest = append(rest, c)
+	}
 	inT := map[string]bool{}
 	families := map[string]Family{}
-	for _, c := range cand {
-		inT[c.Name] = true
+	for _, c := range rest {
+		inT[c.Name+":"+c.Arch] = true
 		if f, ok := set.Of(c.Name); ok {
 			families[f.Key()] = f
 		}
 	}
-	out := map[string]LeftOut{}
+	blocked := map[string]string{}
 	for _, key := range sortedKeys(families) {
 		fam := families[key]
-		var detail string
-		if fam.Kernel {
-			detail = fam.Label + " packages are only upgraded by Patch everything"
-		} else if rep := evaluateFamily(in.familyInput(set, inT), fam); !rep.Complete() {
-			detail = fam.Label + ": " + describeBlockers(rep)
-		} else {
-			continue
-		}
-		for _, c := range cand {
-			if f, ok := set.Of(c.Name); ok && f.Key() == key {
-				out[c.Name] = LeftOut{Name: c.Name, Reason: LeftOutFamily, Detail: detail}
-			}
+		if rep := evaluateFamily(in.familyInput(set, inT), fam); !rep.Complete() {
+			blocked[key] = fam.Label + ": " + describeBlockers(rep)
 		}
 	}
 	var chosen []PlanChange
 	finalT := map[string]bool{}
-	for _, c := range cand {
-		if lo, gone := out[c.Name]; gone {
-			why[c.Name] = lo
-			continue
+	for _, c := range rest {
+		if f, ok := set.Of(c.Name); ok {
+			if detail, gone := blocked[f.Key()]; gone {
+				why[c.Name] = LeftOut{Name: c.Name, Reason: LeftOutFamily, Detail: detail}
+				continue
+			}
 		}
 		chosen = append(chosen, c)
-		finalT[c.Name] = true
+		finalT[c.Name+":"+c.Arch] = true
 	}
 	if len(chosen) > in.limit() {
 		return nil, refuse(PlanRefusePlanUnverified, "Security only needs %d packages, the limit is %d", len(chosen), in.limit())
@@ -954,6 +1073,16 @@ func securityTarget(in securityInput) (*planTarget, error) {
 	return &planTarget{Changes: chosen, LeftOut: left}, nil
 }
 
+func withoutNames(changes []PlanChange, drop map[string]LeftOut) []PlanChange {
+	var out []PlanChange
+	for _, c := range changes {
+		if _, gone := drop[c.Name]; !gone {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
 // describeBlockers names what holds a family back, held members first.
 func describeBlockers(rep familyReport) string {
 	var parts []string
@@ -963,6 +1092,8 @@ func describeBlockers(rep familyReport) string {
 			parts = append(parts, strings.Join(g.Names, ", ")+" held")
 		case GroupKeptBack:
 			parts = append(parts, strings.Join(g.Names, ", ")+" kept back")
+		case GroupPinned:
+			parts = append(parts, strings.Join(g.Names, ", ")+" held back by a pin")
 		case GroupUnproven:
 			parts = append(parts, "could not check "+strings.Join(g.Names, ", "))
 		case GroupMissing:

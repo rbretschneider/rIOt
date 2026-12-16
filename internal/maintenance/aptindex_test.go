@@ -6,13 +6,12 @@ import (
 	"testing"
 )
 
-func debianRow(t *testing.T, codename string) archiveRow {
+func debianRow(t *testing.T, codename string) osRelease {
 	t.Helper()
-	row, ok := archiveRowFor(osRelease{ID: "debian", Codename: codename})
-	if !ok {
+	if _, ok := archiveRowFor(osRelease{ID: "debian", Codename: codename}); !ok {
 		t.Fatalf("no archive row for debian %s", codename)
 	}
-	return row
+	return osRelease{ID: "debian", Codename: codename}
 }
 
 func TestOSRelease_PD_AC033_Parse(t *testing.T) {
@@ -188,11 +187,11 @@ func readOffers(t *testing.T, rel, file string, wanted ...string) *indexOffers {
 		w[n] = true
 	}
 	offers := newIndexOffers()
-	r := newIndexReader(w, offers, 0)
+	r := newIndexReader(w, offers, newListBudget(MaxIndexBytes))
 	if _, err := r.Write([]byte(mustRecording(t, rel, file))); err != nil {
 		t.Fatalf("%s/%s: %v", rel, file, err)
 	}
-	if err := r.Finish(); err != nil {
+	if err := r.finish(PlanOutput{}); err != nil {
 		t.Fatalf("%s/%s: %v", rel, file, err)
 	}
 	return offers
@@ -218,14 +217,14 @@ func TestIndexReader_PD_AC033_ChunkedWritesGiveTheSameAnswer(t *testing.T) {
 	text := mustRecording(t, "trixie", "packages_sec.stdout")
 	for _, size := range []int{1, 2, 7, 64, len(text)} {
 		offers := newIndexOffers()
-		r := newIndexReader(map[string]bool{"sec-a": true}, offers, 0)
+		r := newIndexReader(map[string]bool{"sec-a": true}, offers, newListBudget(MaxIndexBytes))
 		for i := 0; i < len(text); i += size {
 			end := min(i+size, len(text))
 			if _, err := r.Write([]byte(text[i:end])); err != nil {
 				t.Fatalf("chunk %d: %v", size, err)
 			}
 		}
-		if err := r.Finish(); err != nil || !offers.Has("sec-a", "all", "2") {
+		if err := r.finish(PlanOutput{}); err != nil || !offers.Has("sec-a", "all", "2") {
 			t.Errorf("[AC-033] chunk size %d: err %v, offers sec-a=%v", size, err, offers.Has("sec-a", "all", "2"))
 		}
 	}
@@ -243,24 +242,24 @@ func TestIndexReader_PD_AC033_HostileListsRefuse(t *testing.T) {
 		"overlong field":               "Package: sec-a\nVersion: " + strings.Repeat("1", maxIndexLine) + "\nArchitecture: all\n\n",
 	}
 	for name, text := range cases {
-		r := newIndexReader(map[string]bool{"sec-a": true}, newIndexOffers(), 0)
+		r := newIndexReader(map[string]bool{"sec-a": true}, newIndexOffers(), newListBudget(MaxIndexBytes))
 		_, err := r.Write([]byte(text))
 		if err == nil {
-			err = r.Finish()
+			err = r.finish(PlanOutput{})
 		}
 		if err == nil {
 			t.Errorf("[AC-033] %s must refuse", name)
 		}
 	}
 	// A stanza of a package that is not installed is not looked at beyond its fields.
-	r := newIndexReader(map[string]bool{"sec-a": true}, newIndexOffers(), 0)
-	if _, err := r.Write([]byte("Package: Weird_Name\nVersion: x y\nArchitecture: all\n\n" + good)); err != nil || r.Finish() != nil {
+	r := newIndexReader(map[string]bool{"sec-a": true}, newIndexOffers(), newListBudget(MaxIndexBytes))
+	if _, err := r.Write([]byte("Package: Weird_Name\nVersion: x y\nArchitecture: all\n\n" + good)); err != nil || r.finish(PlanOutput{}) != nil {
 		t.Errorf("[AC-033] a stanza of an unrelated package with odd values must be skipped, err %v", err)
 	}
 }
 
 func TestIndexReader_PD_AC033_LimitStopsTheRead(t *testing.T) {
-	r := newIndexReader(map[string]bool{}, newIndexOffers(), 64)
+	r := newIndexReader(map[string]bool{}, newIndexOffers(), newListBudget(64))
 	_, err := r.Write([]byte(strings.Repeat("Package: aaaa\nVersion: 1\nArchitecture: all\n\n", 4)))
 	if !errors.Is(err, errIndexTooLarge) {
 		t.Fatalf("[AC-033] err = %v, want errIndexTooLarge", err)
@@ -290,7 +289,7 @@ func TestLeftOut_PD_AC034_CountsAndReasons(t *testing.T) {
 	_ = counted.add("current", "all", "5")
 	_ = dropped.add("onlydrop", "all", "2")
 	why := map[string]LeftOut{"heldp": {Name: "heldp", Reason: LeftOutHeld}, "fam": {Name: "fam", Reason: LeftOutFamily, Detail: "x"}}
-	sum := computeLeftOut(state, counted, dropped, true, map[string]bool{"in-t": true}, why, testCompare)
+	sum := computeLeftOut(state, counted, dropped, true, map[string]bool{"in-t:all": true}, why, testCompare)
 	got := map[string]string{}
 	for _, it := range sum.Items {
 		got[it.Name] = it.Reason
@@ -391,13 +390,13 @@ func FuzzIndexReader_PD_AC033(f *testing.F) {
 			chunk = 1
 		}
 		offers := newIndexOffers()
-		r := newIndexReader(map[string]bool{"sec-a": true, "aa": true}, offers, 1<<16)
+		r := newIndexReader(map[string]bool{"sec-a": true, "aa": true}, offers, newListBudget(1<<16))
 		for i := 0; i < len(text); i += chunk {
 			if _, err := r.Write([]byte(text[i:min(i+chunk, len(text))])); err != nil {
 				return
 			}
 		}
-		if r.Finish() != nil {
+		if r.finish(PlanOutput{}) != nil {
 			return
 		}
 		for _, list := range offers.byName {
