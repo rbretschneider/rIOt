@@ -202,8 +202,9 @@ func TestReader_PD_C22_QA_SafeReadsRefuseWritableAndOversizeFiles(t *testing.T) 
 	if _, err = readOSReleaseAt(bad, missing); err == nil {
 		t.Errorf("[AC-033] a world-writable os-release was read")
 	}
-	if o, err := readOSReleaseAt(bad, pGood); err != nil || o.ID != "debian" {
-		t.Errorf("[AC-033] the fallback was not used for an unsafe primary: %+v %v", o, err)
+	// S8-12: a file that is there but unsafe is not a reason to read another one.
+	if o, err := readOSReleaseAt(bad, pGood); RefusalCode(err) != PlanRefuseSecurityUnknown {
+		t.Errorf("[AC-033][S8-12] an unsafe primary must refuse and not fall back: %+v %v", o, err)
 	}
 	big := filepath.Join(dir, "os-big")
 	if err = os.WriteFile(big, []byte(good+"#"+strings.Repeat("c", MaxOSReleaseBytes)), 0644); err != nil {

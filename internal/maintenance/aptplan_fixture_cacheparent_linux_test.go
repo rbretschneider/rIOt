@@ -326,7 +326,14 @@ func TestApt_PD_AC061_ForeignCacheParentCounterTest(t *testing.T) {
 	w := newPlanWorld(t, false)
 	removeTmpCache(t)
 	t.Cleanup(func() { removeTmpCache(t) })
-	w.writeConf(dietPiCacheConf + "Dir::Cache::pkgcache \"pkgcache.bin\";\nDir::Cache::srcpkgcache \"srcpkgcache.bin\";\n")
+	w.writeConf(dietPiCacheConf)
+	// The image ships a file that empties the package caches and sorts late; a later
+	// one turns them on again.
+	const cacheOn = "/etc/apt/apt.conf.d/zz-riot-cache-on"
+	if err := os.WriteFile(cacheOn, []byte("Dir::Cache::pkgcache \"pkgcache.bin\";\nDir::Cache::srcpkgcache \"srcpkgcache.bin\";\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(cacheOn) })
 	makeDecoy(t, cacheDecoy)
 	symlinkT(t, cacheDecoy, cacheTmp)
 	watch := newDirWatch(t)

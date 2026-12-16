@@ -4,15 +4,16 @@ package maintenance
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
-
 )
 
 // Real apt tests of the plan library (PATCH-DASH-001 slice 8, ADD 8.3). Nothing
@@ -140,8 +141,31 @@ func (w *planWorld) try(name string, args ...string) (string, error) {
 	return string(out), err
 }
 
+// debCache keeps the built packages for the whole test process. The packages are
+// synthetic and the same in every test; only the apt and dpkg state differs, and
+// that is never shared. The cache is a convenience for the run time of the
+// fixture and removes no isolation between tests.
+var (
+	debCacheOnce sync.Once
+	debCacheDir  string
+	debCacheErr  error
+)
+
+func sharedDebDir() (string, error) {
+	debCacheOnce.Do(func() { debCacheDir, debCacheErr = os.MkdirTemp("", "riot-plan-debs-") })
+	return debCacheDir, debCacheErr
+}
+
 func (w *planWorld) build(p offered) string {
 	w.t.Helper()
+	cached, err := sharedDebDir()
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	key := fmt.Sprintf("%s_%s_%s_%s_%x.deb", p.name, p.version, p.arch, p.repo, sha256.Sum256([]byte(strings.Join(p.extra, "\n"))))
+	if _, err := os.Stat(filepath.Join(cached, key)); err == nil {
+		return filepath.Join(cached, key)
+	}
 	dir := filepath.Join(w.debs, fmt.Sprintf("src-%s-%s-%s-%s", p.name, p.version, p.arch, p.repo))
 	if err := os.MkdirAll(filepath.Join(dir, "DEBIAN"), 0o755); err != nil {
 		w.t.Fatal(err)
@@ -163,7 +187,14 @@ func (w *planWorld) build(p offered) string {
 	}
 	deb := dir + ".deb"
 	w.run("dpkg-deb", "--build", "--root-owner-group", dir, deb)
-	return deb
+	data, err := os.ReadFile(deb)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cached, key), data, 0o644); err != nil {
+		w.t.Fatal(err)
+	}
+	return filepath.Join(cached, key)
 }
 
 func (w *planWorld) publish(repo, origin, label, suite, codename string, pkgs []offered) {
@@ -293,6 +324,9 @@ func (r *planRunner) exec(cmd planCommand, install bool) PlanOutput {
 	lim := CommandLimits{Timeout: 2 * time.Minute, Grace: planGraceQuick}
 	if install {
 		lim = CommandLimits{Timeout: 5 * time.Minute, Grace: planGraceInstall}
+		// These fixtures stand in for a step that has proven and confirmed the target.
+		r.argv.Confirmed = true
+		r.argv.Installed = true
 	}
 	out, err := runPlanCommand(context.Background(), func(path string, args []string) bool {
 		return planCommandAllowed(r.argv, path, args)
@@ -742,6 +776,7 @@ func TestApt_PD_C22_MarksAreRestoredAfterInstall(t *testing.T) {
 		t.Fatalf("[X6] marks to restore = %v, want [auto-f]", restore)
 	}
 	r.argv.MarkTokens = restore
+	r.argv.Installed = true
 	if out := r.exec(mustCommand(t)(markAutoCommand(restore)), false); !out.Succeeded() {
 		t.Fatalf("[X6] apt-mark auto failed (exit %d): %s", out.ExitCode, out.Stderr)
 	}
