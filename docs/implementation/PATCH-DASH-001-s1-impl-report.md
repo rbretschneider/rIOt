@@ -14,6 +14,8 @@ Stack: Go 1.24 module `github.com/DesyncTheThird/rIOt`, standard `testing`, Pyth
 4. `f75ad74` feat: doctor
 5. `95ddc7d` config: installer
 6. `596755e` docs: README, CHANGELOG, `docs/ops/os-maintenance.md`
+7. `015dd03` docs: this report (first version)
+8. `7da64b1` test: real previous-helper rollback test (C25, AC-071), the CI step, and this report update (one commit, not split)
 
 ## AC table
 
