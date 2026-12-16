@@ -3,6 +3,7 @@
 package selfupdate
 
 import (
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -92,7 +93,8 @@ func phaseUpdate(t *testing.T) {
 	})
 }
 
-var hexHash = regexp.MustCompile(`[0-9a-f]{64}`)
+// AC-002: the refusal names the hash of the file and the one that was signed.
+var hashRefusal = regexp.MustCompile(`has hash ([0-9a-f]{64}), the signed list says ([0-9a-f]{64})`)
 
 // failedEvent waits for the n-th agent_update_failed event since the last Reset.
 func failedEvent(t *testing.T, n int, limit time.Duration) string {
@@ -115,7 +117,7 @@ func phaseRefuse(t *testing.T) {
 
 	t.Run("AC-002: a changed download is refused and named by its hash", func(t *testing.T) {
 		defer dumpOnFailure(t)
-		buildRelease(t, spec{version: "9.0.5"})
+		rel := buildRelease(t, spec{version: "9.0.5"})
 		w.stub.Reset()
 		w.stub.Offer("9.0.5")
 		w.stub.SetTamper(func(name string, data []byte) []byte {
@@ -128,8 +130,9 @@ func phaseRefuse(t *testing.T) {
 		lp := launcherPIDs()
 		triggerCheck(t)
 		msg := failedEvent(t, 1, 3*time.Minute)
-		if !strings.Contains(msg, "checksum mismatch") || !hexHash.MatchString(msg) {
-			t.Errorf("the failed event must name the checksum mismatch and a hash: %q", msg)
+		good := sha256File(t, filepath.Join(rel.Dir, localAgentName()))
+		if m := hashRefusal.FindStringSubmatch(msg); m == nil || m[1] == good || m[2] != good {
+			t.Errorf("the failed event must name the hash of the changed file and the signed one (%s): %q", good, msg)
 		}
 		waitVersion(t, "9.0.4", time.Minute)
 		step(t, "BR-003: the same refusal is reported once")

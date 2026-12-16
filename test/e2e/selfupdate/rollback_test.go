@@ -3,6 +3,7 @@
 package selfupdate
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +19,8 @@ func updateEventTotal() int {
 	return n
 }
 
+var agentSection = regexp.MustCompile(`\nagent:\n( +)`)
+
 // setConfirmMinutes writes agent.update_confirm_minutes into agent.yaml and
 // restarts the agent so it reads it.
 func setConfirmMinutes(t *testing.T, minutes string) {
@@ -30,7 +33,12 @@ func setConfirmMinutes(t *testing.T, minutes string) {
 	if strings.Contains(text, "update_confirm_minutes") {
 		return
 	}
-	text = strings.Replace(text, "agent:\n", "agent:\n  update_confirm_minutes: "+minutes+"\n", 1)
+	// The agent may have rewritten the file with another indentation: keep it.
+	m := agentSection.FindStringSubmatch(text)
+	if m == nil {
+		t.Fatal("the configuration has no agent section")
+	}
+	text = strings.Replace(text, m[0], "\nagent:\n"+m[1]+"update_confirm_minutes: "+minutes+"\n"+m[1], 1)
 	if err := rootWriteFile(lay.config, []byte(text), "600"); err != nil {
 		t.Fatal(err)
 	}
