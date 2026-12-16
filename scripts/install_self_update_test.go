@@ -276,7 +276,7 @@ func TestInstallSelfUpdate_SEC003_PrivateTempFolder(t *testing.T) {
 	if !strings.Contains(win, "Copy-Item -LiteralPath $src -Destination (Join-Path $script:TmpDir $Name)") {
 		t.Error("Windows: -AssetDir files must be copied into the private folder")
 	}
-	if !strings.Contains(mac, "trap cleanup EXIT") || !strings.Contains(win, "finally {") {
+	if !strings.Contains(mac, "trap on_exit EXIT") || !strings.Contains(win, "finally {") {
 		t.Error("the work folder must be removed at every exit")
 	}
 }
@@ -358,10 +358,10 @@ func TestInstallSelfUpdate_AC035_RefusalsBeforeAnyChange(t *testing.T) {
 
 func TestInstallSelfUpdate_SEC012_UninstalledDuringMoveRestoresNothing(t *testing.T) {
 	mac, win := macScript(t), winScript(t)
-	if !regexp.MustCompile(`13\) die 1 "The device was uninstalled`).MatchString(mac) {
+	if !regexp.MustCompile(`13\) NO_RESTORE=1; die 1 "The device was uninstalled`).MatchString(mac) {
 		t.Error("mac: wait exit 13 must end the script without a restore")
 	}
-	if !regexp.MustCompile(`13 \{ Fail 1 'The device was uninstalled`).MatchString(win) {
+	if !regexp.MustCompile(`13 \{ \$script:NoRestore = \$true; Fail 1 .The device was uninstalled`).MatchString(win) {
 		t.Error("Windows: wait exit 13 must end the script without a restore")
 	}
 }
@@ -468,4 +468,131 @@ func TestInstallSelfUpdate_StampTool(t *testing.T) {
 			t.Errorf("a placeholder that occurs twice must be refused; output: %s", out)
 		}
 	})
+}
+
+// ---------------------------------------------------------------- review round: restore on every failure
+
+func TestInstallSelfUpdate_Review_MacRestoresAtTheSingleExitPoint(t *testing.T) {
+	code := codeLines(macScript(t))
+	for _, want := range []string{
+		"trap on_exit EXIT",
+		"trap '' PIPE",
+		"trap '' HUP",
+		"trap 'exit 130' INT",
+		"trap 'exit 143' TERM",
+	} {
+		if !strings.Contains(code, want) {
+			t.Errorf("install-macos.sh lacks %q", want)
+		}
+	}
+	if strings.Contains(code, "trap cleanup EXIT") {
+		t.Error("the exit trap must be on_exit (restore and clean-up), not cleanup alone")
+	}
+	exit := between(t, code, "on_exit() {", "\n}\n")
+	for _, want := range []string{`"$CRITICAL" = 1`, `"$NO_RESTORE" = 0`, `restore_former "$CASE"`, "rc=7", `exit "$rc"`} {
+		if !strings.Contains(exit, want) {
+			t.Errorf("on_exit lacks %q", want)
+		}
+	}
+	// The critical section starts in save_backup, before anything is created.
+	backup := between(t, code, "save_backup() {", "\n}\n")
+	if !strings.Contains(backup, "enter_critical") || strings.Index(backup, "enter_critical") > strings.Index(backup, "make_dir") {
+		t.Error("save_backup must enter the critical section first")
+	}
+	// No call may restore on its own: that would skip the exit point.
+	if strings.Contains(between(t, code, "fail_restore() {", "\n}\n"), "restore_former") {
+		t.Error("fail_restore must only end the script; the restore runs at on_exit")
+	}
+	// The two exceptions.
+	if !regexp.MustCompile(`13\) NO_RESTORE=1; die 1`).MatchString(code) {
+		t.Error("exit 13 (uninstalled) must restore nothing")
+	}
+	if !strings.Contains(between(t, code, "wait_id() {", "\n}\n"), "NO_RESTORE=1") {
+		t.Error("a failed trial after a healthy launcher upgrade must keep the new launcher")
+	}
+	// Exit codes survive: 4 for an unsafe folder.
+	if !strings.Contains(code, `fail_restore "A folder is not safe for the agent." 4`) {
+		t.Error("an unsafe folder at stage must exit 4 after the restore")
+	}
+}
+
+func TestInstallSelfUpdate_Review_WindowsRestoresAtTheSingleExitPoint(t *testing.T) {
+	code := codeLines(winScript(t))
+	script := between(t, code, "function Invoke-Script {", "\nInvoke-Script")
+	finally := script[strings.Index(script, "finally"):]
+	for _, want := range []string{"$script:CanRestore", "-not $script:NoRestore", "Restore-Former $script:Case", "$script:ExitCode = 7"} {
+		if !strings.Contains(finally, want) {
+			t.Errorf("the finally block lacks %q (the restore must be at the single exit point)", want)
+		}
+	}
+	if strings.Contains(between(t, code, "function Stop-AndRestore", "\n}\n"), "Restore-Former") {
+		t.Error("Stop-AndRestore must only end the script; the restore runs in Invoke-Script")
+	}
+	if !strings.Contains(code, "13 { $script:NoRestore = $true; Fail 1") {
+		t.Error("exit 13 (uninstalled) must restore nothing")
+	}
+	if !strings.Contains(between(t, code, "function Wait-Id", "\n}\n"), "$script:NoRestore = $true") {
+		t.Error("a failed trial after a healthy launcher upgrade must keep the new launcher")
+	}
+	if !strings.Contains(code, "4 { Stop-AndRestore 'A folder is not safe for the agent.' 4 }") {
+		t.Error("an unsafe folder at stage must exit 4 after the restore")
+	}
+	save := between(t, code, "function Save-Backup {", "\n}\n")
+	if !strings.Contains(save, "$script:CanRestore = $true") ||
+		strings.Index(save, "$script:CanRestore = $true") > strings.Index(save, "New-ProtectedDirectory") {
+		t.Error("Save-Backup must enter the critical section before it creates anything")
+	}
+}
+
+func TestInstallSelfUpdate_Review_MacSmallFixes(t *testing.T) {
+	code := codeLines(macScript(t))
+	if !strings.Contains(code, `make_dir 700 "$CONF_DIR"`) || strings.Contains(code, `make_dir 755 "$CONF_DIR"`) {
+		t.Error("/etc/riot must be created with mode 700")
+	}
+	start := between(t, code, "entry_start() {", "\n}\n")
+	if !strings.Contains(start, "for attempt in 1 2 3 4 5") || !strings.Contains(start, "sleep 2") {
+		t.Error("entry_start must try 5 times, 2 seconds apart")
+	}
+	stage := between(t, code, "stage_agent() {", "\n}\n")
+	if !strings.Contains(stage, `[ -L "$OLD_AGENT" ]`) || !strings.Contains(stage, "--installed") {
+		t.Error("--installed must also be passed when the old agent is a link")
+	}
+}
+
+func TestInstallSelfUpdate_Review_UpgradeWaitsForIdleBeforeAnyChange(t *testing.T) {
+	mac := codeLines(macScript(t))
+	body := between(t, mac, "do_install() {", "\n}\n")
+	if !strings.Contains(body, "wait_idle") || strings.Index(body, "wait_idle") > strings.Index(body, "save_backup") {
+		t.Error("macOS: wait_idle must run before save_backup (before anything changes)")
+	}
+	if !strings.Contains(between(t, mac, "wait_idle() {", "\n}\n"), "seq 1 160") ||
+		!strings.Contains(between(t, mac, "wait_idle() {", "\n}\n"), "sleep 3") {
+		t.Error("macOS: wait_idle must be bounded at 8 minutes (160 x 3 s)")
+	}
+	win := codeLines(winScript(t))
+	wbody := between(t, win, "function Install-Everything {", "\n}\n")
+	if !strings.Contains(wbody, "Wait-LauncherIdle") || strings.Index(wbody, "Wait-LauncherIdle") > strings.Index(wbody, "Save-Backup") {
+		t.Error("Windows: Wait-LauncherIdle must run before Save-Backup")
+	}
+	if !strings.Contains(between(t, win, "function Wait-LauncherIdle {", "\n}\n"), "$i -lt 160") {
+		t.Error("Windows: the idle wait must be bounded at 8 minutes (160 x 3 s)")
+	}
+	if !strings.Contains(win, "Test-AnyEntry $script:OldAgent") {
+		t.Error("Windows: --installed must also be passed when the old agent is a link")
+	}
+}
+
+// between returns the text from the first start marker to the next end marker.
+func between(t *testing.T, s, start, end string) string {
+	t.Helper()
+	i := strings.Index(s, start)
+	if i < 0 {
+		t.Fatalf("marker %q not found", start)
+	}
+	rest := s[i:]
+	j := strings.Index(rest[len(start):], end)
+	if j < 0 {
+		return rest
+	}
+	return rest[:len(start)+j]
 }

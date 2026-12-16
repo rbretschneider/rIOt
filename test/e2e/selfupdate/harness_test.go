@@ -344,6 +344,7 @@ type spec struct {
 	version   string
 	agentMode string // "" builds the real agent; "crash" or "silent" builds the fixture
 	badWait   string // non-empty builds the bad launcher fixture with this wait exit code
+	badCheck  string // non-empty builds the bad launcher fixture whose full check (not --before-install) exits with this code
 	signWith  ed25519.PrivateKey
 	label     string
 }
@@ -375,7 +376,7 @@ func buildRelease(t *testing.T, s spec) release {
 	t.Helper()
 	label := s.label
 	if label == "" {
-		label = s.version + "-" + s.agentMode + s.badWait
+		label = s.version + "-" + s.agentMode + s.badWait + "c" + s.badCheck
 	}
 	if r, ok := w.releases[label]; ok {
 		return r
@@ -396,8 +397,8 @@ func buildRelease(t *testing.T, s spec) release {
 	if runtime.GOOS == "windows" {
 		local = "riot-launcher-windows-amd64.exe"
 	}
-	if s.badWait != "" {
-		goBuild(t, filepath.Join(dir, local), "./test/e2e/badlauncher", fmt.Sprintf("-X main.version=%s -X main.waitExit=%s", s.version, s.badWait))
+	if s.badWait != "" || s.badCheck != "" {
+		goBuild(t, filepath.Join(dir, local), "./test/e2e/badlauncher", fmt.Sprintf("-X main.version=%s -X main.waitExit=%s -X main.checkExit=%s", s.version, s.badWait, s.badCheck))
 	} else {
 		goBuild(t, filepath.Join(dir, local), "./cmd/riot-launcher", base)
 	}

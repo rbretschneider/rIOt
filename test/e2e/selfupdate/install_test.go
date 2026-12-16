@@ -225,4 +225,44 @@ func phaseInstall(t *testing.T) {
 			t.Errorf("exactly one launcher and one agent must run; launcher=%v agent=%v", launcherPIDs(), agentPIDs())
 		}
 	})
+
+	// Review item 1: once the start entry is stopped and the new launcher is in
+	// place, EVERY failure must bring the old launcher and agent back, and the
+	// script must keep its own exit code.
+	for _, c := range []struct {
+		name string
+		code string
+		want int
+	}{
+		{"the full check fails (exit 1)", "1", 1},
+		{"the full check finds an unsafe folder (exit 4)", "4", 4},
+	} {
+		c := c
+		t.Run("a failed launcher upgrade restores the old launcher and agent: "+c.name, func(t *testing.T) {
+			defer dumpOnFailure(t)
+			wantLauncher := fileSHA(t, lay.launcher)
+			wantEntry := entryDefinition()
+			wantConfig := fileSHA(t, lay.config)
+			bad := buildRelease(t, spec{version: "9.0.3", badCheck: c.code, label: "badcheck" + c.code})
+			res := runInstall(t, bad, installArgs(bad))
+			if res.code != c.want {
+				t.Fatalf("the script must exit %d, the code of the failure; got %d", c.want, res.code)
+			}
+			if got := fileSHA(t, lay.launcher); got != wantLauncher {
+				t.Errorf("the old launcher must be back (sha %s, want %s)", got, wantLauncher)
+			}
+			if got := entryDefinition(); got != wantEntry {
+				t.Errorf("the start entry must be the old one\nwant:\n%s\ngot:\n%s", wantEntry, got)
+			}
+			if rootFileExists(lay.backupDir) {
+				t.Errorf("the backup folder %s must be gone after a successful restore", lay.backupDir)
+			}
+			if got := fileSHA(t, lay.config); got != wantConfig {
+				t.Errorf("the configuration changed")
+			}
+			must(t, "the old launcher and agent to run", 3*time.Minute, func() bool {
+				return len(launcherPIDs()) == 1 && len(agentPIDs()) == 1 && entryActive()
+			})
+		})
+	}
 }

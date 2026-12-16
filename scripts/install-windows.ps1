@@ -52,7 +52,16 @@ $script:WaitHealthySeconds = 120
 $script:ExitCode = 0
 $script:TmpDir = ''
 $script:Case = ''
+# The critical section starts at Save-Backup (CanRestore). From then on EVERY
+# way out except the two exceptions (NoRestore: "uninstalled" during the install,
+# and a failed trial after a healthy launcher upgrade) goes through
+# Restore-Former at the single exit point in Invoke-Script, keeping its own
+# exit code (4 for an unsafe folder).
 $script:CanRestore = $false
+$script:NoRestore = $false
+$script:EntryTouched = $false
+$script:LauncherSaved = $false
+$script:ConfigCreated = $false
 $script:LauncherHealthy = $false
 $script:StagedId = ''
 
@@ -123,6 +132,12 @@ function Assert-SafeValue([string]$Name, [string]$Value) {
 function Test-ReparsePoint([string]$Path) {
     $item = Get-Item -LiteralPath $Path -Force
     return (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)
+}
+
+# True for anything at the path, a link (also a broken one) included.
+function Test-AnyEntry([string]$Path) {
+    if (Test-Path -LiteralPath $Path) { return $true }
+    try { [void](Get-Item -LiteralPath $Path -Force -ErrorAction Stop); return $true } catch { return $false }
 }
 
 function Read-SecretFile([string]$Name, [string]$Path) {
@@ -529,54 +544,56 @@ function Write-ManualStep {
 # Puts the machine back as it was. Returns $false when something is left over.
 function Restore-Former([string]$What) {
     $ok = $true
-    if (-not (Stop-Entry)) { Write-Warn 'the start entry did not stop'; $ok = $false }
+    $touched = $script:EntryTouched
+    if ($script:ConfigCreated) { Remove-Item -LiteralPath $script:ConfigFile -Force -ErrorAction SilentlyContinue }
+    if ($touched) {
+        if (-not (Stop-Entry)) { Write-Warn 'the start entry did not stop'; $ok = $false }
+    }
     $backupXml = Join-Path $script:BackupDir 'task.xml'
     switch ($What) {
         'move' {
-            if (Test-Path -LiteralPath $backupXml) {
-                $res = Invoke-Native $script:Schtasks @('/Create', '/TN', $script:TaskName, '/XML', $backupXml, '/F') 60
-                if ($res.ExitCode -ne 0) { $ok = $false } else { if (-not (Start-Entry)) { $ok = $false } }
-            } else {
-                [void](Invoke-Native $script:Schtasks @('/Delete', '/TN', $script:TaskName, '/F') 60)
+            if ($touched) {
+                if (Test-Path -LiteralPath $backupXml) {
+                    $res = Invoke-Native $script:Schtasks @('/Create', '/TN', $script:TaskName, '/XML', $backupXml, '/F') 60
+                    if ($res.ExitCode -ne 0) { $ok = $false } else { if (-not (Start-Entry)) { $ok = $false } }
+                } else {
+                    [void](Invoke-Native $script:Schtasks @('/Delete', '/TN', $script:TaskName, '/F') 60)
+                }
             }
             Remove-NewLayout
         }
         'fresh' {
-            [void](Invoke-Native $script:Schtasks @('/Delete', '/TN', $script:TaskName, '/F') 60)
+            if ($touched) { [void](Invoke-Native $script:Schtasks @('/Delete', '/TN', $script:TaskName, '/F') 60) }
             Remove-NewLayout
         }
         'upgrade' {
-            if (Test-Path -LiteralPath $script:LauncherPrev) {
-                try { Move-Item -LiteralPath $script:LauncherPrev -Destination $script:LauncherPath -Force } catch { $ok = $false }
+            if ($touched) {
+                if ($script:LauncherSaved -and (Test-Path -LiteralPath $script:LauncherPrev)) {
+                    try { Move-Item -LiteralPath $script:LauncherPrev -Destination $script:LauncherPath -Force } catch { $ok = $false }
+                }
+                if (Test-Path -LiteralPath $backupXml) {
+                    $res = Invoke-Native $script:Schtasks @('/Create', '/TN', $script:TaskName, '/XML', $backupXml, '/F') 60
+                    if ($res.ExitCode -ne 0) { $ok = $false }
+                }
+                if ($ok) { if (-not (Start-Entry)) { $ok = $false } }
             }
-            if (Test-Path -LiteralPath $backupXml) {
-                $res = Invoke-Native $script:Schtasks @('/Create', '/TN', $script:TaskName, '/XML', $backupXml, '/F') 60
-                if ($res.ExitCode -ne 0) { $ok = $false }
-            }
-            if ($ok) { if (-not (Start-Entry)) { $ok = $false } }
         }
     }
     if ($ok -and (Test-Path -LiteralPath $script:BackupDir)) { Remove-Item -LiteralPath $script:BackupDir -Recurse -Force -ErrorAction SilentlyContinue }
     return $ok
 }
 
-function Stop-AndRestore([string]$Reason) {
-    [Console]::Error.WriteLine('ERROR: ' + $Reason)
-    Write-Say 'Putting the former state back'
-    $script:CanRestore = $false
-    if (Restore-Former $script:Case) {
-        Fail 1 'The installation failed. The former state is restored.'
-    }
-    Write-ManualStep
-    $script:ExitCode = 7
-    throw 'RIOT_EXIT'
+# Stop-AndRestore ends the script with the reason. The restore itself happens at
+# the single exit point (Invoke-Script), so no caller can forget it.
+function Stop-AndRestore([string]$Reason, [int]$Code = 1) {
+    Fail $Code $Reason
 }
 
 # ---------------------------------------------------------------- waiting
 
 function Stop-ForWait([int]$Code) {
     switch ($Code) {
-        13 { Fail 1 'The device was uninstalled from the dashboard during the install. Nothing was restored.' }
+        13 { $script:NoRestore = $true; Fail 1 'The device was uninstalled from the dashboard during the install. Nothing was restored.' }
         10 { Stop-AndRestore 'The new agent did not pass its trial and was rolled back.' }
         11 { Stop-AndRestore 'The launcher refused the new agent.' }
         12 { Stop-AndRestore 'The launcher gave no result within the time limit.' }
@@ -596,7 +613,8 @@ function Wait-Id([string]$Id) {
     if ($script:Case -eq 'upgrade' -and $script:LauncherHealthy -and $res.ExitCode -ne 13) {
         Write-Warn 'The new agent did not pass its trial. The launcher is upgraded and the previous agent runs.'
         if (Test-Path -LiteralPath $script:BackupDir) { Remove-Item -LiteralPath $script:BackupDir -Recurse -Force -ErrorAction SilentlyContinue }
-        $script:CanRestore = $false
+        # The launcher is upgraded and works: keep it.
+        $script:NoRestore = $true
         Fail 1 'The agent update did not pass its trial.'
     }
     Stop-ForWait $res.ExitCode
@@ -607,15 +625,16 @@ function Wait-Id([string]$Id) {
 function Invoke-Stage {
     $script:StagedId = ''
     $argList = @('stage', '--dir', $script:TmpDir, '--agent-asset', $script:AgentAsset)
-    if ($script:Case -eq 'move' -and (Test-Path -LiteralPath $script:OldAgent)) { $argList += @('--installed', $script:OldAgent) }
+    # A link counts too, so the launcher can print its SEC-004 warning.
+    if ($script:Case -eq 'move' -and (Test-AnyEntry $script:OldAgent)) { $argList += @('--installed', $script:OldAgent) }
     $res = Invoke-Native $script:LauncherPath $argList 180
     # warning lines on stderr are for the operator
     if ($res.Err.Trim().Length -gt 0) { [Console]::Error.WriteLine($res.Err.TrimEnd()) }
     if ($res.ExitCode -ne 0) {
         switch ($res.ExitCode) {
-            4 { Stop-AndRestore 'A folder is not safe for the agent.' }
-            5 { Stop-AndRestore 'Another launcher is running. Stop it and run this script again.' }
-            6 { Stop-AndRestore 'The launcher refused an older agent version.' }
+            4 { Stop-AndRestore 'A folder is not safe for the agent.' 4 }
+            5 { Stop-AndRestore 'Another launcher is running. Stop it and run this script again.' 5 }
+            6 { Stop-AndRestore 'The launcher refused an older agent version.' 6 }
             default { Stop-AndRestore ('Staging the agent failed (exit ' + $res.ExitCode + ').') }
         }
     }
@@ -657,6 +676,8 @@ function Resume-Interrupted {
     }
     Write-Say 'The new layout is not healthy; restoring the former state'
     $script:Case = $saved
+    $script:EntryTouched = $true
+    $script:LauncherSaved = (Test-Path -LiteralPath $script:LauncherPrev)
     if (-not (Restore-Former $saved)) {
         Write-ManualStep
         $script:ExitCode = 7
@@ -693,13 +714,36 @@ function Test-NothingToDo {
 }
 
 function Save-Backup {
+    # The critical section starts here: any failure from now on restores.
+    $script:CanRestore = $true
     New-ProtectedDirectory $script:BackupDir
     $xml = Get-TaskXml
     if ($xml.Length -gt 0) {
         [System.IO.File]::WriteAllText((Join-Path $script:BackupDir 'task.xml'), $xml, [System.Text.Encoding]::Unicode)
     }
     [System.IO.File]::WriteAllText((Join-Path $script:BackupDir 'case'), ($script:Case + "`n"), (New-Object System.Text.UTF8Encoding($false)))
-    $script:CanRestore = $true
+}
+
+# A running trial must not be cut off by a launcher upgrade (ADD section 7).
+# Waits up to 8 minutes for the launcher state to be idle; otherwise exit 1 and
+# nothing is changed.
+function Get-LauncherState {
+    $f = Join-Path $script:StateDir 'launcher.json'
+    if (-not (Test-Path -LiteralPath $f -PathType Leaf) -or (Test-ReparsePoint $f)) { return 'idle' }
+    try { $text = [System.IO.File]::ReadAllText($f) } catch { return 'unknown' }
+    if ($text -match '"state"\s*:\s*"(idle|ready|trial|rollback)"') { return $Matches[1] }
+    return 'idle'
+}
+
+function Wait-LauncherIdle {
+    if (-not (Test-Task)) { return }
+    for ($i = 0; $i -lt 160; $i++) {
+        $state = Get-LauncherState
+        if ($state -eq 'idle') { return }
+        if (($i % 20) -eq 0) { Write-Say ('An update is in progress (state ' + $state + '); waiting for it to end') }
+        Start-Sleep -Seconds 3
+    }
+    Fail 1 'An update is still in progress after 8 minutes. Nothing was changed; run this script again later.'
 }
 
 # Replaces the launcher by rename; the previous one is kept for the way back.
@@ -708,6 +752,7 @@ function Install-LauncherFile {
     Copy-Item -LiteralPath $script:TmpLauncher -Destination $new -Force
     if (Test-Path -LiteralPath $script:LauncherPath) {
         Copy-Item -LiteralPath $script:LauncherPath -Destination $script:LauncherPrev -Force
+        $script:LauncherSaved = $true
     }
     Move-Item -LiteralPath $new -Destination $script:LauncherPath -Force
 }
@@ -719,10 +764,13 @@ function Install-Everything {
     Invoke-Check $true
     $configExisted = Test-Path -LiteralPath $script:ConfigFile
 
+    # A running trial must not be cut off; nothing is changed yet.
+    if ($script:Case -eq 'upgrade') { Wait-LauncherIdle }
     Save-Backup
     if (-not $configExisted) {
         Write-Say ('Writing ' + $script:ConfigFile + ' (SYSTEM and Administrators only, remote features off)')
         Write-Config
+        $script:ConfigCreated = $true
     } else {
         Write-Say ('Keeping the existing configuration (' + $script:ConfigFile + ')')
         if ($script:ServerArg.Length -gt 0 -or $script:KeyArg.Length -gt 0 -or $script:BootstrapArg.Length -gt 0) {
@@ -734,6 +782,7 @@ function Install-Everything {
     # and a running launcher cannot be replaced.
     if ($script:Case -eq 'upgrade') {
         Write-Say 'Stopping the start entry'
+        $script:EntryTouched = $true
         if (-not (Stop-Entry)) { Stop-AndRestore 'The start entry did not stop.' }
     }
     Write-Say 'Installing the launcher'
@@ -744,6 +793,7 @@ function Install-Everything {
     Invoke-Stage
 
     Write-Say 'Writing the start entry and starting it'
+    $script:EntryTouched = $true
     if ($script:Case -eq 'move') {
         if (-not (Stop-Entry)) { Stop-AndRestore 'The old start entry did not stop.' }
     }
@@ -839,13 +889,17 @@ function Invoke-Script {
         if ($_.Exception.Message -ne 'RIOT_EXIT') {
             [Console]::Error.WriteLine('ERROR: unexpected failure: ' + $_.Exception.Message)
             $script:ExitCode = 1
-            if ($script:CanRestore) {
-                try {
-                    if (-not (Restore-Former $script:Case)) { Write-ManualStep; $script:ExitCode = 7 }
-                } catch { Write-ManualStep; $script:ExitCode = 7 }
-            }
         }
     } finally {
+        # The single exit point: from Save-Backup on, every failure restores,
+        # and keeps its own exit code unless the restore itself fails.
+        if ($script:ExitCode -ne 0 -and $script:CanRestore -and -not $script:NoRestore) {
+            $script:CanRestore = $false
+            Write-Say 'Putting the former state back'
+            try {
+                if (-not (Restore-Former $script:Case)) { Write-ManualStep; $script:ExitCode = 7 }
+            } catch { Write-ManualStep; $script:ExitCode = 7 }
+        }
         try { Remove-TempDir } catch { }
     }
     exit $script:ExitCode

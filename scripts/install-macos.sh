@@ -74,10 +74,49 @@ say()  { printf '==> %s\n' "$*"; }
 warn() { printf 'WARNING: %s\n' "$*" >&2; }
 die()  { local code="$1"; shift; printf 'ERROR: %s\n' "$*" >&2; exit "$code"; }
 
+# The critical section starts at save_backup: from then on EVERY way out of the
+# script except the two exceptions below goes through restore_former, at the one
+# exit point on_exit, and keeps its own exit code (4 for an unsafe folder).
+# Exceptions: NO_RESTORE=1 ("uninstalled" during the install, and a failed trial
+# after a healthy launcher upgrade).
+CRITICAL=0
+NO_RESTORE=0
+ENTRY_TOUCHED=0
+LAUNCHER_SAVED=0
+CONF_CREATED=0
+WAIT_PID=''
+
 cleanup() {
     if [ -n "$TMP_DIR" ] && [ -d "$TMP_DIR" ] && [ ! -L "$TMP_DIR" ]; then
         rm -rf "$TMP_DIR"
     fi
+}
+
+# The single exit point.
+on_exit() {
+    local rc=$?
+    trap - EXIT
+    if [ -n "$WAIT_PID" ]; then kill "$WAIT_PID" 2>/dev/null || true; fi
+    if [ "$CRITICAL" = 1 ] && [ "$rc" != 0 ] && [ "$NO_RESTORE" = 0 ]; then
+        CRITICAL=0
+        say "Putting the former state back"
+        if restore_former "$CASE"; then
+            printf 'ERROR: The installation failed. The former state is restored.\n' >&2
+        else
+            manual_step
+            rc=7
+        fi
+    fi
+    cleanup
+    exit "$rc"
+}
+
+# enter_critical: from here a dropped session must not leave the agent stopped.
+enter_critical() {
+    CRITICAL=1
+    trap '' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
 }
 
 usage() {
@@ -345,7 +384,7 @@ create_folders() {
     make_dir 700 /var/lib/riot
     make_dir 700 "$STATE_DIR"
     make_dir 755 "$LOG_DIR"
-    make_dir 755 "$CONF_DIR"
+    make_dir 700 "$CONF_DIR"
 }
 
 # ---------------------------------------------------------------- start entry
@@ -365,9 +404,17 @@ entry_stop() {
     return 0
 }
 
+# bootstrap right after bootout can fail for a moment ("Operation already in
+# progress", error 5 or 37): try up to 5 times, 2 seconds apart.
 entry_start() {
+    local attempt
     /bin/launchctl enable "system/$LABEL" >/dev/null 2>&1 || true
-    /bin/launchctl bootstrap system "$PLIST"
+    for attempt in 1 2 3 4 5; do
+        if entry_loaded; then return 0; fi
+        if /bin/launchctl bootstrap system "$PLIST"; then return 0; fi
+        if [ "$attempt" != 5 ]; then sleep 2; fi
+    done
+    return 1
 }
 
 # write_plist TARGET
@@ -486,50 +533,58 @@ EOF
 
 # restore_former CASE: put the machine back as it was. Returns 1 when something
 # could not be restored.
+#
+# The start entry is touched only after ENTRY_TOUCHED=1; before that the former
+# entry still runs and only the new files are removed.
 restore_former() {
     local what="$1" ok=0
-    if ! entry_stop; then warn "the start entry did not stop"; ok=1; fi
+    rm -f "$CONF_FILE.new" "$PLIST.new" "$PLIST.restore" 2>/dev/null || true
+    if [ "$CONF_CREATED" = 1 ]; then rm -f "$CONF_FILE"; fi
+    if [ "$ENTRY_TOUCHED" = 1 ]; then
+        if ! entry_stop; then warn "the start entry did not stop"; ok=1; fi
+    fi
     case "$what" in
         move)
-            if [ -f "$BACKUP_DIR/$LABEL.plist" ]; then
-                cp "$BACKUP_DIR/$LABEL.plist" "$PLIST.restore" \
-                    && chmod 644 "$PLIST.restore" && chown root:wheel "$PLIST.restore" \
-                    && mv -f "$PLIST.restore" "$PLIST" || ok=1
-                if [ $ok -eq 0 ]; then entry_start || ok=1; fi
-            else
-                rm -f "$PLIST"
+            if [ "$ENTRY_TOUCHED" = 1 ]; then
+                if [ -f "$BACKUP_DIR/$LABEL.plist" ]; then
+                    if [ $ok -eq 0 ]; then restore_plist || ok=1; fi
+                    if [ $ok -eq 0 ]; then entry_start || ok=1; fi
+                else
+                    rm -f "$PLIST"
+                fi
             fi
             remove_new_layout
             ;;
         fresh)
-            rm -f "$PLIST"
+            if [ "$ENTRY_TOUCHED" = 1 ]; then rm -f "$PLIST"; fi
             remove_new_layout
             ;;
         upgrade)
-            if [ -f "$LAUNCHER_PREV" ]; then
-                mv -f "$LAUNCHER_PREV" "$LAUNCHER" || ok=1
+            if [ "$ENTRY_TOUCHED" = 1 ]; then
+                if [ "$LAUNCHER_SAVED" = 1 ] && [ -f "$LAUNCHER_PREV" ]; then
+                    mv -f "$LAUNCHER_PREV" "$LAUNCHER" || ok=1
+                fi
+                if [ -f "$BACKUP_DIR/$LABEL.plist" ] && [ $ok -eq 0 ]; then restore_plist || ok=1; fi
+                if [ $ok -eq 0 ]; then entry_start || ok=1; fi
             fi
-            if [ -f "$BACKUP_DIR/$LABEL.plist" ]; then
-                cp "$BACKUP_DIR/$LABEL.plist" "$PLIST.restore" \
-                    && chmod 644 "$PLIST.restore" && chown root:wheel "$PLIST.restore" \
-                    && mv -f "$PLIST.restore" "$PLIST" || ok=1
-            fi
-            if [ $ok -eq 0 ]; then entry_start || ok=1; fi
             ;;
     esac
     if [ $ok -eq 0 ]; then rm -rf "$BACKUP_DIR"; fi
     return $ok
 }
 
+# restore_plist: the saved entry goes back by rename.
+restore_plist() {
+    [ -f "$BACKUP_DIR/$LABEL.plist" ] || return 1
+    cp "$BACKUP_DIR/$LABEL.plist" "$PLIST.restore" \
+        && chmod 644 "$PLIST.restore" && chown root:wheel "$PLIST.restore" \
+        && mv -f "$PLIST.restore" "$PLIST"
+}
+
+# fail_restore REASON: ends the script. The restore itself happens at the single
+# exit point (on_exit), so no caller can forget it.
 fail_restore() {
-    local reason="$1"
-    printf 'ERROR: %s\n' "$reason" >&2
-    say "Putting the former state back"
-    if restore_former "$CASE"; then
-        die 1 "The installation failed. The former state is restored."
-    fi
-    manual_step
-    exit 7
+    die "${2:-1}" "$1"
 }
 
 # ---------------------------------------------------------------- waiting
@@ -538,7 +593,7 @@ fail_restore() {
 wait_failed() {
     local rc="$1"
     case "$rc" in
-        13) die 1 "The device was uninstalled from the dashboard during the install. Nothing was restored." ;;
+        13) NO_RESTORE=1; die 1 "The device was uninstalled from the dashboard during the install. Nothing was restored." ;;
         10) fail_restore "The new agent did not pass its trial and was rolled back." ;;
         11) fail_restore "The launcher refused the new agent." ;;
         12) fail_restore "The launcher gave no result within the time limit." ;;
@@ -546,9 +601,22 @@ wait_failed() {
     esac
 }
 
+# run_wait ARGS...: runs `riot-launcher wait` in the background and waits with
+# the builtin, so a trapped signal (TERM, INT) ends the script at once and the
+# restore runs; on_exit stops the child.
+run_wait() {
+    local rc
+    "$LAUNCHER" wait "$@" &
+    WAIT_PID=$!
+    wait "$WAIT_PID"
+    rc=$?
+    WAIT_PID=''
+    return $rc
+}
+
 wait_healthy() {
     local rc
-    "$LAUNCHER" wait --healthy --launcher-version "$STAMP_VERSION" --timeout "$WAIT_HEALTHY_SECONDS"
+    run_wait --healthy --launcher-version "$STAMP_VERSION" --timeout "$WAIT_HEALTHY_SECONDS"
     rc=$?
     if [ "$rc" = 0 ]; then
         LAUNCHER_HEALTHY=1
@@ -559,15 +627,38 @@ wait_healthy() {
 
 wait_id() {
     local id="$1" rc
-    "$LAUNCHER" wait --id "$id" --timeout "$WAIT_TRIAL_SECONDS"
+    run_wait --id "$id" --timeout "$WAIT_TRIAL_SECONDS"
     rc=$?
     if [ "$rc" = 0 ]; then return 0; fi
     if [ "$CASE" = 'upgrade' ] && [ "$LAUNCHER_HEALTHY" = 1 ] && [ "$rc" != 13 ]; then
-        warn "The new agent did not pass its trial. The launcher is upgraded and the previous agent runs."
+        # The launcher is upgraded and works: keep it. Only the agent trial failed.
+        NO_RESTORE=1
         rm -rf "$BACKUP_DIR"
-        exit 1
+        die 1 "The new agent did not pass its trial. The launcher is upgraded and the previous agent runs."
     fi
     wait_failed "$rc"
+}
+
+# launcher_state: idle, ready, trial or rollback; idle when there is no state file.
+launcher_state() {
+    local f="$STATE_DIR/launcher.json" s=''
+    if [ ! -f "$f" ] || [ -L "$f" ]; then printf 'idle'; return 0; fi
+    s=$(grep -Eo '"state"[[:space:]]*:[[:space:]]*"(idle|ready|trial|rollback)"' "$f" | head -n 1 | sed 's/.*"\([a-z]*\)"$/\1/') || true
+    printf '%s' "${s:-idle}"
+}
+
+# wait_idle: a running trial must not be cut off by a launcher upgrade (ADD
+# section 7). Bounded to 8 minutes; then exit 1 with nothing changed.
+wait_idle() {
+    local i state
+    if ! entry_loaded; then return 0; fi
+    for i in $(seq 1 160); do
+        state=$(launcher_state)
+        if [ "$state" = idle ]; then return 0; fi
+        if [ $((i % 20)) -eq 1 ]; then say "An update is in progress (state $state); waiting for it to end"; fi
+        sleep 3
+    done
+    die 1 "An update is still in progress after 8 minutes. Nothing was changed; run this script again later."
 }
 
 # ---------------------------------------------------------------- stage
@@ -577,16 +668,16 @@ STAGED_ID=''
 stage_agent() {
     local installed_arg out rc line
     STAGED_ID=''
-    if [ "$CASE" = 'move' ] && [ -f "$OLD_AGENT" ]; then
+    if [ "$CASE" = 'move' ] && { [ -f "$OLD_AGENT" ] || [ -L "$OLD_AGENT" ]; }; then
         if out=$("$LAUNCHER" stage --dir "$TMP_DIR" --agent-asset "$(agent_asset)" --installed "$OLD_AGENT"); then rc=0; else rc=$?; fi
     else
         if out=$("$LAUNCHER" stage --dir "$TMP_DIR" --agent-asset "$(agent_asset)"); then rc=0; else rc=$?; fi
     fi
     if [ "$rc" != "0" ]; then
         case "$rc" in
-            4) fail_restore "A folder is not safe for the agent." ;;
-            5) fail_restore "Another launcher is running. Stop it and run this script again." ;;
-            6) fail_restore "The launcher refused an older agent version." ;;
+            4) fail_restore "A folder is not safe for the agent." 4 ;;
+            5) fail_restore "Another launcher is running. Stop it and run this script again." 5 ;;
+            6) fail_restore "The launcher refused an older agent version." 6 ;;
             *) fail_restore "Staging the agent failed (exit $rc)." ;;
         esac
     fi
@@ -637,6 +728,8 @@ recover_interrupted() {
     fi
     say "The new layout is not healthy; restoring the former state"
     CASE="$saved"
+    ENTRY_TOUCHED=1
+    if [ -f "$LAUNCHER_PREV" ]; then LAUNCHER_SAVED=1; fi
     restore_former "$saved" || { manual_step; exit 7; }
 }
 
@@ -666,6 +759,7 @@ nothing_to_do() {
 }
 
 save_backup() {
+    enter_critical
     make_dir 700 "$BACKUP_DIR"
     if [ -f "$PLIST" ] && [ ! -L "$PLIST" ]; then
         cp "$PLIST" "$BACKUP_DIR/$LABEL.plist" || die 1 "Could not save the old start entry."
@@ -682,8 +776,9 @@ install_launcher_file() {
     if [ -f "$LAUNCHER" ]; then
         rm -f "$LAUNCHER_PREV"
         cp -p "$LAUNCHER" "$LAUNCHER_PREV" || die 1 "Could not keep the previous launcher."
+        LAUNCHER_SAVED=1
     fi
-    mv -f "$dest" "$LAUNCHER"
+    mv -f "$dest" "$LAUNCHER" || die 1 "Could not install the launcher."
 }
 
 do_install() {
@@ -695,10 +790,13 @@ do_install() {
     existed=0
     if [ -f "$CONF_FILE" ]; then existed=1; fi
 
+    # A running trial must not be cut off (ADD section 7); nothing is changed yet.
+    if [ "$CASE" = 'upgrade' ]; then wait_idle; fi
     save_backup
     if [ "$existed" = 0 ]; then
         say "Writing $CONF_FILE (mode 0600, remote features off)"
-        write_config
+        write_config || die 1 "Could not write $CONF_FILE."
+        CONF_CREATED=1
     else
         say "Keeping the existing configuration ($CONF_FILE)"
         if [ -n "$SERVER" ] || [ -n "$KEY" ] || [ -n "$BOOTSTRAP_KEY" ]; then
@@ -709,6 +807,7 @@ do_install() {
     # The entry must be stopped before staging: stage needs the launcher lock.
     if [ "$CASE" = 'upgrade' ]; then
         say "Stopping the start entry"
+        ENTRY_TOUCHED=1
         entry_stop || fail_restore "The start entry did not stop."
     fi
     say "Installing the launcher"
@@ -719,6 +818,7 @@ do_install() {
     stage_agent
 
     say "Writing the start entry and starting it"
+    ENTRY_TOUCHED=1
     if [ "$CASE" = 'move' ]; then
         entry_stop || fail_restore "The old start entry did not stop."
     fi
@@ -735,7 +835,7 @@ do_install() {
         wait_healthy
     fi
 
-    if [ "$CASE" = 'move' ] && [ -f "$OLD_AGENT" ]; then
+    if [ "$CASE" = 'move' ] && { [ -e "$OLD_AGENT" ] || [ -L "$OLD_AGENT" ]; }; then
         rm -f "$OLD_AGENT"
     fi
     rm -rf "$BACKUP_DIR"
@@ -751,7 +851,8 @@ main() {
     require_stamp
     require_script_file
     detect_arch
-    trap cleanup EXIT
+    trap '' PIPE
+    trap on_exit EXIT
     prepare_temp
     obtain_assets
     verify_downloads
