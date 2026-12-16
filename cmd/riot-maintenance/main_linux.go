@@ -62,7 +62,7 @@ func capabilitiesText() string {
 	for _, u := range extraupd.Registry() {
 		ids = append(ids, u.ID())
 	}
-	return "request-versions=1,2\nextra-updaters=" + strings.Join(ids, ",") + "\n"
+	return "request-versions=1,2,3\nextra-updaters=" + strings.Join(ids, ",") + "\n"
 }
 
 func run(args []string) error { return runWith(args, os.Stdout) }
@@ -126,7 +126,7 @@ func runWith(args []string, stdout io.Writer) error {
 // startStore is the part of the root state that the start order uses.
 type startStore interface {
 	maintenance.RecordStore
-	CheckRunLimit(now time.Time, limit int) error
+	CheckRunLimitPlus(now time.Time, limit int, other []time.Time) error
 }
 
 // startSeams are the effects of a start that tests replace.
@@ -134,7 +134,11 @@ type startSeams struct {
 	readLimit     func() maintenance.RunLimit
 	prerequisites func(context.Context) error
 	readTerminal  func(id string) (maintenance.Record, error)
-	readInbox     func() (maintenance.Request, error)
+	readInbox     func() (maintenance.Inbox, error)
+	// planStarts is the count-only reader of the new records directory: it never
+	// fails. runPlan runs a plan request (version 3); a nil seam refuses it.
+	planStarts func() []time.Time
+	runPlan    func(context.Context, maintenance.PlanRequest) error
 	now           func() time.Time
 	journal       func(line string)
 }
@@ -144,7 +148,9 @@ func productionSeams() startSeams {
 		readLimit:     maintenance.ReadRunLimit,
 		prerequisites: maintenance.CheckPrerequisites,
 		readTerminal:  maintenance.ReadTerminal,
-		readInbox:     maintenance.ReadInbox,
+		readInbox:     maintenance.ReadAnyInbox,
+		planStarts:    maintenance.PlanRunStarts,
+		runPlan:       runPlanProduction,
 		now:           time.Now,
 		journal:       func(line string) { fmt.Fprintln(os.Stderr, "maintenance:", line) },
 	}
@@ -190,17 +196,45 @@ func start(ctx context.Context, store startStore, worker *maintenance.Worker, se
 		// zero must never mean "no limit" or "no run": use the fault value.
 		value = maintenance.RunLimitFaultValue
 	}
-	if err = store.CheckRunLimit(seams.now(), value); err != nil {
+	var other []time.Time
+	if seams.planStarts != nil {
+		other = seams.planStarts()
+	}
+	if err = store.CheckRunLimitPlus(seams.now(), value, other); err != nil {
 		return err
 	}
 	if err = seams.prerequisites(ctx); err != nil {
 		return err
 	}
-	req, err := seams.readInbox()
+	in, err := seams.readInbox()
 	if err != nil {
 		return err
 	}
-	_, err = worker.Execute(ctx, req)
+	if in.Plan != nil {
+		if seams.runPlan == nil {
+			return errors.New("this helper cannot run a plan request")
+		}
+		return seams.runPlan(ctx, *in.Plan)
+	}
+	if in.Request == nil {
+		return errors.New("empty maintenance request")
+	}
+	_, err = worker.Execute(ctx, *in.Request)
+	return err
+}
+
+// runPlanProduction runs a Check now request with the production wiring: the new
+// records directory (an error here refuses the run), the fixed runner and the
+// list age handling of the existing worker.
+func runPlanProduction(ctx context.Context, req maintenance.PlanRequest) error {
+	store, err := maintenance.OpenPlanStore()
+	if err != nil {
+		return fmt.Errorf("the plan records directory is not usable: %w", err)
+	}
+	defer store.Close()
+	w := maintenance.PlanWorker{Store: store, Runner: maintenance.PlanExecRunner{},
+		TouchLists: touchAptLists, ListTimes: readAptListAge, RestoreListTimes: restoreAptListAge}
+	_, err = w.Run(ctx, req)
 	return err
 }
 
