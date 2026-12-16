@@ -54,6 +54,8 @@ type DeviceRegistration struct {
 	Tags            []string         `json:"tags,omitempty"`
 	DeviceID        string           `json:"device_id,omitempty"` // Set on re-registration
 	HardwareProfile *HardwareProfile `json:"hardware_profile"`
+	// SelfUpdate is absent from Linux agents and from agents older than AGENT-UPDATE-001.
+	SelfUpdate *SelfUpdateReport `json:"self_update,omitempty"`
 }
 
 type DeviceRegistrationResponse struct {
