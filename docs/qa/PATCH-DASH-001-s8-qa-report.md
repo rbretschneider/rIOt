@@ -265,7 +265,7 @@ unwired, so no host is at risk today.
 **Verdict:** PASS WITH NOTES for the library. **S8-22 is not closed:** the new CI step does not fail when a fixture fails (QA2-01). That must be fixed before merge. Eight behaviours of the library have no test that would fail if the code were removed (QA2-02 to QA2-09); they should have one before slice 9 calls the library.
 
 No library code was changed and nothing was committed. The probe tests of this round are in the scratch folder
-`C:\Users\Ryan\AppData\Local\Temp\claude\s\375937480115\scratchpad\qa2\base\internal\maintenance\` (`qa2_round2_test.go`,
+the QA scratch directory (`qa2_round2_test.go`,
 `qa2_section_test.go`; 611 lines, package `maintenance`; they pass on 9b71ff6). The engineer can copy them in unchanged.
 
 ## 1. The findings of the first round
@@ -345,7 +345,7 @@ exit code of the download and the audit in Verify survived** (QA2-02, QA2-03, QA
 ## 4. The CI step: S8-22 is not closed (QA2-01)
 
 I extracted the step from `ci.yml` and ran it with a stand-in `docker` and `go`, under both shells (folder
-`C:\Users\Ryan\AppData\Local\Temp\claude\s\375937480115\scratchpad\qa2\ci\`; `SCENARIO=<name> bash run.sh default` or `pipefail`).
+the QA scratch directory; `SCENARIO=<name> bash run.sh default` or `pipefail`).
 GitHub runs a `run:` block with `bash -e {0}` when the step has no `shell:` key, and that is **without `pipefail`**. This job has none.
 
 | Scenario | `bash -e` (what GitHub does) | with `pipefail` |
@@ -405,3 +405,5 @@ A line that greps the logs for `^--- FAIL` and `^panic:` would also do.
    the ADD (the library cannot skip a step, but it cannot call itself); put back the list times after R15.
 4. Still unproven: Ubuntu and Raspberry Pi OS; pins by origin and with a negative priority; a real unattended upgrade against
    the lock probe; linux/386 and arm at run time.
+
+**After this round:** QA2-01 is fixed (`set -o pipefail`; the stand-in scenarios now end red), and the tests for QA2-02 to QA2-09 are in `internal/maintenance/qa_round2_test.go` and `qa_section_round2_test.go`.

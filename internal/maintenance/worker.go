@@ -89,6 +89,20 @@ func (w *Worker) now() time.Time {
 	}
 	return time.Now().UTC()
 }
+// recordTime is the one function that gives the time written into a record as
+// updated_at or finished_at: the later of the clock and the record's own start
+// (S1-06). A clock can stand before the start of a run that is still open, after
+// a power cut on a host without a hardware clock or when a clock that ran ahead
+// is corrected. Record.Validate refuses a record that ends before it began, so
+// without this the recovery would fail at every start until the clock passed
+// that moment. With a clock that only runs forward the result is w.now(), byte
+// for byte. Time limits and waits keep using w.now() itself.
+func (w *Worker) recordTime(started time.Time) time.Time {
+	if now := w.now(); !now.Before(started) {
+		return now
+	}
+	return started
+}
 func aptOptions() []string {
 	return []string{"-y", "--no-remove", "-o", "DPkg::Lock::Timeout=120", "-o", "Acquire::Retries=0", "-o", "Dpkg::Options::=--force-confold", "-o", "Dpkg::Options::=--force-confdef"}
 }
@@ -165,7 +179,7 @@ func (w *Worker) executeApt(ctx context.Context, req Request, rec *Record, st *a
 		}
 		if releaseAttempted && rec.HoldsReleased {
 			rec.Phase = "hold_restore"
-			rec.UpdatedAt = w.now()
+			rec.UpdatedAt = w.recordTime(rec.StartedAt)
 			if err := w.Store.Save(*rec); err != nil {
 				retErr = errors.Join(retErr, fmt.Errorf("persist hold cleanup phase: %w", err))
 			}
@@ -192,7 +206,7 @@ func (w *Worker) executeApt(ctx context.Context, req Request, rec *Record, st *a
 			return CommandResult{Interrupted: true}, err
 		}
 		rec.Phase = phase
-		rec.UpdatedAt = w.now()
+		rec.UpdatedAt = w.recordTime(rec.StartedAt)
 		if err := w.Store.Save(*rec); err != nil {
 			return CommandResult{}, fmt.Errorf("%w: phase %s: %v", errPersistence, phase, err)
 		}
@@ -233,7 +247,7 @@ func (w *Worker) executeApt(ctx context.Context, req Request, rec *Record, st *a
 		rec.Holds = snapshot
 		rec.HoldsReleased = true
 		rec.Phase = "hold_release"
-		rec.UpdatedAt = w.now()
+		rec.UpdatedAt = w.recordTime(rec.StartedAt)
 		if err = w.Store.Save(*rec); err != nil {
 			rec.HoldsReleased = false
 			return err
@@ -312,7 +326,7 @@ func (w *Worker) executeApt(ctx context.Context, req Request, rec *Record, st *a
 // finalizeV1 finishes a version 1 record. Its bytes and outcomes equal the
 // pre-EXTRA-UPD-001 finaliser (AC-044).
 func (w *Worker) finalizeV1(ctx context.Context, rec *Record, st *aptState, retErr error) error {
-	rec.UpdatedAt = w.now()
+	rec.UpdatedAt = w.recordTime(rec.StartedAt)
 	finished := rec.UpdatedAt
 	rec.FinishedAt = &finished
 	rec.Phase = "finished"
@@ -445,7 +459,7 @@ func (w *Worker) sourcesChanged(before string, beforeErr error) bool {
 // UpdatedAt, Output and OutputTruncated, never an outcome field.
 func (w *Worker) runPostRefresh(ctx context.Context, rec *Record) string {
 	rec.Phase = "post_refresh"
-	rec.UpdatedAt = w.now()
+	rec.UpdatedAt = w.recordTime(rec.StartedAt)
 	if err := w.Store.Save(*rec); err != nil {
 		return "post-run package list refresh skipped: state not persisted"
 	}
@@ -524,7 +538,7 @@ func (w *Worker) RecoverInterrupted(ctx context.Context, rec Record) (Record, er
 	rec.ExitCode = 1
 	rec.Phase = "finished"
 	rec.Summary = "Previous worker stopped without a verified result; package state requires manual review"
-	rec.UpdatedAt = w.now()
+	rec.UpdatedAt = w.recordTime(rec.StartedAt)
 	finished := rec.UpdatedAt
 	rec.FinishedAt = &finished
 	markExtraInterrupted(&rec, finished)

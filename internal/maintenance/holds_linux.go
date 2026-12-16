@@ -49,14 +49,10 @@ func RunHoldCommand(ctx context.Context, path string, args ...string) (CommandRe
 	if remaining <= 0 {
 		return CommandResult{ExitCode: 1, Interrupted: true}, context.DeadlineExceeded
 	}
-	grace := TerminationGrace
-	if remaining < grace+10*time.Second {
-		grace = remaining / 2
-	}
-	drain := 5 * time.Second
-	if remaining < 10*time.Second {
-		drain = remaining / 10
-	}
+	// apt-mark and dpkg-query install nothing, so the grace is the short
+	// HoldTerminationGrace and not the package-run TerminationGrace. That leaves
+	// 1:45 of the 2:00 for the work itself (PATCH-DASH-001 AD-006).
+	_, grace, drain := SplitHoldTime(remaining)
 	work, stop := context.WithDeadline(ctx, deadline.Add(-grace-drain))
 	defer stop()
 	result, err := runProcessBounded(work, path, args, grace, os.Stdout, os.Stderr, 1<<20)

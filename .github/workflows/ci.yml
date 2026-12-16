@@ -173,6 +173,27 @@ jobs:
             if [ "$passed" -lt 20 ]; then echo "::error::$image: only $passed fixtures passed"; rc=1; fi
           done
           exit $rc
+      - name: Previous helper against the worst-case history
+        # PATCH-DASH-001 C25 / AC-071. The helper of the previous release must still
+        # complete three full runs after the new code has left its history at 28
+        # records and 10 MiB. The tag is pinned here and only here; move it when a
+        # release changes what the old helper can read. The test fails, and does not
+        # skip, if the binary or the container is missing (RIOT_REQUIRE_PREVIOUS_HELPER).
+        # The same container runs the hold grace test, which replaces apt-mark with a
+        # stand-in that records when it gets SIGTERM (RIOT_REPLACE_APT_TOOLS).
+        timeout-minutes: 6
+        env:
+          PREVIOUS_HELPER_TAG: v2.90.0
+        run: |
+          git fetch --no-tags --depth=1 origin "refs/tags/$PREVIOUS_HELPER_TAG:refs/tags/$PREVIOUS_HELPER_TAG"
+          mkdir "$RUNNER_TEMP/previous-src" "$RUNNER_TEMP/rollback"
+          git archive "$PREVIOUS_HELPER_TAG" | tar -x -C "$RUNNER_TEMP/previous-src"
+          (cd "$RUNNER_TEMP/previous-src" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o "$RUNNER_TEMP/rollback/riot-maintenance-previous" ./cmd/riot-maintenance)
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o "$RUNNER_TEMP/rollback/maintenance.test" ./internal/maintenance
+          docker run --rm --network none \
+            -e RIOT_PREVIOUS_HELPER=/t/riot-maintenance-previous -e RIOT_REQUIRE_PREVIOUS_HELPER=1 -e RIOT_REPLACE_APT_TOOLS=1 \
+            --mount type=bind,src="$RUNNER_TEMP/rollback",dst=/t,readonly \
+            debian:bookworm-slim /t/maintenance.test -test.v -test.count=1 -test.run '^(TestRollback_PD_AC071_FullHistoryThreeOldRuns|TestHold_PD_AC079_RunHoldCommandUsesTheShortGrace)$'
 
   lint:
     runs-on: ubuntu-latest

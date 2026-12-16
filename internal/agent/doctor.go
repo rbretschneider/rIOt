@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/DesyncTheThird/rIOt/internal/agent/collectors"
+	"github.com/DesyncTheThird/rIOt/internal/maintenance"
 	"github.com/DesyncTheThird/rIOt/internal/models"
 )
 
@@ -312,6 +313,12 @@ func Doctor(configPath string) {
 		reportPatchActions(&Agent{config: cfg}, runtime.GOOS, 10*time.Second)
 	}
 
+	// ── Maintenance Run Limit (PATCH-DASH-001 AD-006, FR-066) ──
+	// Reads one root-owned setting file; it changes nothing.
+	if runtime.GOOS == "linux" && commandExists("apt-get") {
+		reportRunLimit(maintenance.ReadRunLimit())
+	}
+
 	// ── Extra Updaters (EXTRA-UPD-001 FR-061, FR-062) ──
 	// Reads only: DietPi presence, the root-side opt-in, the helper and the
 	// unit backstop. It never runs dietpi-update or any other updater.
@@ -344,6 +351,25 @@ func Doctor(configPath string) {
 	fmt.Println()
 	fmt.Println(strings.Repeat("─", 50))
 	fmt.Println("Doctor complete.")
+}
+
+// reportRunLimit prints the run limit in force and where it comes from, in one
+// of four states: a valid file, no file (the default), a fault (6 applies), or a
+// setting that this account cannot read (PATCH-DASH-001 AD-006, FR-066). It
+// shows the value only; changing it is a root edit of the file on the host.
+func reportRunLimit(limit maintenance.RunLimit) {
+	fmt.Println()
+	section("Maintenance Run Limit")
+	switch limit.Origin {
+	case maintenance.RunLimitFromFile:
+		pass("at most %d maintenance runs per hour (%s)", limit.Value, maintenance.RunLimitPath)
+	case maintenance.RunLimitFromDefault:
+		pass("at most %d maintenance runs per hour (default, no file at %s); install.sh run as root creates it on a host where it sets up detached maintenance", limit.Value, maintenance.RunLimitPath)
+	case maintenance.RunLimitFromFault:
+		warn("%s is faulty: %v; %d maintenance runs per hour apply until root fixes it (allowed: %d to %d)", maintenance.RunLimitPath, limit.Fault, limit.Value, maintenance.RunLimitMin, maintenance.RunLimitMax)
+	default:
+		warn("cannot read %s as this account (%v); run doctor as root to see the run limit in force", maintenance.RunLimitPath, limit.Fault)
+	}
 }
 
 // reportPatchActions prints which of the new patch actions the installed

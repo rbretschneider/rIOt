@@ -203,7 +203,7 @@ func contains(list []string, id string) bool {
 // is waited for or started.
 func (w *Worker) saveExtraPhase(rec *Record, phase string) error {
 	rec.Phase = phase
-	rec.UpdatedAt = w.now()
+	rec.UpdatedAt = w.recordTime(rec.StartedAt)
 	return w.Store.Save(*rec)
 }
 
@@ -519,7 +519,7 @@ func (r extraRun) versionChange() string {
 // when the apt part succeeded and no updater started and failed. An updater
 // skipped before it started, for any reason, leaves it success (FR-012).
 func (w *Worker) finalizeV2(svc, runCtx context.Context, rec *Record, st *aptState, aptErr error, runs extraRuns) error {
-	rec.UpdatedAt = w.now()
+	rec.UpdatedAt = w.recordTime(rec.StartedAt)
 	finished := rec.UpdatedAt
 	rec.FinishedAt = &finished
 	rec.Phase = "finished"
