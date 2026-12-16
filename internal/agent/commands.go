@@ -943,6 +943,16 @@ func TruncateOutputSmart(s string, maxBytes int) string {
 
 // handleUninstall initiates agent self-removal from the host.
 func (a *Agent) handleUninstall() (string, string) {
+	if a.su.launcher != nil { // macOS and Windows
+		if a.launcherManaged() {
+			return a.handleManagedUninstall()
+		}
+		go func() {
+			time.Sleep(1 * time.Second)
+			a.performUnmanagedUninstall()
+		}()
+		return "success", "uninstall initiated"
+	}
 	go func() {
 		time.Sleep(1 * time.Second) // let the result message flush
 		a.performUninstall()
@@ -1092,6 +1102,10 @@ func (a *Agent) handleTriggerUpdate(ctx context.Context) (string, string) {
 
 	if a.config.Agent.AutoUpdate != nil && !*a.config.Agent.AutoUpdate {
 		return "error", "auto-update disabled by agent config"
+	}
+
+	if a.su.launcher != nil { // macOS and Windows
+		return a.handleManagedUpdate(ctx)
 	}
 
 	goarm := ""

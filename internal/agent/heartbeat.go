@@ -179,6 +179,8 @@ func (a *Agent) sendHeartbeat(ctx context.Context) {
 		return
 	}
 
+	a.confirmLauncher()
+
 	// Process any pending commands delivered via heartbeat
 	for _, payload := range resp.PendingCommands {
 		slog.Info("heartbeat: received command", "action", payload.Action)

@@ -168,6 +168,9 @@ type AgentConfig struct {
 	AutoUpdate        *bool    `yaml:"auto_update,omitempty"` // nil = true (default enabled)
 	// BufferMaxMB caps the offline telemetry buffer in MiB (default 50, range 5-64).
 	BufferMaxMB LimitInt `yaml:"buffer_max_mb,omitempty"`
+	// UpdateConfirmMinutes is how long a self-updated agent has to prove itself on
+	// macOS and Windows (default 5, range 2-7; AGENT-UPDATE-001).
+	UpdateConfirmMinutes LimitInt `yaml:"update_confirm_minutes,omitempty"`
 }
 
 type CollectorConfig struct {
@@ -579,6 +582,16 @@ const (
 	keyLogsMaxEntries           = "collectors.logs.max_entries_per_pass"
 	keyLogsMaxLineBytes         = "collectors.logs.max_line_bytes"
 	keyBufferMaxMB              = "agent.buffer_max_mb"
+	keyUpdateConfirmMinutes     = "agent.update_confirm_minutes"
+)
+
+// updateConfirmSpec is the one bound of AGENT-UPDATE-001 (default 5, range 2-7).
+// It lives beside agentLimitSpecs, not in it, so the GROWTH bounds stay as they were.
+var updateConfirmSpec = limitSpec{keyUpdateConfirmMinutes, 5, 2, 7}
+
+func (s limitSpec) resolveValue(l LimitInt) int64 { v, _ := s.resolve(l); return v }
+
+const (
 )
 
 // agentLimitSpecs are the six configurable agent bounds (GROWTH-001 AD-017).
@@ -613,7 +626,7 @@ func (c *Config) configuredLimits() []configuredLimit {
 // never fails and never changes the config: Limits() returns the values the
 // agent actually uses.
 func (c *Config) Validate() {
-	for _, e := range c.configuredLimits() {
+	for _, e := range append(c.configuredLimits(), configuredLimit{updateConfirmSpec, c.Agent.UpdateConfirmMinutes}) {
 		if v, why := e.spec.resolve(e.val); why != "" {
 			slog.Warn("config limit adjusted",
 				"key", e.spec.key,
@@ -634,6 +647,7 @@ type Limits struct {
 	JournalMaxEntries        int
 	JournalMaxLineBytes      int
 	BufferMaxMB              int
+	UpdateConfirmMinutes     int
 }
 
 // BufferMaxBytes is the offline buffer cap in bytes.
@@ -652,5 +666,6 @@ func (c *Config) Limits() Limits {
 		JournalMaxEntries:        r(keyLogsMaxEntries, c.Collector.Logs.MaxEntriesPerPass),
 		JournalMaxLineBytes:      r(keyLogsMaxLineBytes, c.Collector.Logs.MaxLineBytes),
 		BufferMaxMB:              r(keyBufferMaxMB, c.Agent.BufferMaxMB),
+		UpdateConfirmMinutes:     int(updateConfirmSpec.resolveValue(c.Agent.UpdateConfirmMinutes)),
 	}
 }
