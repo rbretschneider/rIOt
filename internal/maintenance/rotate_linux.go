@@ -38,14 +38,18 @@ type historyFile struct {
 // and never causes a refusal, because riot can leave such files behind
 // (riot-agent-apply killed while it writes) but cannot remove them. Every reader
 // of the directory uses this one function.
-func (s *Store) listNames() (names, temps []string, err error) {
+func (s *Store) listNames() (names, temps []string, err error) { return listDirNames(s.dir) }
+
+// listDirNames is the one bounded listing of a history directory; both history
+// directories use it.
+func listDirNames(dir *os.File) (names, temps []string, err error) {
 	defer func() {
-		if _, seekErr := s.dir.Seek(0, 0); seekErr != nil && err == nil {
+		if _, seekErr := dir.Seek(0, 0); seekErr != nil && err == nil {
 			names, temps, err = nil, nil, seekErr
 		}
 	}()
 	for {
-		batch, readErr := s.dir.ReadDir(historyListBatch)
+		batch, readErr := dir.ReadDir(historyListBatch)
 		for _, e := range batch {
 			name := e.Name()
 			switch {
@@ -123,9 +127,29 @@ func (s *Store) checkUpdateFile(name string) error {
 // not among them. A record or entry that cannot be read refuses, as it does when
 // a run begins. Nothing is written.
 func (s *Store) CheckRunLimit(now time.Time, limit int) error {
-	files, _, err := s.readHistory()
+	return s.CheckRunLimitPlus(now, limit, nil)
+}
+
+// CheckRunLimitPlus is CheckRunLimit with the start times of the other history
+// directory added to the count (PlanRunStarts, which never fails).
+func (s *Store) CheckRunLimitPlus(now time.Time, limit int, other []time.Time) error {
+	starts, err := s.runStarts()
 	if err != nil {
 		return err
+	}
+	starts = append(starts, other...)
+	if n := CountRuns(starts, now); n >= limit {
+		return fmt.Errorf("%w: %d runs started in the last %d minutes, the limit is %d", ErrRunLimit, n, int(RunWindow/time.Minute), limit)
+	}
+	return nil
+}
+
+// runStarts is the start of every retained record, and of current.json when its
+// record is not among them.
+func (s *Store) runStarts() ([]time.Time, error) {
+	files, _, err := s.readHistory()
+	if err != nil {
+		return nil, err
 	}
 	starts := make([]time.Time, 0, len(files)+1)
 	archived := map[string]bool{}
@@ -137,12 +161,9 @@ func (s *Store) CheckRunLimit(now time.Time, limit int) error {
 	if err == nil && !archived[cur.CommandID] {
 		starts = append(starts, cur.StartedAt)
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+		return nil, err
 	}
-	if n := CountRuns(starts, now); n >= limit {
-		return fmt.Errorf("%w: %d runs started in the last %d minutes, the limit is %d", ErrRunLimit, n, int(RunWindow/time.Minute), limit)
-	}
-	return nil
+	return starts, nil
 }
 
 // makeRoom rotates the history so that the run that begins now can add its
@@ -213,11 +234,14 @@ func (s *Store) removeRecord(v HistoryRecord) error {
 // younger one may belong to riot-agent-apply, which writes update.json without
 // the lock. A failure is a journal line, never a reason to stop: the sweep must
 // not get in the way of a run. At most maxTempNames names are looked at.
-func (s *Store) sweepTemps(names []string, now time.Time) {
+func (s *Store) sweepTemps(names []string, now time.Time) { sweepTempFiles(s.dir, s.journal, names, now) }
+
+// sweepTempFiles is the sweep of either history directory.
+func sweepTempFiles(dir *os.File, journal func(string) error, names []string, now time.Time) {
 	for _, name := range names {
 		var st unix.Stat_t
-		if err := unix.Fstatat(int(s.dir.Fd()), name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-			s.logSweepFailure(name, err)
+		if err := unix.Fstatat(int(dir.Fd()), name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+			logSweepFailure(journal, name, err)
 			continue
 		}
 		if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Uid != 0 || st.Nlink != 1 {
@@ -226,14 +250,15 @@ func (s *Store) sweepTemps(names []string, now time.Time) {
 		if !StaleTempFile(time.Unix(int64(st.Mtim.Sec), int64(st.Mtim.Nsec)), now) {
 			continue
 		}
-		if err := unix.Unlinkat(int(s.dir.Fd()), name, 0); err != nil {
-			s.logSweepFailure(name, err)
+		if err := unix.Unlinkat(int(dir.Fd()), name, 0); err != nil {
+			logSweepFailure(journal, name, err)
 		}
 	}
 }
 
-func (s *Store) logSweepFailure(name string, err error) {
-	if s.journal != nil {
-		_ = s.journal(fmt.Sprintf("temporary file %s was not removed: %v", name, err))
+
+func logSweepFailure(journal func(string) error, name string, err error) {
+	if journal != nil {
+		_ = journal(fmt.Sprintf("temporary file %s was not removed: %v", name, err))
 	}
 }

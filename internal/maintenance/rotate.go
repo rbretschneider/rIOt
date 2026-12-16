@@ -87,7 +87,40 @@ func StaleTempFile(modTime, now time.Time) bool {
 // apart. Times 60 minutes or more away do not count, so a clock fault cannot
 // block a host for long: a record counts for less than two hours of running time.
 func InRunWindow(t, now time.Time) bool {
-	return t.After(now.Add(-RunWindow)) && t.Before(now.Add(RunWindow))
+	return inWindow(t, now, RunWindow)
+}
+
+// InCheckWindow is the same rule with the 10 minutes of Check now (AD-007): a
+// start less than CheckInterval before or after the clock counts.
+func InCheckWindow(t, now time.Time) bool {
+	return inWindow(t, now, CheckInterval)
+}
+
+// inWindow is the one comparison: t is within less than w of now, on either side.
+func inWindow(t, now time.Time, w time.Duration) bool {
+	return t.After(now.Add(-w)) && t.Before(now.Add(w))
+}
+
+// RunLimitWait is how long until fewer than limit of the starts are recent: the
+// time at which the (n-limit+1)th oldest recent start stops counting. It is 0
+// when fewer than limit are recent now. After a clock that went back it can be
+// more than 60 minutes. It is an estimate for words, never a decision.
+func RunLimitWait(starts []time.Time, now time.Time, limit int) time.Duration {
+	var recent []time.Time
+	for _, s := range starts {
+		if InRunWindow(s, now) {
+			recent = append(recent, s)
+		}
+	}
+	if limit < 1 || len(recent) < limit {
+		return 0
+	}
+	sort.Slice(recent, func(i, j int) bool { return recent[i].Before(recent[j]) })
+	release := recent[len(recent)-limit].Add(RunWindow)
+	if wait := release.Sub(now); wait > 0 {
+		return wait
+	}
+	return 0
 }
 
 // CountRuns returns how many of the start times are recent (InRunWindow).

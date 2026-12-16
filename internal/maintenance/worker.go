@@ -98,7 +98,13 @@ func (w *Worker) now() time.Time {
 // that moment. With a clock that only runs forward the result is w.now(), byte
 // for byte. Time limits and waits keep using w.now() itself.
 func (w *Worker) recordTime(started time.Time) time.Time {
-	if now := w.now(); !now.Before(started) {
+	return laterOfClock(w.now(), started)
+}
+
+// laterOfClock is the rule of recordTime: the later of the clock and the start.
+// The worker of the new actions uses it too, so there is one rule (AD-006).
+func laterOfClock(now, started time.Time) time.Time {
+	if !now.Before(started) {
 		return now
 	}
 	return started
@@ -494,19 +500,30 @@ func (w *Worker) readListAge() (ListAge, error) {
 // changes the outcome of the run: failures to put the times back are an output
 // line, like a failed stamp.
 func (w *Worker) settleListAge(rec *Record, before ListAge, beforeErr error, out CommandResult, runErr error) bool {
-	if ScanRefresh(out, runErr) == "" {
-		return true
+	complete, note := settleRefresh(w.RestoreListTimes, before, beforeErr, out, runErr)
+	if !complete {
+		rec.Output, rec.OutputTruncated = appendBounded(rec.Output, note, rec.OutputTruncated)
 	}
-	note := listAgeNotReset
-	if w.RestoreListTimes != nil {
+	return complete
+}
+
+// settleRefresh is the rule of settleListAge without a record: it scans one
+// finished refresh and, when it was not complete, puts both list times back and
+// returns the text for the record output. The worker of the new actions uses it
+// as well, so both read a refresh the same way (AD-007).
+func settleRefresh(restore func(ListAge) error, before ListAge, beforeErr error, out CommandResult, runErr error) (complete bool, note string) {
+	if ScanRefresh(out, runErr) == "" {
+		return true, ""
+	}
+	note = listAgeNotReset
+	if restore != nil {
 		if beforeErr != nil {
 			note += "[lists_stamp] could not put the list age back: not read before the refresh: " + boundedText(beforeErr.Error(), 200) + "\n"
-		} else if err := w.RestoreListTimes(before); err != nil {
+		} else if err := restore(before); err != nil {
 			note += "[lists_stamp] could not put the list age back: " + boundedText(err.Error(), 200) + "\n"
 		}
 	}
-	rec.Output, rec.OutputTruncated = appendBounded(rec.Output, note, rec.OutputTruncated)
-	return false
+	return false, note
 }
 
 // RecoverInterrupted restores only the recorded managed holds. It never
