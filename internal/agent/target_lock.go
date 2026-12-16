@@ -69,6 +69,18 @@ func (l *targetLocks) TryLockAll(keys []string, cmdID, action string) (conflictK
 	return "", lockHolder{}, true
 }
 
+// TakeOverFromUpdate gives key to cmdID when an agent update holds it. The
+// update's own later Unlock then frees nothing.
+func (l *targetLocks) TakeOverFromUpdate(key, cmdID, action string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if h, held := l.m[key]; !held || h.Action != models.ActionAgentUpdate {
+		return false
+	}
+	l.m[key] = lockHolder{CmdID: cmdID, Action: action}
+	return true
+}
+
 // Unlock releases the keys held by cmdID. Keys held by another command are left
 // alone, so a late release can never free someone else's lock (FR-056).
 func (l *targetLocks) Unlock(keys []string, cmdID string) {

@@ -112,7 +112,11 @@ func (a *Agent) executeAction(cr *cmdRun) commandExecResult {
 			if (payload.Action == models.ActionAgentUpdate || payload.Action == models.ActionAgentUninstall) && strings.HasPrefix(key, models.TargetKeyDockerPrefix) {
 				return commandExecResult{Status: models.ResultStatusError, Step: models.StepPrecheck, Reason: models.ReasonConflict, Message: fmt.Sprintf("docker update in progress for %s (command %s); refusing agent restart", lockLabel(key), holder.CmdID)}
 			}
-			return conflictResult(key, holder)
+			// With a launcher an uninstall ends a running update instead of waiting
+			// for its trial: the launcher handles it before any trial step.
+			if payload.Action != models.ActionAgentUninstall || !a.launcherManaged() || !cr.takeOverUpdate() {
+				return conflictResult(key, holder)
+			}
 		}
 		if payload.Action == models.ActionAgentUpdate || payload.Action == models.ActionAgentUninstall {
 			if key, holder, held := a.locks.HeldWithPrefix(models.TargetKeyDockerPrefix); held {

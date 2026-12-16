@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -370,4 +371,58 @@ func TestManagedAC024_LauncherRefusalLeavesNoHandoff(t *testing.T) {
 
 	h.answer = good
 	assert.True(t, h.runCheck(), "the next check tries again once the cause is gone")
+}
+
+// uninstallUnderLock sends agent_uninstall through the real command path while
+// another command holds the host lock.
+func uninstallUnderLock(t *testing.T, managed bool, holderAction string) (*lifecycleHarness, models.CommandResult) {
+	t.Helper()
+	h := newLifecycleHarness(t)
+	layout := launchproto.LayoutIn(runtime.GOOS, t.TempDir())
+	require.NoError(t, os.MkdirAll(layout.LauncherDir, 0o700))
+	if managed {
+		h.a.su.launcher = &launcherMode{managed: true, selfUpdate: true, layout: layout, launchID: launchproto.NewID(), version: "1.0.0"}
+	}
+	h.a.pause = func(ctx context.Context, d time.Duration) bool {
+		var req launchproto.UninstallRequest
+		if launchproto.ReadJSON(layout.StatePath(launchproto.FileUninstall), &req) == nil {
+			require.NoError(t, launchproto.WriteJSON(layout.StatePath(launchproto.FileUninstallRes),
+				launchproto.UninstallResult{Version: 1, ID: req.ID, State: launchproto.UninstallDone}))
+		}
+		return true
+	}
+	_, _, ok := h.a.locks.TryLockAll([]string{models.TargetKeyHost}, "automatic-agent-update", holderAction)
+	require.True(t, ok)
+	h.submit(idA, models.ActionAgentUninstall, nil)
+	h.wait()
+	return h, h.resultFor(idA)
+}
+
+// FR-037: an uninstall works while an update is on trial. The end-to-end jobs
+// found that the lock of the update refused it.
+func TestManagedAC038_UninstallTakesTheLockFromARunningUpdate(t *testing.T) {
+	h, r := uninstallUnderLock(t, true, models.ActionAgentUpdate)
+	assert.Equal(t, "success", r.Status, r.Message)
+	_, held := h.a.locks.Holder(models.TargetKeyHost)
+	assert.False(t, held, "the lock is free after the command, whoever held it before")
+	h.a.locks.Unlock([]string{models.TargetKeyHost}, "automatic-agent-update") // the update's late release does no harm
+}
+
+func TestManagedAC038_UninstallWaitsForEverythingElse(t *testing.T) {
+	for name, c := range map[string]struct {
+		managed bool
+		holder  string
+	}{
+		"a reboot holds the lock":           {true, models.ActionReboot},
+		"no launcher, as on Linux (AC-039)": {false, models.ActionAgentUpdate},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, r := uninstallUnderLock(t, c.managed, c.holder)
+			assert.Equal(t, "error", r.Status)
+			assert.Equal(t, models.ReasonConflict, r.Reason)
+			holder, held := h.a.locks.Holder(models.TargetKeyHost)
+			assert.True(t, held)
+			assert.Equal(t, "automatic-agent-update", holder.CmdID, "the holder keeps its lock")
+		})
+	}
 }
