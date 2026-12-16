@@ -252,3 +252,21 @@ func TestCLIWait_UsageErrors(t *testing.T) {
 	code, _, _ := h.cli("frobnicate")
 	assert.Equal(t, ExitUsage, code)
 }
+
+// Running the script again at the same version must not read the confirmation of
+// the former run as the health of the new launcher.
+func TestCLIAD014_StageForgetsTheConfirmationOfTheFormerRun(t *testing.T) {
+	h := newHarness(t)
+	h.writeCurrent(newV)
+	st := &launchproto.State{Version: 1, State: launchproto.StateIdle,
+		Failed:  &launchproto.FailedVersion{Version: "1.5.0", Reason: "crashed", At: h.clock.now},
+		Running: &launchproto.Running{LauncherVersion: "1.0.0", Confirmed: true}}
+	require.NoError(t, launchproto.WriteJSON(h.layout.StatePath(launchproto.FileLauncher), st))
+	r := makeRelease(t, h, newV)
+	code, out, errs := h.cli("stage", "--dir", r.dir, "--agent-asset", r.asset)
+	require.Equal(t, ExitOK, code, errs)
+	assert.Equal(t, "same", strings.TrimSpace(out))
+	code, _, _ = h.cli("wait", "--healthy", "--launcher-version", "1.0.0", "--timeout", "3")
+	assert.Equal(t, ExitTimeout, code)
+	assert.Equal(t, "1.5.0", h.state().Failed.Version, "the rest of the state stays")
+}

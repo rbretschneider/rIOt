@@ -163,8 +163,14 @@ func phaseRefuse(t *testing.T) {
 			buildRelease(t, spec{version: version})
 			w.stub.Reset()
 			w.stub.Offer(version)
+			// The folder is opened after the start: an agent that starts with an
+			// unsafe folder is told so by the launcher and asks for no update at all.
+			regs, checks := len(w.stub.Registrations()), w.stub.UpdateChecks()
+			restartAgent(t)
+			must(t, "the agent to register", time.Minute, func() bool { return len(w.stub.Registrations()) > regs })
 			undo := makeUnsafe(t, dir)
-			triggerCheck(t)
+			t.Cleanup(undo)
+			must(t, "an automatic update check", 150*time.Second, func() bool { return w.stub.UpdateChecks() > checks })
 			msg := failedEvent(t, 1, 3*time.Minute)
 			undo()
 			if !strings.Contains(strings.ToLower(msg), strings.ToLower(dir)) {

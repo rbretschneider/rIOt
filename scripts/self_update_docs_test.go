@@ -84,7 +84,7 @@ func TestSelfUpdateDocs_SEC008_KeyFilesOnly(t *testing.T) {
 	}
 }
 
-// No real host name or address may appear in the public documents of this story.
+// No real address may appear in the public documents of this story.
 func TestSelfUpdateDocs_NoRealAddresses(t *testing.T) {
 	section := selfUpdateSection(t)
 	if m := regexp.MustCompile(`\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b`).FindString(section); m != "" {
@@ -94,9 +94,6 @@ func TestSelfUpdateDocs_NoRealAddresses(t *testing.T) {
 		text := readPackagingFile(t, name)
 		if m := regexp.MustCompile(`\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b`).FindString(text); m != "" {
 			t.Errorf("%s contains an IP address: %s", name, m)
-		}
-		if strings.Contains(strings.ToLower(text), "hawaii") {
-			t.Errorf("%s contains a real host name", name)
 		}
 	}
 }

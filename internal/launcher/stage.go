@@ -59,6 +59,14 @@ func stageCmd(args []string, stdout, stderr io.Writer, cfg Config, d Deps) int {
 	if err := launchproto.ReadJSON(l.StatePath(launchproto.FileLauncher), &st); err == nil && st.State != launchproto.StateIdle {
 		fmt.Fprintln(stderr, "error: an update is in progress")
 		return ExitRefused
+	} else if err == nil && st.Running != nil {
+		// The lock is held, so no agent runs under a launcher now. `wait --healthy`
+		// must not take the confirmation of the former run for the new one.
+		st.Running = nil
+		if err := launchproto.WriteJSON(l.StatePath(launchproto.FileLauncher), &st); err != nil {
+			fmt.Fprintln(stderr, "error:", err)
+			return ExitInternal
+		}
 	}
 	if !exists(l.AgentPath) && *installed != "" {
 		if err := copyInstalled(d, *installed, l); err != nil {

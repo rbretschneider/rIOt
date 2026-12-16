@@ -578,3 +578,59 @@ func TestUpdateSEC005_FreshInstallWithoutPreviousEndsAsError(t *testing.T) {
 	assert.Contains(t, got.Last.Message, "no previous version could be restored")
 	assert.NoFileExists(t, h.layout.PreviousPath, "no other file is ever restored")
 }
+
+// The rolled-back agent must run also while the result cannot be stored.
+func TestUpdateSEC005_FullDiskStillStartsThePreviousAgent(t *testing.T) {
+	h := newHarness(t)
+	h.crashNew()
+	oldSha, _ := runToCommit(h)
+	h.eng.fault = func(pt string) error {
+		if pt == "state-write" {
+			return syscall.ENOSPC
+		}
+		return nil
+	}
+	h.onStart = nil
+	h.lastProc().exit(1)
+	h.tickFor(60 * time.Second)
+	require.Equal(t, oldSha, hashOrEmpty(h.layout.AgentPath))
+	assert.False(t, h.lastProc().done, "the previous agent runs although the disk is full")
+
+	// The launcher starts again before the result could be stored.
+	h.lastProc().done = true
+	h.newEngine()
+	require.NoError(t, h.eng.Recover())
+	h.tickFor(3 * time.Second)
+	got := h.state()
+	assert.Equal(t, launchproto.StateIdle, got.State)
+	assert.Equal(t, launchproto.ResultError, got.Last.State)
+	assert.Equal(t, newV, got.Failed.Version, "the failed version is remembered")
+	assert.Equal(t, oldSha, hashOrEmpty(h.layout.AgentPath))
+}
+
+// A machine that sleeps during a trial must not lose a good version, and the
+// sleep must not count as the 60 seconds the new version has to stay up.
+func TestUpdateAD006_MachineSleepDoesNotCountAsTrialTime(t *testing.T) {
+	h := newHarness(t)
+	h.writeCurrent(oldV)
+	old := h.startOld()
+	h.stage(release{version: newV})
+	h.tick()
+	old.exit(0)
+	h.tickFor(3 * time.Second)
+	require.Equal(t, launchproto.StateTrial, h.state().State)
+	h.tickFor(20 * time.Second)
+
+	h.clock.Advance(2 * time.Hour) // asleep before the first contact
+	h.tick()
+	require.Equal(t, launchproto.StateTrial, h.state().State, "the sleep is no reason to roll back")
+	h.confirm(newV)
+	h.tickFor(5 * time.Second)
+	h.clock.Advance(2 * time.Hour) // asleep inside the settle time
+	h.tick()
+	require.Equal(t, launchproto.StateTrial, h.state().State, "the sleep is no proof that the version stays up")
+	h.tickFor(60 * time.Second)
+	got := h.state()
+	assert.Equal(t, launchproto.StateIdle, got.State)
+	assert.Equal(t, launchproto.ResultInstalled, got.Last.State)
+}

@@ -65,6 +65,20 @@ AC map: 001-004, 006-009, 011-016, 018, 019, 022 in `launcher/update_test.go`; 0
 - `go build ./...` and `go vet` of my packages with `CGO_ENABLED=0` for darwin/amd64, darwin/arm64, linux/amd64, linux/arm64, windows/amd64: clean. Test binaries of `internal/agent` and `internal/launcher` compile for darwin and linux.
 - Not run: the macOS-only tests (`acl_darwin_test.go`, real `ls -lde`), and all Linux/macOS test runs (no Docker used; these run on the CI runners).
 
+## Code review changes
+
+Found by reading the launcher and agent code after both parts were together:
+
+1. `launchproto`: opening and replacing a state file is retried for about one second when another program holds it (Windows only). A virus scanner or a `wait` that read `launcher.json` could have turned a good update into a rollback.
+2. `loadState`: a held `launcher.json` is retried before it is treated as damaged.
+3. `RotatingLog`: a rotation that kept failing led to endless recursion. The log is now emptied when it cannot be rotated.
+4. `finishRollback`: the previous agent starts also while the disk is full; storing the result is repeated.
+5. `tickTrial`: a gap of more than 45 s between two looks is a sleeping machine and does not count (the clock goes on during sleep on Windows).
+6. `stage`: the confirmation of the former run is cleared, so `wait --healthy` cannot pass on it.
+7. Windows access lists: the SID is read only from the two entry types that have it at that place.
+8. Agent: a hand-off is removed when the launcher refuses. It blocked later automatic checks and was reported again after a restart.
+9. End-to-end test of AC-005: the folder is opened after the agent started; an agent that starts with an unsafe folder asks for no update at all.
+
 ## Notes for QA
 
 - The launcher tests build tiny fixture programs with `go build`; `go` must be on the path.

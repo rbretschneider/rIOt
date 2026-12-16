@@ -52,8 +52,18 @@ func (l *RotatingLog) openLocked() bool {
 	if l.dirOK != nil && l.dirOK() != nil {
 		return false
 	}
-	if li, err := os.Lstat(l.path); err == nil && !li.Mode().IsRegular() {
-		return false
+	if li, err := os.Lstat(l.path); err == nil {
+		if !li.Mode().IsRegular() {
+			return false
+		}
+		if li.Size() > l.max {
+			l.rotateLocked()
+			// When the rotation fails (the old file is held open, for example) the
+			// bound wins over the old lines.
+			if li, err := os.Lstat(l.path); err == nil && li.Size() > l.max && os.Truncate(l.path, 0) != nil {
+				return false
+			}
+		}
 	}
 	f, err := os.OpenFile(l.path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
 	if err != nil {
@@ -65,10 +75,6 @@ func (l *RotatingLog) openLocked() bool {
 		return false
 	}
 	l.f, l.size = f, fi.Size()
-	if l.size > l.max {
-		l.rotateLocked()
-		return l.openLocked()
-	}
 	return true
 }
 

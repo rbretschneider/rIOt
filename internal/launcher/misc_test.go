@@ -313,3 +313,21 @@ func TestLockAD008_SecondLauncherCannotTakeTheLock(t *testing.T) {
 	require.NoError(t, err, "the lock is free again after release")
 	release2()
 }
+
+// A rotation that cannot rename the file (here: the old file is a folder that is
+// not empty) must neither end the launcher nor let the log grow.
+func TestLogsAC040_AFailedRotationStaysBounded(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "agent.log")
+	require.NoError(t, os.MkdirAll(filepath.Join(path+".1", "x"), 0o700))
+	l := NewRotatingLog(path, 1000, nil)
+	defer l.Close()
+	for i := 0; i < 200; i++ {
+		n, err := l.Write(bytes.Repeat([]byte("z"), 100))
+		require.NoError(t, err)
+		require.Equal(t, 100, n)
+		fi, err := os.Stat(path)
+		require.NoError(t, err)
+		require.LessOrEqual(t, fi.Size(), int64(1100), "the limit plus one line at most")
+	}
+}

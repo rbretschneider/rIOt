@@ -37,7 +37,8 @@ func OpenRegular(path string) (*os.File, os.FileInfo, error) {
 	if !li.Mode().IsRegular() {
 		return nil, nil, fmt.Errorf("%s: %w", path, ErrNotRegular)
 	}
-	f, err := os.Open(path)
+	var f *os.File
+	err = retryBusy(func() (oerr error) { f, oerr = os.Open(path); return oerr })
 	if err != nil {
 		return nil, nil, err
 	}
@@ -121,7 +122,7 @@ func WriteFileAtomic(path string, data []byte, mode os.FileMode) error {
 		os.Remove(tmp)
 		return err
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	if err := retryBusy(func() error { return os.Rename(tmp, path) }); err != nil {
 		os.Remove(tmp)
 		return err
 	}

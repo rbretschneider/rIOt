@@ -34,6 +34,7 @@ type Engine struct {
 	usedAt      time.Time
 	lastStore   time.Time
 	readySince  time.Time
+	lastTrial   time.Time // the last tick of the trial, to notice a sleeping machine
 	startFailed bool
 	dirty       bool
 	capOK       bool
@@ -113,6 +114,13 @@ func validState(st *launchproto.State) bool {
 func (e *Engine) loadState() error {
 	var st launchproto.State
 	err := launchproto.ReadJSON(e.sp(launchproto.FileLauncher), &st)
+	// A file that another program holds open is not a damaged file: giving it up
+	// would forget a running trial.
+	for i := 0; launchproto.IsBusy(err) && i < e.cfg.RenameRetries; i++ {
+		e.d.Sleep(e.cfg.RenameWait)
+		st = launchproto.State{}
+		err = launchproto.ReadJSON(e.sp(launchproto.FileLauncher), &st)
+	}
 	switch {
 	case err == nil && validState(&st):
 		e.st = st
@@ -144,7 +152,7 @@ func (e *Engine) Recover() error {
 	l := e.cfg.Layout
 	if !exists(l.AgentPath) && exists(l.PreviousPath) && e.st.State == launchproto.StateIdle {
 		// No current agent: restore the previous one by rename.
-		if err := os.Rename(l.PreviousPath, l.AgentPath); err == nil {
+		if err := e.renameRetry(l.PreviousPath, l.AgentPath); err == nil {
 			e.log.Warn("the current agent was missing; restored the previous one")
 		}
 	}

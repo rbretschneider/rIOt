@@ -349,3 +349,25 @@ func TestManagedSEC_UnmanagedUninstallRefusesToRunForRealInATestBinary(t *testin
 	h.a.su.launcher = &launcherMode{}
 	h.a.performUnmanagedUninstall() // no seams: must return, not remove anything
 }
+
+// A refusal of the launcher is told by the running agent. The hand-off must not
+// stay: it would block the next automatic check and be told again after a restart.
+func TestManagedAC024_LauncherRefusalLeavesNoHandoff(t *testing.T) {
+	h := newMgdHarness(t)
+	good := h.answer
+	h.answer = func(p launchproto.Pending) *maintenance.UpdateStatus {
+		return &maintenance.UpdateStatus{Version: 1, State: "error", SHA256: p.SHA256, UpdatedAt: p.RequestedAt,
+			Message: "no_space: not enough disk space for the new agent"}
+	}
+	assert.False(t, h.runCheck())
+	require.Len(t, h.failedEvents(), 1)
+	found, err := h.a.signedHandoffFile().Load(&updateHandoff{})
+	require.NoError(t, err)
+	assert.False(t, found, "no hand-off remains")
+	h.a.recoverAutomaticSignedHandoff() // what a restart does
+	h.a.cmdWG.Wait()
+	assert.Len(t, h.failedEvents(), 1, "the refusal is not told again")
+
+	h.answer = good
+	assert.True(t, h.runCheck(), "the next check tries again once the cause is gone")
+}

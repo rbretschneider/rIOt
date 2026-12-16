@@ -60,7 +60,26 @@ func (e *Engine) tickReady(now time.Time) error {
 	return e.swap(now)
 }
 
+// skipSleep takes a pause of the whole machine out of the trial. On Windows the
+// clock goes on while the machine sleeps; without this a good version would be
+// rolled back, and remembered as failed, because the machine slept.
+func (e *Engine) skipSleep(now time.Time) {
+	last := e.lastTrial
+	e.lastTrial = now
+	if last.IsZero() || now.Sub(last) <= e.cfg.MaxTickGap {
+		return
+	}
+	gap := now.Sub(last)
+	e.log.Info("the machine was paused during a trial; the time does not count", "seconds", int(gap.Seconds()))
+	e.usedAt = e.usedAt.Add(gap)
+	e.lastStore = e.lastStore.Add(gap)
+	if !e.confirmSeen.IsZero() {
+		e.confirmSeen = e.confirmSeen.Add(gap)
+	}
+}
+
 func (e *Engine) tickTrial(now time.Time) error {
+	e.skipSleep(now)
 	u := e.st.Update
 	used := e.usedMS(now)
 	if now.Sub(e.lastStore) >= e.cfg.StoreEvery {
@@ -82,7 +101,7 @@ func (e *Engine) tickTrial(now time.Time) error {
 		if e.confirmSeen.IsZero() {
 			return e.beginRollback(now, launchproto.TokNoContact, "the new version did not reach the server in time")
 		}
-		return e.beginRollback(now, launchproto.TokNotStable, "the new version reached the server but did not stay up")
+		return e.beginRollback(now, launchproto.TokNotStable, "the new version reached the server but did not stay up long enough before the confirmation time ended")
 	}
 	if e.proc == nil && u.Starts >= e.cfg.MaxStarts {
 		if e.startFailed {

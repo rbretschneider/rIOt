@@ -1,7 +1,6 @@
 package launcher
 
 import (
-	"errors"
 	"os"
 	"time"
 
@@ -99,6 +98,7 @@ func (e *Engine) swap(now time.Time) error {
 		return e.beginRollback(now, launchproto.TokSwapFailed, "the new agent could not be moved into place: "+err.Error())
 	}
 	e.usedBase, e.usedAt, e.lastStore = 0, now, now
+	e.lastTrial = time.Time{}
 	e.pause, e.nextStart, e.confirmSeen = e.cfg.PauseMin, now, time.Time{}
 	return nil
 }
@@ -177,10 +177,13 @@ func (e *Engine) finishRollback(now time.Time, restored bool) error {
 		if isCrash(err) {
 			return err
 		}
-		// The rollback is done; storing it is repeated at the next tick.
-		e.st.State, e.st.Update = launchproto.StateRollback, u
+		// The rollback is done and the previous agent must run, also while the disk
+		// is full. Storing the result is repeated at every tick. A launcher that
+		// starts before that finds the old file in place and ends the rollback again.
+		e.dirty = true
 		e.log.Warn("the rollback result could not be stored; will retry", "error", err)
-		return nil
+	} else {
+		e.dirty = false
 	}
 	if err := e.hit("rollback-idle"); err != nil {
 		return err
@@ -231,5 +234,3 @@ func (e *Engine) commit(now time.Time) error {
 	e.cleanup()
 	return e.hit("commit-cleanup")
 }
-
-var _ = errors.New

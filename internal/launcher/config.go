@@ -32,10 +32,13 @@ type Config struct {
 	PauseReset      time.Duration
 	StoreEvery      time.Duration
 	UninstallLinger time.Duration
-	MaxStarts       int
-	RenameRetries   int
-	RenameWait      time.Duration
-	LogMaxBytes     int64
+	// MaxTickGap is the longest pause between two looks at a trial that still
+	// counts as trial time. A longer one means that the machine slept.
+	MaxTickGap    time.Duration
+	MaxStarts     int
+	RenameRetries int
+	RenameWait    time.Duration
+	LogMaxBytes   int64
 }
 
 // ProductionConfig is the one Config of the released launcher.
@@ -44,7 +47,7 @@ func ProductionConfig(l launchproto.Layout, version string) Config {
 		Layout: l, Version: version, GOOS: runtime.GOOS, GOARCH: runtime.GOARCH,
 		Tick: time.Second, Settle: 60 * time.Second, HandoverWait: 120 * time.Second,
 		PauseMin: time.Second, PauseMax: 60 * time.Second, PauseReset: 60 * time.Second,
-		StoreEvery: 10 * time.Second, UninstallLinger: 5 * time.Second,
+		StoreEvery: 10 * time.Second, UninstallLinger: 5 * time.Second, MaxTickGap: 45 * time.Second,
 		MaxStarts: launchproto.MaxStarts, RenameRetries: 10, RenameWait: 500 * time.Millisecond,
 		LogMaxBytes: 5 << 20,
 	}

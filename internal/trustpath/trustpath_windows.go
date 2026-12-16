@@ -28,8 +28,13 @@ func readSecurity(path string) (owner string, aces []aceInfo, err error) {
 		if err := windows.GetAce(dacl, i, &ace); err != nil {
 			return "", nil, err
 		}
-		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
-		aces = append(aces, aceInfo{typ: ace.Header.AceType, flags: ace.Header.AceFlags, mask: uint32(ace.Mask), sid: sid.String()})
+		info := aceInfo{typ: ace.Header.AceType, flags: ace.Header.AceFlags, mask: uint32(ace.Mask)}
+		// Only the two basic entry types have the SID at this place. EvalACE refuses
+		// or ignores every other type without looking at the SID.
+		if info.typ == aceTypeAllowed || info.typ == aceTypeDenied {
+			info.sid = (*windows.SID)(unsafe.Pointer(&ace.SidStart)).String()
+		}
+		aces = append(aces, info)
 	}
 	return o.String(), aces, nil
 }

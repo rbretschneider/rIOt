@@ -591,9 +591,6 @@ var updateConfirmSpec = limitSpec{keyUpdateConfirmMinutes, 5, 2, 7}
 
 func (s limitSpec) resolveValue(l LimitInt) int64 { v, _ := s.resolve(l); return v }
 
-const (
-)
-
 // agentLimitSpecs are the six configurable agent bounds (GROWTH-001 AD-017).
 var agentLimitSpecs = map[string]limitSpec{
 	keyContainerLogMaxLines:     {keyContainerLogMaxLines, 50, 1, 1000},

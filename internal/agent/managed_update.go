@@ -107,9 +107,15 @@ func (a *Agent) prepareManaged(ctx context.Context, origin string, downloadURL, 
 	ctx, cancel := context.WithTimeout(ctx, managedPrepareBudget)
 	defer cancel()
 
-	ok := false
+	ok, handedOff := false, false
 	defer func() {
 		if !ok {
+			if handedOff {
+				// The caller reports this refusal. A hand-off that stayed would be
+				// reported a second time after a restart and would hold back every
+				// automatic check until then.
+				_ = os.Remove(a.signedHandoffFile().path)
+			}
 			_ = os.Remove(l.StatePath(launchproto.FilePending))
 			_ = os.RemoveAll(l.StagedDir)
 		}
@@ -150,6 +156,7 @@ func (a *Agent) prepareManaged(ctx context.Context, origin string, downloadURL, 
 	if err := handoff(sum, at); err != nil {
 		return refusal(launchproto.TokStateUnreadable, "the hand-off could not be stored: %v", err)
 	}
+	handedOff = true
 	req := launchproto.Pending{
 		Version: launchproto.ProtocolVersion, ID: launchproto.NewID(), Origin: origin,
 		TargetVersion: target, FromVersion: a.version, SHA256: sum,
