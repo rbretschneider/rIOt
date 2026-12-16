@@ -177,3 +177,115 @@ Run as: `docker run --rm --platform linux/amd64 --tmpfs /small:rw,size=96k,mode=
 - The agent's own use of the run limit (slice 6), the new directory, and "both directories" counting.
 - The security reviewer's file was not read or touched.
 - Housekeeping: my scratch directory is shared with other agents' files. I removed and recreated the directories `base`, `qa` and `mut` and the files `win.txt`, `win_v.txt` and `race_root.txt` there without checking whether another agent already used those names. My Docker volumes `riot_s1qa_gomod` and `riot_s1qa_gocache` are removed; no `riot_s1qa_*` container remains.
+
+---
+
+# Second round
+
+**Date:** 2026-12-16
+**Checked:** commits `bff2255..72070f0` (code, tests, CI step; `9e51608` after it only changes this report), against the eighth version of the ADD (`2b3f821`, parts marked "amended 2026-12-16").
+**Verdict:** PASS WITH NOTES. D1, D2, D3 and N1 are closed. The new rules are covered, and each broke a test when I broke it, with one exception (the numbers of the listing bound, N4). One bound that the developer's tests do not reach (the clock block) is now covered by a QA test.
+
+## R1. Runs
+
+| Run | Result | Pass (top / sub) | Fail | Skip (top / sub) | Time |
+|---|---|---|---|---|---|
+| Windows `go test -count=1 ./...` | 32 packages ok, 0 failed, exit 0 | | 0 | | `scripts` 67 s |
+| golang:1.24, **root**, `-race`: `internal/maintenance` | ok | 202 / 774 | 0 | 5 / 1 | 167 s |
+| same, `cmd/riot-maintenance` | ok | 29 / 40 | 0 | 1 / 0 | **2.4 s** (was 642 s) |
+| same, `cmd/riot-agent-apply` | ok | 26 / 55 | 0 | 0 / 0 | 30 s |
+| same, `internal/agent` | ok | 804 / 997 | 0 | 5 / 0 | 1597 s (overlay disk; not touched by this slice) |
+| **uid 1000**, `-race`, `/tmp` on tmpfs: `internal/maintenance` | ok | 198 / 676 | 0 | 9 / 92 | 5 s |
+| same, `cmd/riot-maintenance` | ok | 26 / 17 | 0 | 4 / 20 | 1 s |
+| same, `cmd/riot-agent-apply` | ok | 26 / 54 | 0 | 0 / 1 | 1 s |
+| same, `internal/agent` | ok | 804 / 997 | 0 | 5 / 0 | 43 s |
+| CI rollback step as written (now with `RIOT_REPLACE_APT_TOOLS=1` and two tests), bookworm | PASS, 2 tests | 2 | 0 | 0 | rollback 44 s, hold 15.2 s |
+| same, trixie | PASS, 2 tests | 2 | 0 | 0 | rollback 26 s, hold 15.0 s |
+
+The installer fixtures were not repeated, as asked. The root run of `cmd/riot-maintenance` kept its directories in the container's `/dev/shm`, which Docker mounts as tmpfs: that is where the new rig puts them, so 2.4 s says nothing about a host without it (the developer measured about 2 minutes for that case; I did not repeat it).
+
+## R2. New and changed tests against the rules, and breaking each rule once
+
+Each change was made once in a copy and the named tests run on linux/amd64 as root. "Caught" means at least one test failed.
+
+| Rule (ADD eighth version) | Tests | Break | Result |
+|---|---|---|---|
+| **Recent window both ways** (less than 60:00 before or after the clock; one function for the limit and the protection) | `TestRunWindow_PD_AC065_BothSidesOfTheClock`, `TestRunLimit_PD_AC065_ClockBackKeepsTheLimit`, `TestRotate_PD_AC066_AheadOfTheClockIsProtected` (59:59 ahead kept; 60:00 ahead deleted first; refused when the only room is 59:59 ahead), turned-around subtests of `CountsTheLastSixtyMinutes` and `CountsRunsOfEveryMode` | back to "not in the future and under 60 minutes old" (W1) | 11 fail |
+| | same | ahead side inclusive at +60:00 (W2) | 5 fail |
+| | same | behind side inclusive at -60:00 (W3) | 8 fail |
+| **Quiet class by every summary line** (S1-04): `[upgrade]` once and never in repair; a whole-line zero summary in it; no other `A upgraded, B newly installed` line anywhere; no `N not fully installed or removed.` | `TestClassify_PD_AC066_EverySummaryLineCounts` (19 cases) plus the older `ClassifyRecords` table | drop the scan of all lines (C1) | 4 fail |
+| | | drop the "not fully installed" line (C2) | 2 fail |
+| | | allow `[upgrade]` twice (C3) | 3 fail |
+| | | summary matched by prefix, not as a whole line (C4) | 5 fail |
+| | | allow `[upgrade]` in a repair record (C5) | 2 fail |
+| **Directory listing** (S1-02): temp names never refuse; 256 other names pass, 257 refuse; 1,024 temp names remembered; one function for every reader | `TestRotate_PD_AC066_ManyTempFilesHealThemselves` (8 subtests, including `LatestExtraStart`), `TestRotate_PD_AC055_ForeignEntriesAreStillRefused` | temp names counted into the 256 (L1) | 13 fail |
+| | | more than 1,024 temp names refuse (L2) | 5 fail |
+| | | the number 256 changed to 257 or 255 (L3, L4); 1,024 to 1,025 (L5) | **0 fail, not caught** (N4) |
+| **Record times never before the start** (S1-06): `recordTime` is the later of clock and `started_at` at all 8 sites | `TestRecover_PD_AC079_RecordAheadOfTheClockIsClosed`, `TestExecute_PD_AC079_ClockStepsBackDuringARun` | `recordTime` returns the clock (T1) | 10 fail |
+| | | one site back to `w.now()`: recovery (T2), phase save (T3), v2 finalize (T4) | 7 / 3 / 2 fail |
+
+A grep confirms that no `UpdatedAt = w.now()` remains in non-test code.
+
+## R3. Does the 7-hour simulation reach a block, and is the bound tested?
+
+**No.** I ran `TestRunLimit_PD_AC065_FarClockNeverStopsPatching` with `-v`: "42 attempts admitted, 0 refused, longest gap between admitted runs 10m0s". The rotation deletes records that are 60 minutes or more ahead before the clock reaches them, so an attempt every 10 minutes is never refused and the longest gap is the step. The assertion `longest <= 4h40 + step` can therefore never fail. The bound 2 x R / L (R = 28, L = 12: 4 h 40 min, the ADD formula) means something only if a block is entered. The developer says so in the report and names `ClockBackKeepsTheLimit` as the test that enters a block, but that one covers a single block of under 2 hours with 12 records, not the formula with R = 28.
+
+The smallest test that does enter a block: seed R records one minute apart, starting one minute **ahead** of the clock (all recent, so all count), then try every minute for 7 hours on the same rig. It is `TestQA_PD_AC065_ClockBlockIsEnteredAndEnds` (see R8). It asserts that the first attempt is refused and that refusals happen, then that the longest gap between admitted runs is within 2 x R / L. Result on the commit:
+
+| Seeded | First attempt | Admitted / refused (420 attempts) | Longest gap | ADD bound |
+|---|---|---|---|---|
+| 12 records | refused | 72 / 348 | 1 h 01 min | 2 h |
+| 28 records | refused | 72 / 348 | 1 h 17 min | 4 h 40 min |
+
+With the window broken back to the old rule (W1) it fails with "no block was entered: the bound is not tested", so it has teeth. The block ended well inside the bound in both cases: I found no defect in the bound itself. It was untested, not wrong. The steady state is 12 admitted runs per hour, the limit.
+
+## R4. Goldens and rollback
+
+- `golden_v2_test.go` is byte-identical to the file of `bff2255` (empty `git diff bff2255..72070f0`); `golden_v1_test.go` and `protocol_extra_test.go` are unchanged against `origin/main`. In round one the same golden file passed against the v2.90.0 code, and it passes on this commit in every run above. The mutations T1 to T4 left the goldens green (only the clock tests fail), as they must.
+- The rollback test passes on bookworm and trixie with a v2.90.0 binary I built myself: 28 records, 10,455,978 bytes, then 29, 30, 31 records after three old runs, outcome success. The CI step now also runs the hold test in the same container (`RIOT_REPLACE_APT_TOOLS=1`); both pass. The step grows by about 15 s.
+
+## R5. The hold test and the seeding
+
+**Hold test, tolerance 13.0 to 17.5 s around 15 s.**
+- It has teeth: with `RunHoldCommand` back on the old split the stand-in gets SIGTERM after 10.0 s and the test fails (D1 closed). On the real code it reads 15.0 s on both images.
+- Slow runner: I ran it in a container limited to 0.5 CPU with 8 busy loops. SIGTERM came after 15.4 s and the call took 16.0 s, inside the window. The reading starts at the stand-in's own start, so a slow start makes it smaller and a late wake-up (every 0.2 s) makes it bigger. A stall of more than 2 s (low side) or 2.5 s (high side) is needed to fail it; the old split is 3 s from the low edge. I judge it safe for a hosted runner. Residual risk: a stall of the whole container for 2 s. Widening the low edge to 12 s would cost nothing, because the old split gives 10 s.
+
+**Seeding with copied archives.** It still tests real starts where it matters, with two reservations:
+- The start under test (limit check, rotation, journal, record) is the real `start` on a real directory of real archives. Two real starts are made in a separate rig and their archives copied with new IDs and times, one quiet and one patch, so both classes appear. The order tests (`HoldsPutBackFirst`, `StartOrderAndJournal`) and the block tests still call the real `start`. I did not repeat the round one mutations M3, M3b, M15, M16 on the seeded rig; the clock mutations above ran on it.
+- Differences from 12 real starts: there is no `current.json` from the last seeded run, so the "archived and current" double count and the pin are not exercised by these tests (tests in `internal/maintenance` cover them), and the seeded records have one shape. The `/dev/shm` directory takes `fsync` cost out of the tests, not out of the product code (unchanged).
+
+## R6. Items closed from round one
+
+| Item | State |
+|---|---|
+| D1, hold grace wiring | Closed: `TestHold_PD_AC079_RunHoldCommandUsesTheShortGrace` (30 s deadline, SIGTERM at 15 s) catches the old split in my copy and runs in the CI step |
+| D2, slow tests | Closed: `cmd/riot-maintenance` 642 s to 2.4 s |
+| D3, doctor wording | Closed in `doctor.go`: "install.sh run as root creates it on a host where it sets up detached maintenance" |
+| N1, dead assertion | Removed |
+| Edge cases | Adopted as `TestRunLimit_PD_AC065_EmptyHistoryCountsNothing`, `..._ExactSixtyMinutesThroughTheStore`, `TestRotate_PD_AC066_UnreadableRecordsDeleteNothing`, `..._ClockJumps`, `..._FullDiskDuringRotation` (skips without `RIOT_SMALL_FS`; not run in CI) |
+
+## R7. Notes and defects
+
+No FAIL-level defect.
+
+- **N4 (Low, test gap): the listing numbers 256, 256 and 1,024 are not pinned.** The S1-02 tests use `maxHistoryEntries`, `maxTempNames` and `historyListBatch`, so changing a constant (L3, L4, L5) passes everything. The QA test `TestQA_PD_AC066_ListingBoundsAreTheNumbersOfTheADD` asserts the three literals; it passes on the commit and fails all three changes.
+- **N5 (Info): the 7-hour simulation never refuses an attempt** (R3). It proves that patching resumes, not the bound. Drop the 4 h 40 min assertion or keep it beside the QA block test.
+- **N6 (Info): `FullDiskDuringRotation` is not in CI.** It needs a 96 KiB tmpfs; I ran it in round one and it passed.
+
+## R8. Tests added in this round (scratch only, not in the worktree)
+
+Directory: `C:\Users\Ryan\AppData\Local\Temp\claude\s\375937480115\scratchpad\s2qa\`
+
+| File | Covers |
+|---|---|
+| `qa_block_linux_test.go` (package `main`; copy to `cmd/riot-maintenance/`; root) | AC-065 and the clock bound: a block is entered and ends within 2 x R / L, for R = 12 and 28 |
+| `qa_bounds_test.go` (package `maintenance`) | AC-066 / S1-02: the literals 256, 256 and 1,024 |
+
+Both pass on the commit. The mutation script is `mutate3.py` in the same directory.
+
+## R9. Not verified in this round
+
+- A hosted runner: the time of the CI step with two tests, and the hold test on a loaded shared runner beyond my 0.5 CPU test.
+- `cmd/riot-maintenance` on a host without a tmpfs `/dev/shm`.
+- The installer and apt fixtures (not asked).
+- Cleanup: my volumes `riot_s1qa2_gomod` and `riot_s1qa2_gocache` are removed and no `riot_s1qa2_*` container is left. Scratch for this round is in `s2qa/` only. The security report was not touched.
