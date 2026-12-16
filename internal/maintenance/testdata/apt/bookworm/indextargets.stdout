@@ -1,0 +1,56 @@
+MetaKey: Packages
+ShortDesc: Packages
+Description: file:/srv/main ./ Packages
+URI: file:/srv/main/./Packages
+Filename: /var/lib/apt/lists/_srv_main_._Packages.lz4
+Optional: no
+KeepCompressed: yes
+Codename: bookworm
+Label: Debian
+Origin: Debian
+Suite: stable
+Trusted: yes
+Version: 12.8
+Base-URI: file:/srv/main/./
+By-Hash: yes
+CompressionTypes: xz bz2 lzma gz lz4 zst uncompressed
+Created-By: Packages
+DefaultEnabled: yes
+Fallback-Of: 
+Identifier: Packages
+KeepCompressedAs: lz4 zst gz xz bz2 lzma uncompressed
+PDiffs: yes
+Release: ./
+Repo-URI: file:/srv/main/
+Site: file:/srv/main
+Sourcesentry: /etc/apt/sources.list.d/fix.list:1
+Target-Of: deb
+
+MetaKey: Packages
+ShortDesc: Packages
+Description: file:/srv/sec ./ Packages
+URI: file:/srv/sec/./Packages
+Filename: /var/lib/apt/lists/_srv_sec_._Packages.lz4
+Optional: no
+KeepCompressed: yes
+Codename: bookworm-security
+Label: Debian-Security
+Origin: Debian
+Suite: stable-security
+Trusted: yes
+Version: 12
+Base-URI: file:/srv/sec/./
+By-Hash: yes
+CompressionTypes: xz bz2 lzma gz lz4 zst uncompressed
+Created-By: Packages
+DefaultEnabled: yes
+Fallback-Of: 
+Identifier: Packages
+KeepCompressedAs: lz4 zst gz xz bz2 lzma uncompressed
+PDiffs: yes
+Release: ./
+Repo-URI: file:/srv/sec/
+Site: file:/srv/sec
+Sourcesentry: /etc/apt/sources.list.d/fix.list:2
+Target-Of: deb
+

@@ -1,0 +1,14 @@
+Reading package lists...
+Building dependency tree...
+Reading state information...
+The following additional packages will be installed:
+  newdep
+The following NEW packages will be installed:
+  newdep
+The following packages will be upgraded:
+  dep-user
+1 upgraded, 1 newly installed, 0 to remove and 11 not upgraded.
+Inst newdep (1 Debian:13.8/stable [all])
+Inst dep-user [1] (2 Debian:13.8/stable [all])
+Conf newdep (1 Debian:13.8/stable [all])
+Conf dep-user (2 Debian:13.8/stable [all])

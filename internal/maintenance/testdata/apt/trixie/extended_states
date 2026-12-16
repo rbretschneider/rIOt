@@ -1,0 +1,16 @@
+Package: dpkg
+Architecture: amd64
+Auto-Installed: 1
+
+Package: apt
+Architecture: amd64
+Auto-Installed: 1
+
+Package: libc6
+Architecture: amd64
+Auto-Installed: 1
+
+Package: auto-f
+Architecture: amd64
+Auto-Installed: 1
+

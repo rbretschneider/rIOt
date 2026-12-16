@@ -1,0 +1,18 @@
+Package: sec-a
+Version: 2
+Architecture: all
+Maintainer: fixture <fixture@example.invalid>
+Description: fixture
+Filename: ./sec-a_2_all.deb
+Size: 652
+SHA256: 0ed6cea9b493b43b976d62627ec58bd8492ac44d781de1ea1a38fa1553ae9293
+
+Package: both-d
+Version: 2
+Architecture: all
+Maintainer: fixture <fixture@example.invalid>
+Description: fixture
+Filename: ./both-d_2_all.deb
+Size: 648
+SHA256: 352adaf2a96c3bad15f3aad5a8684f23b483575302ff4318603ad80de7464d02
+

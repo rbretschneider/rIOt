@@ -1,0 +1,2 @@
+E: Unable to locate package not-a-pkg.x
+E: Couldn't find any package by glob 'not-a-pkg.x'
