@@ -204,11 +204,18 @@ jobs:
         shell: bash
         run: go test -count=1 -run 'InstallSelfUpdate|SelfUpdateDocs|MaintenanceReleaseChecksums' ./scripts/
       - name: Test the agent
-        # Passes on Windows. On macOS it has not been proven yet, so a failure
-        # is reported but does not block until the first green run.
-        continue-on-error: ${{ matrix.os == 'macos-latest' }}
+        # The compose and Docker tests of the agent are made for Linux: on macOS
+        # /var is a link and one of them hangs. macOS runs the tests of the
+        # self-update story and the collectors, and they must pass.
         shell: bash
-        run: go test -count=1 ./internal/agent/...
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            go test -count=1 -v -run '^Test(Managed|LauncherMode|QA_BR003|QA_FR022)' ./internal/agent/ | tee agent.log
+            grep -q '^--- PASS: TestManaged' agent.log
+            go test -count=1 ./internal/agent/collectors/...
+          else
+            go test -count=1 ./internal/agent/...
+          fi
 
   # Decides whether the end-to-end self-update tests are needed: only when files
   # that can change their outcome changed in the pull request.

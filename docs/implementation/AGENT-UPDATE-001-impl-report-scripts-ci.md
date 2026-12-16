@@ -24,7 +24,7 @@ Workflows: `ci.yml` gets `test-cross-platform` (macOS and Windows, explicit pack
 1. `scripts/assert-release-build.sh` and `scripts/testdata/assertprog` are not in Section 4. The SEC-009 assertions live in a script so the "fails on a build with a test key" test can run it.
 2. `.gitattributes` is new: the signed scripts must keep LF on a Windows checkout.
 3. `release.yml` top-level permissions changed from write to read (SEC-009.3); the two publishing jobs ask for their own.
-4. The agent test step of `test-cross-platform` is `continue-on-error` on macOS only. `internal/agent` passed on Windows; it is unproven on macOS.
+4. The agent test step of `test-cross-platform` runs the whole package on Windows. On macOS it runs the tests of this story and the collectors, and they must pass: the older compose and Docker tests are made for Linux and one of them hangs there.
 5. Missing rights (AC-035) is proved on macOS only: a Windows runner is always elevated. The exit-0 case of AC-009 is proved on macOS only: Windows has no graceful stop signal for the agent.
 6. The guard prints `SKIP` and exits 0 when it refuses, so a developer run is harmless. The workflow fails when the log contains `SKIP` or lacks `--- PASS: TestSelfUpdate`.
 7. The full `check` runs after the launcher is installed; before that the scripts run `check --before-install` after the folders are created (config is written in between).
