@@ -46,7 +46,16 @@ $script:TaskName = 'rIOt agent'
 $script:LauncherAsset = 'riot-launcher-windows-amd64.exe'
 $script:AgentAsset = 'riot-agent-windows-amd64.exe'
 
-$script:WaitTrialSeconds = 480
+# The whole run ends within 15 minutes (NFR-006): downloads together 150 seconds,
+# the idle wait 2 minutes, the healthy wait 2 minutes, the trial wait 7 minutes
+# (longer than the 5 minute confirmation plus a rollback). Nothing is changed
+# unless the time left covers the waits after the change.
+$script:OverallSeconds = 900
+$script:DownloadBudgetSeconds = 150
+$script:IdleBudgetSeconds = 120
+$script:StartTime = Get-Date
+$script:DownloadStart = Get-Date
+$script:WaitTrialSeconds = 420
 $script:WaitHealthySeconds = 120
 
 $script:ExitCode = 0
@@ -121,7 +130,7 @@ function Invoke-Native([string]$Exe, [string[]]$Arguments, [int]$TimeoutSeconds 
 # ---------------------------------------------------------------- inputs
 
 function Assert-SafeValue([string]$Name, [string]$Value) {
-    if ($Value -notmatch '^[\x21-\x7E]+$') {
+    if ($Value -notmatch '^[\x21-\x7E]+\z') {
         Fail 2 ($Name + ' contains a space, control or non-ASCII character.')
     }
     if ($Value -match '["''\\]') {
@@ -156,7 +165,7 @@ function Read-Inputs {
     if ($script:BootstrapFileArg.Length -gt 0) { $script:BootstrapArg = Read-SecretFile '-BootstrapKeyFile' $script:BootstrapFileArg }
     if ($script:ServerArg.Length -gt 0) {
         Assert-SafeValue '-Server' $script:ServerArg
-        if ($script:ServerArg -notmatch '^https?://.+') { Fail 2 '-Server must start with http:// or https://.' }
+        if ($script:ServerArg -notmatch '^https?://.+\z') { Fail 2 '-Server must start with http:// or https://.' }
     }
     if ($script:KeyArg.Length -gt 0) { Assert-SafeValue 'the registration key' $script:KeyArg }
     if ($script:BootstrapArg.Length -gt 0) { Assert-SafeValue 'the bootstrap key' $script:BootstrapArg }
@@ -164,10 +173,10 @@ function Read-Inputs {
 }
 
 function Assert-Stamp {
-    if ($script:StampVersion -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') {
+    if ($script:StampVersion -notmatch '^[0-9]+\.[0-9]+\.[0-9]+\z') {
         Fail 2 'This script was not stamped by a release (version). Download install-windows.ps1 from the release page.'
     }
-    if ($script:StampSha256 -notmatch '^[0-9a-f]{64}$') {
+    if ($script:StampSha256 -cnotmatch '^[0-9a-f]{64}\z') {
         Fail 2 'This script was not stamped by a release (launcher hash). Download install-windows.ps1 from the release page.'
     }
 }
@@ -196,7 +205,7 @@ function Get-ListedHash([string]$Asset) {
         }
     }
     if ($found.Count -ne 1) { return $null }
-    if ($found[0] -notmatch '^[0-9a-f]{64}$') { return $null }
+    if ($found[0] -cnotmatch '^[0-9a-f]{64}\z') { return $null }
     return $found[0]
 }
 
@@ -240,12 +249,23 @@ function New-ProtectedSecurity([bool]$IsDirectory) {
         $sec = New-Object System.Security.AccessControl.FileSecurity
         $inherit = [System.Security.AccessControl.InheritanceFlags]::None
     }
+    # The default owner of an elevated token can be the user: set Administrators.
+    $sec.SetOwner($script:SidAdmins)
     $sec.SetAccessRuleProtection($true, $false)
     foreach ($sid in @($script:SidSystem, $script:SidAdmins)) {
         $rule = New-Object System.Security.AccessControl.FileSystemAccessRule($sid, [System.Security.AccessControl.FileSystemRights]::FullControl, $inherit, [System.Security.AccessControl.PropagationFlags]::None, [System.Security.AccessControl.AccessControlType]::Allow)
         $sec.AddAccessRule($rule)
     }
     return $sec
+}
+
+# Set-AdminOwner: a file the script creates in the layout must end up owned by
+# Administrators (the strict rule of the launcher), whoever the token's default
+# owner is. Only the owner is written; the rules are inherited from the folder.
+function Set-AdminOwner([string]$Path) {
+    $sec = New-Object System.Security.AccessControl.FileSecurity
+    $sec.SetOwner($script:SidAdmins)
+    [System.IO.File]::SetAccessControl($Path, $sec)
 }
 
 # A folder we just created must be ours: owner, protected rules, nothing else.
@@ -317,6 +337,8 @@ function Get-Asset([string]$Name, [long]$MaxBytes) {
     $req.Timeout = 60000
     $req.ReadWriteTimeout = 60000
     $req.AllowAutoRedirect = $true
+    $left = $script:DownloadBudgetSeconds - ((Get-Date) - $script:DownloadStart).TotalSeconds
+    if ($left -lt 5) { Fail 3 ('The downloads took longer than ' + $script:DownloadBudgetSeconds + ' seconds together.') }
     $started = Get-Date
     try {
         $resp = $req.GetResponse()
@@ -333,7 +355,7 @@ function Get-Asset([string]$Name, [long]$MaxBytes) {
             while (($n = $in.Read($buf, 0, $buf.Length)) -gt 0) {
                 $total += $n
                 if ($total -gt $MaxBytes) { Fail 3 ($Name + ' is larger than its limit.') }
-                if (((Get-Date) - $started).TotalSeconds -gt 300) { Fail 3 ('The download of ' + $Name + ' took longer than 5 minutes.') }
+                if (((Get-Date) - $started).TotalSeconds -gt $left) { Fail 3 ('The downloads took longer than ' + $script:DownloadBudgetSeconds + ' seconds together.') }
                 $out.Write($buf, 0, $n)
             }
         } finally { $out.Dispose() }
@@ -341,6 +363,7 @@ function Get-Asset([string]$Name, [long]$MaxBytes) {
 }
 
 function Get-Assets {
+    $script:DownloadStart = Get-Date
     foreach ($name in @($script:LauncherAsset, $script:AgentAsset, 'checksums.txt', 'checksums.txt.sig')) {
         if ($script:AssetDirArg.Length -gt 0) {
             Copy-Asset $name
@@ -358,11 +381,48 @@ function Test-Downloads {
         Fail 3 'The launcher does not match the hash stamped into this script. Nothing was changed.'
     }
     Copy-Item -LiteralPath (Join-Path $script:TmpDir $script:LauncherAsset) -Destination $script:TmpLauncher
+    Set-AdminOwner $script:TmpLauncher
     $res = Invoke-Native $script:TmpLauncher @('verify', '--dir', $script:TmpDir, '--agent-asset', $script:AgentAsset, '--launcher-asset', $script:LauncherAsset, '--script-file', $script:ScriptFile, '--script-asset', $script:ScriptAsset) 120 $true
     if ($res.ExitCode -ne 0) { Fail 3 'Verification against the signed checksum list failed. Nothing was changed.' }
 }
 
 # ---------------------------------------------------------------- folder check
+
+# Write-FolderHelp: the text after exit 4. It never repairs anything. When the
+# named item is in or under one of our two root folders, it prints the exact
+# commands for that root (an operator who has looked first runs them).
+function Write-FolderHelp([string]$Text) {
+    [Console]::Error.WriteLine($Text)
+    [Console]::Error.WriteLine('')
+    [Console]::Error.WriteLine('A folder or file that the agent is loaded from can be changed by someone other')
+    [Console]::Error.WriteLine('than SYSTEM and Administrators. Nothing was changed, and this script never repairs it.')
+    $named = @()
+    foreach ($root in @($script:RiotDataDir, $script:RiotProgramDir)) {
+        if ($Text -imatch ([regex]::Escape($root) + '(?![A-Za-z0-9_-])')) { $named += $root }
+    }
+    if ($named.Count -eq 0) {
+        [Console]::Error.WriteLine('To look at the item named above, run:   icacls "<path>"')
+        [Console]::Error.WriteLine('Fix the owner and permissions yourself, or rename the folder out of the way,')
+        [Console]::Error.WriteLine('then run this script again.')
+        return
+    }
+    foreach ($root in $named) {
+        [Console]::Error.WriteLine('')
+        [Console]::Error.WriteLine('The item is under ' + $root + ', which is one of the folders of the agent.')
+        [Console]::Error.WriteLine('Folders made by hand often inherit rights for ordinary users. Do this in an')
+        [Console]::Error.WriteLine('elevated prompt, one step at a time:')
+        [Console]::Error.WriteLine('  1. Look at the files:   icacls "' + $root + '" /T')
+        [Console]::Error.WriteLine('     Check that agent.yaml names your own server and that nothing is there that')
+        [Console]::Error.WriteLine('     you did not put there. These commands give SYSTEM and Administrators')
+        [Console]::Error.WriteLine('     everything below the folder, including anything planted.')
+        [Console]::Error.WriteLine('  2. Then run these three commands:')
+        [Console]::Error.WriteLine('  icacls "' + $root + '" /setowner "*S-1-5-32-544" /T /C /L')
+        [Console]::Error.WriteLine('  icacls "' + $root + '" /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"')
+        [Console]::Error.WriteLine('  icacls "' + $root + '\*" /reset /T /C /L')
+    }
+    [Console]::Error.WriteLine('')
+    [Console]::Error.WriteLine('Then run this script again.')
+}
 
 function Invoke-Check([bool]$BeforeInstall) {
     $argList = @('check')
@@ -371,13 +431,7 @@ function Invoke-Check([bool]$BeforeInstall) {
     if ($res.ExitCode -eq 0) { return }
     $text = ($res.Out + $res.Err).Trim()
     if ($res.ExitCode -eq 4) {
-        [Console]::Error.WriteLine($text)
-        [Console]::Error.WriteLine('')
-        [Console]::Error.WriteLine('A folder or file that the agent is loaded from can be changed by someone other')
-        [Console]::Error.WriteLine('than SYSTEM and Administrators. Nothing was changed, and this script never repairs it.')
-        [Console]::Error.WriteLine('To look at the item named above, run:   icacls "<path>"')
-        [Console]::Error.WriteLine('Fix the owner and permissions yourself, or rename the folder out of the way,')
-        [Console]::Error.WriteLine('then run this script again.')
+        Write-FolderHelp $text
         $script:ExitCode = 4
         throw 'RIOT_EXIT'
     }
@@ -519,6 +573,7 @@ function Write-Config {
     # The file exists with SYSTEM and Administrators only from its first byte.
     $fs = New-Object System.IO.FileStream($tmp, [System.IO.FileMode]::CreateNew, [System.Security.AccessControl.FileSystemRights]::Modify, [System.IO.FileShare]::None, 4096, [System.IO.FileOptions]::None, (New-ProtectedSecurity $false))
     try { $fs.Write($bytes, 0, $bytes.Length) } finally { $fs.Dispose() }
+    Set-AdminOwner $tmp
     Move-Item -LiteralPath $tmp -Destination $script:ConfigFile -Force
 }
 
@@ -640,7 +695,7 @@ function Invoke-Stage {
     }
     $last = ($res.Out.Trim() -split "`n")[-1].Trim()
     if ($last -eq 'same') { return }
-    if ($last -match '^staged ([0-9a-f]{32})$') { $script:StagedId = $Matches[1]; return }
+    if ($last -cmatch '^staged ([0-9a-f]{32})\z') { $script:StagedId = $Matches[1]; return }
     Stop-AndRestore 'The launcher answered something unexpected while staging.'
 }
 
@@ -669,6 +724,9 @@ function Resume-Interrupted {
         if ($res.ExitCode -eq 0) { $healthy = $true }
     }
     if ($healthy) {
+        # healthy is true from the first contact, not from the commit: a trial may
+        # still run, and then the old agent and the backup are still needed.
+        Wait-LauncherIdle
         Write-Say 'The new layout is healthy; finishing the cleanup'
         if ($saved -eq 'move' -and (Test-Path -LiteralPath $script:OldAgent)) { Remove-Item -LiteralPath $script:OldAgent -Force }
         Remove-Item -LiteralPath $script:BackupDir -Recurse -Force
@@ -719,9 +777,13 @@ function Save-Backup {
     New-ProtectedDirectory $script:BackupDir
     $xml = Get-TaskXml
     if ($xml.Length -gt 0) {
-        [System.IO.File]::WriteAllText((Join-Path $script:BackupDir 'task.xml'), $xml, [System.Text.Encoding]::Unicode)
+        $taskFile = Join-Path $script:BackupDir 'task.xml'
+        [System.IO.File]::WriteAllText($taskFile, $xml, [System.Text.Encoding]::Unicode)
+        Set-AdminOwner $taskFile
     }
-    [System.IO.File]::WriteAllText((Join-Path $script:BackupDir 'case'), ($script:Case + "`n"), (New-Object System.Text.UTF8Encoding($false)))
+    $caseFile = Join-Path $script:BackupDir 'case'
+    [System.IO.File]::WriteAllText($caseFile, ($script:Case + "`n"), (New-Object System.Text.UTF8Encoding($false)))
+    Set-AdminOwner $caseFile
 }
 
 # A running trial must not be cut off by a launcher upgrade (ADD section 7).
@@ -737,21 +799,31 @@ function Get-LauncherState {
 
 function Wait-LauncherIdle {
     if (-not (Test-Task)) { return }
-    for ($i = 0; $i -lt 160; $i++) {
+    for ($i = 0; $i -lt [int]($script:IdleBudgetSeconds / 3); $i++) {
         $state = Get-LauncherState
         if ($state -eq 'idle') { return }
         if (($i % 20) -eq 0) { Write-Say ('An update is in progress (state ' + $state + '); waiting for it to end') }
         Start-Sleep -Seconds 3
     }
-    Fail 1 'An update is still in progress after 8 minutes. Nothing was changed; run this script again later.'
+    Fail 1 ('An update is still in progress after ' + [int]($script:IdleBudgetSeconds / 60) + ' minutes. Nothing was changed; run this script again later.')
+}
+
+# The start entry is disabled from Stop-Entry until the new entry is written. A
+# forced end in between (a dropped session) leaves it disabled: running this
+# script again finishes or restores.
+function Write-DoNotClose {
+    Write-Say 'The start entry is off from here until the new one is written (a few minutes).'
+    Write-Say 'Do not close this window. If it was closed, run this script again.'
 }
 
 # Replaces the launcher by rename; the previous one is kept for the way back.
 function Install-LauncherFile {
     $new = $script:LauncherPath + '.new'
     Copy-Item -LiteralPath $script:TmpLauncher -Destination $new -Force
+    Set-AdminOwner $new
     if (Test-Path -LiteralPath $script:LauncherPath) {
         Copy-Item -LiteralPath $script:LauncherPath -Destination $script:LauncherPrev -Force
+        Set-AdminOwner $script:LauncherPrev
         $script:LauncherSaved = $true
     }
     Move-Item -LiteralPath $new -Destination $script:LauncherPath -Force
@@ -766,6 +838,11 @@ function Install-Everything {
 
     # A running trial must not be cut off; nothing is changed yet.
     if ($script:Case -eq 'upgrade') { Wait-LauncherIdle }
+    # Nothing is changed unless the time left covers the waits after the change.
+    $used = ((Get-Date) - $script:StartTime).TotalSeconds
+    if ($used -gt ($script:OverallSeconds - $script:WaitHealthySeconds - $script:WaitTrialSeconds - 60)) {
+        Fail 1 ('This run was too slow before the change (limit ' + [int]($script:OverallSeconds / 60) + ' minutes in all). Nothing was changed; run this script again.')
+    }
     Save-Backup
     if (-not $configExisted) {
         Write-Say ('Writing ' + $script:ConfigFile + ' (SYSTEM and Administrators only, remote features off)')
@@ -781,6 +858,7 @@ function Install-Everything {
     # The entry must be stopped before staging: stage needs the launcher lock,
     # and a running launcher cannot be replaced.
     if ($script:Case -eq 'upgrade') {
+        Write-DoNotClose
         Write-Say 'Stopping the start entry'
         $script:EntryTouched = $true
         if (-not (Stop-Entry)) { Stop-AndRestore 'The start entry did not stop.' }
@@ -792,6 +870,7 @@ function Install-Everything {
     Write-Say 'Staging the agent for its trial'
     Invoke-Stage
 
+    if ($script:Case -eq 'move') { Write-DoNotClose }
     Write-Say 'Writing the start entry and starting it'
     $script:EntryTouched = $true
     if ($script:Case -eq 'move') {

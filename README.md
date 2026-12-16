@@ -1659,6 +1659,20 @@ If a folder fails the check (exit 4), nothing was changed, and the script never 
 
 A device that already runs the agent from `/usr/local/bin/riot-agent` (macOS) or `C:\Program Files\riot\riot-agent.exe` (Windows) moves to the new layout when the script runs: the program folder `/opt/riot/bin` or `C:\Program Files\riot\bin`, the launcher folder `/var/lib/riot/launcher` or `%ProgramData%\riot\launcher`, and logs in `/var/log/riot` or `%ProgramData%\riot\logs`. The configuration (`/etc/riot` or `%ProgramData%\riot`) and the device identity stay. The new start entry has the same name as the old one (`com.riot.agent`, task `rIOt agent`), so old and new can never both be active. The new agent goes through the same trial as any update. Only when it passes is the old binary deleted. If anything fails, the script puts the old start entry back (on Windows from its exported XML), starts the old agent, and exits non-zero. A script that was killed halfway finishes or restores when you run it again.
 
+**Windows, first step: the data folder.** A folder made by hand (the `%ProgramData%\riot` that holds `agent.yaml`) inherits rights for ordinary users from `C:\ProgramData`, so the script refuses it with exit 4 and changes nothing. This is expected for every hand-installed Windows device, and the script never repairs it (there is no switch for that). The exit-4 text prints the exact commands for the folder it names. First look at the files (`icacls "%ProgramData%\riot" /T`), check that `agent.yaml` names your own server and that nothing is there that you did not put there, because the commands below give SYSTEM and Administrators full control of everything under the folder, including anything planted. Then run these in an elevated prompt (the same three lines with `C:\Program Files\riot` if that folder is the one named):
+
+```
+icacls "%ProgramData%\riot" /setowner "*S-1-5-32-544" /T /C /L
+icacls "%ProgramData%\riot" /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"
+icacls "%ProgramData%\riot\*" /reset /T /C /L
+```
+
+Run the script again. On macOS the exit-4 text prints the matching `chown` and `chmod` for the folder it names, when it is one of the agent's own folders.
+
+**Do not close the window.** On Windows the start entry is switched off from the moment the old agent is stopped until the new entry is written, a few minutes. If the window or session is closed in between, the agent stays stopped until you run the script again, which finishes or restores. The script says this before that stretch.
+
+The whole run ends within 15 minutes: the downloads together get 150 seconds, the wait for a running update to end 2 minutes, and the trial wait 7 minutes. Nothing is changed unless the time left covers the waits after the change. A script that is run again after being killed also waits for a running update to end before it deletes the old agent and the saved files.
+
 An agent that is already managed is upgraded the same way when a newer release has a newer launcher: run the script of that release again.
 
 #### The confirmation time

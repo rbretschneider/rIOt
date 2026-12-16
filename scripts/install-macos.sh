@@ -54,10 +54,19 @@ LOG_DIR='/var/log/riot'
 OLD_AGENT='/usr/local/bin/riot-agent'
 TEMP_ROOT='/private/var/root'
 
-WAIT_TRIAL_SECONDS=480
+# The whole run ends within 15 minutes (NFR-006): downloads together 150 seconds,
+# the idle wait 2 minutes, the healthy wait 2 minutes, the trial wait 7 minutes
+# (longer than the 5 minute confirmation plus a rollback). Nothing is changed
+# unless the time left covers the waits after the change.
+OVERALL_SECONDS=900
+DOWNLOAD_BUDGET_SECONDS=150
+IDLE_BUDGET_SECONDS=120
+WAIT_TRIAL_SECONDS=420
 WAIT_HEALTHY_SECONDS=120
 
 TMP_DIR=''
+START_TIME=0
+DOWNLOAD_START=0
 CASE=''
 HAD_PLIST=0
 LAUNCHER_HEALTHY=0
@@ -127,6 +136,15 @@ usage() {
 
 # check_value NAME VALUE: nothing that could add a line or break out of a
 # quoted YAML value (SEC-008).
+# whole_match VALUE REGEX: the WHOLE value must match; a value with a line feed
+# never does (grep would test each line alone).
+whole_match() {
+    case "$1" in
+        *$'\n'*) return 1 ;;
+    esac
+    printf '%s' "$1" | grep -Eq "$2"
+}
+
 check_value() {
     local name="$1" value="$2" graph
     graph=$(printf '%s' "$value" | tr -cd '[:graph:]' | wc -c | tr -d ' ')
@@ -190,11 +208,11 @@ parse_args() {
 # ---------------------------------------------------------------- stamps
 
 require_stamp() {
-    printf '%s' "$STAMP_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' \
+    whole_match "$STAMP_VERSION" '^[0-9]+\.[0-9]+\.[0-9]+$' \
         || die 2 "This script was not stamped by a release (version). Download install-macos.sh from the release page."
-    printf '%s' "$STAMP_SHA256_AMD64" | grep -Eq '^[0-9a-f]{64}$' \
+    whole_match "$STAMP_SHA256_AMD64" '^[0-9a-f]{64}$' \
         || die 2 "This script was not stamped by a release (launcher hash). Download install-macos.sh from the release page."
-    printf '%s' "$STAMP_SHA256_ARM64" | grep -Eq '^[0-9a-f]{64}$' \
+    whole_match "$STAMP_SHA256_ARM64" '^[0-9a-f]{64}$' \
         || die 2 "This script was not stamped by a release (launcher hash). Download install-macos.sh from the release page."
 }
 
@@ -238,7 +256,7 @@ listed_hash() {
     lines=$(awk -v n="$asset" '$2 == n || $2 == "*" n { print $1 }' "$TMP_DIR/checksums.txt")
     count=$(printf '%s\n' "$lines" | grep -c . || true)
     [ "$count" = "1" ] || return 1
-    printf '%s' "$lines" | grep -Eq '^[0-9a-f]{64}$' || return 1
+    whole_match "$lines" '^[0-9a-f]{64}$' || return 1
     printf '%s' "$lines"
 }
 
@@ -294,16 +312,22 @@ copy_asset() {
     cp "$ASSET_DIR/$name" "$TMP_DIR/$name" || die 1 "Could not copy $name."
 }
 
+# seconds_since_start: whole seconds since the script began.
+seconds_since_start() { printf '%s' "$(( $(/bin/date +%s) - START_TIME ))"; }
+
 fetch_asset() {
-    local name="$1" max="$2"
+    local name="$1" max="$2" left
+    left=$(( DOWNLOAD_BUDGET_SECONDS - ( $(/bin/date +%s) - DOWNLOAD_START ) ))
+    if [ "$left" -lt 5 ]; then die 3 "The downloads took longer than $((DOWNLOAD_BUDGET_SECONDS / 60)) minutes together."; fi
     /usr/bin/curl -q --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL \
-        --connect-timeout 30 --max-time 300 --max-filesize "$max" \
+        --connect-timeout 30 --max-time "$left" --max-filesize "$max" \
         -o "$TMP_DIR/$name" "$RELEASE_BASE/v$STAMP_VERSION/$name" \
         || die 3 "Could not download $name from release v$STAMP_VERSION."
 }
 
 obtain_assets() {
     local name
+    DOWNLOAD_START=$(/bin/date +%s)
     for name in "riot-launcher-darwin-$ARCH" "riot-agent-darwin-$ARCH" checksums.txt checksums.txt.sig; do
         if [ -n "$ASSET_DIR" ]; then
             copy_asset "$name"
@@ -340,15 +364,26 @@ agent_asset() { printf 'riot-agent-darwin-%s' "$ARCH"; }
 # ---------------------------------------------------------------- folders
 
 unsafe_folder() {
+    local named=''
     printf '%s\n' "$1" >&2
-    cat >&2 <<'EOF'
+    cat >&2 <<'MSG'
 
 A folder or file that the agent is loaded from can be changed by someone other
 than root. Nothing was changed, and this script never repairs it.
 To look at the item named above, run:   /bin/ls -lde <path>
 Fix the owner and permissions yourself, or move the folder out of the way
 (for example: sudo /bin/mv <path> <path>.old), then run this script again.
-EOF
+MSG
+    # One of our own folders: print the matching commands. Look at the item first.
+    named=$(printf '%s\n' "$1" | grep -Eo '/(opt/riot|var/lib/riot|etc/riot|var/log/riot|usr/local/bin/riot-agent)[^[:space:]:"]*' | head -n 1) || true
+    if [ -n "$named" ]; then
+        printf '\n%s\n' "The item is one of the agent's own folders. After you have looked at it" >&2
+        printf '%s\n' "(/bin/ls -lde \"$named\") and know that everything in it is yours, run:" >&2
+        printf '  sudo /usr/sbin/chown root:wheel "%s"\n' "$named" >&2
+        printf '  sudo /bin/chmod -N "%s"\n' "$named" >&2
+        printf '  sudo /bin/chmod go-w "%s"\n' "$named" >&2
+        printf '%s\n' "Then run this script again." >&2
+    fi
     exit 4
 }
 
@@ -652,13 +687,13 @@ launcher_state() {
 wait_idle() {
     local i state
     if ! entry_loaded; then return 0; fi
-    for i in $(seq 1 160); do
+    for i in $(seq 1 $((IDLE_BUDGET_SECONDS / 3))); do
         state=$(launcher_state)
         if [ "$state" = idle ]; then return 0; fi
         if [ $((i % 20)) -eq 1 ]; then say "An update is in progress (state $state); waiting for it to end"; fi
         sleep 3
     done
-    die 1 "An update is still in progress after 8 minutes. Nothing was changed; run this script again later."
+    die 1 "An update is still in progress after $((IDLE_BUDGET_SECONDS / 60)) minutes. Nothing was changed; run this script again later."
 }
 
 # ---------------------------------------------------------------- stage
@@ -686,7 +721,7 @@ stage_agent() {
         same) STAGED_ID='' ;;
         staged\ *)
             STAGED_ID=${line#staged }
-            printf '%s' "$STAGED_ID" | grep -Eq '^[0-9a-f]{32}$' \
+            whole_match "$STAGED_ID" '^[0-9a-f]{32}$' \
                 || fail_restore "The launcher gave a request id that is not valid."
             ;;
         *) fail_restore "The launcher answered something unexpected while staging." ;;
@@ -721,6 +756,9 @@ recover_interrupted() {
     say "An earlier run was interrupted ($saved)"
     if [ -x "$LAUNCHER" ] && entry_loaded \
         && "$LAUNCHER" wait --healthy --launcher-version "$STAMP_VERSION" --timeout 20 >/dev/null 2>&1; then
+        # healthy is true from the first contact, not from the commit: a trial may
+        # still run, and then the old agent and the backup are still needed.
+        wait_idle
         say "The new layout is healthy; finishing the cleanup"
         if [ "$saved" = 'move' ]; then rm -f "$OLD_AGENT"; fi
         rm -rf "$BACKUP_DIR"
@@ -792,6 +830,10 @@ do_install() {
 
     # A running trial must not be cut off (ADD section 7); nothing is changed yet.
     if [ "$CASE" = 'upgrade' ]; then wait_idle; fi
+    # Nothing is changed unless the time left covers the waits after the change.
+    if [ "$(seconds_since_start)" -gt $((OVERALL_SECONDS - WAIT_HEALTHY_SECONDS - WAIT_TRIAL_SECONDS - 60)) ]; then
+        die 1 "This run was too slow before the change (limit $((OVERALL_SECONDS / 60)) minutes in all). Nothing was changed; run this script again."
+    fi
     save_backup
     if [ "$existed" = 0 ]; then
         say "Writing $CONF_FILE (mode 0600, remote features off)"
@@ -843,6 +885,7 @@ do_install() {
 }
 
 main() {
+    START_TIME=$(/bin/date +%s)
     parse_args "$@"
     if [ "$(uname -s)" != 'Darwin' ]; then die 2 "This script is for macOS."; fi
     if [ "$(id -u)" != '0' ]; then

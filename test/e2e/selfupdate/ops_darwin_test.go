@@ -5,6 +5,7 @@ package selfupdate
 import (
 	"fmt"
 	"os"
+	"os/user"
 
 	"path/filepath"
 	"runtime"
@@ -239,4 +240,59 @@ func dumpExtra(t *testing.T) {
 // killScripts ends every running installer script (and the sudo that started it).
 func killScripts(t *testing.T) {
 	asRoot(30*time.Second, "/usr/bin/pkill", "-9", "-f", scriptName)
+}
+
+// scriptCommandEnv runs the script as root with extra environment entries. The
+// entries go through env(1), because sudo would drop them.
+func scriptCommandEnv(script string, args, env []string) (string, []string, []string) {
+	argv := append([]string{"-n", "/usr/bin/env"}, env...)
+	argv = append(argv, "/bin/bash", script)
+	return "sudo", append(argv, args...), nil
+}
+
+// applyPrintedCommands: macOS has no first step to prove (the old layout is root-owned).
+func applyPrintedCommands(t *testing.T, out string) int { return 0 }
+
+// tempEnv points the temporary folder at dir.
+func tempEnv(dir string) []string { return []string{"TMPDIR=" + dir} }
+
+// fakeToolEnv puts programs first in PATH that write marker when they run. The
+// script resets PATH and uses absolute programs, so none may ever run.
+func fakeToolEnv(t *testing.T, marker string) []string {
+	t.Helper()
+	dir := filepath.Join(w.work, "faketools")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := "#!/bin/sh\n/usr/bin/touch '" + marker + "'\nexit 1\n"
+	for _, name := range []string{"curl", "shasum", "awk", "sed", "grep", "tr", "cut", "head", "wc", "date", "seq", "sleep", "cmp", "id", "uname", "mkdir", "cp", "mv", "rm", "chmod", "chown"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return []string{"PATH=" + dir + ":/usr/bin:/bin:/usr/sbin:/sbin"}
+}
+
+// foreignOwnedData makes the data folder /var/lib/riot owned by the ordinary
+// runner user and plants an install-backup in it (SEC-001). The returned
+// function puts everything back.
+func foreignOwnedData(t *testing.T) func() {
+	t.Helper()
+	u, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, code := asRoot(30*time.Second, "/bin/mkdir", "-p", "/var/lib/riot"); code != 0 {
+		t.Fatalf("mkdir: %s", out)
+	}
+	if err := rootWriteFile(lay.backupDir+"/case", []byte("move\n"), "644"); err != nil {
+		t.Fatal(err)
+	}
+	if out, code := asRoot(30*time.Second, "/usr/sbin/chown", "-R", u.Username, "/var/lib/riot"); code != 0 {
+		t.Fatalf("chown: %s", out)
+	}
+	return func() {
+		rootRemoveAll(lay.backupDir)
+		asRoot(30*time.Second, "/usr/sbin/chown", "root:wheel", "/var/lib/riot")
+	}
 }

@@ -535,3 +535,45 @@ func sortedKeys(m map[string]bool) []string {
 	sort.Strings(out)
 	return out
 }
+
+// runCmdEnv is runCmd with extra environment entries (NAME=value).
+func runCmdEnv(timeout time.Duration, dir string, env []string, name string, args ...string) (string, int) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Dir = dir
+	cmd.WaitDelay = 5 * time.Second
+	if env != nil {
+		cmd.Env = append(os.Environ(), env...)
+	}
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		return string(out), 0
+	}
+	if ee, ok := err.(*exec.ExitError); ok && ctx.Err() == nil {
+		return string(out), ee.ExitCode()
+	}
+	return string(out) + "\n[" + err.Error() + "]", -1
+}
+
+// runInstallEnv runs the script with extra environment entries.
+func runInstallEnv(t *testing.T, r release, args, env []string) scriptResult {
+	t.Helper()
+	name, argv, cmdEnv := scriptCommandEnv(filepath.Join(r.Dir, scriptName), args, env)
+	step(t, "running %s %s with %v", scriptName, r.Version, envNames(env))
+	out, code := runCmdEnv(14*time.Minute, r.Dir, cmdEnv, name, argv...)
+	step(t, "script exit %d", code)
+	t.Logf("script output:\n%s", tail(out, 60))
+	if strings.Contains(out, keyMarker) {
+		t.Errorf("NFR-002: the script output contains the key")
+	}
+	return scriptResult{out, code}
+}
+
+func envNames(env []string) []string {
+	var names []string
+	for _, e := range env {
+		names = append(names, strings.SplitN(e, "=", 2)[0])
+	}
+	return names
+}

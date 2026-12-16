@@ -55,8 +55,8 @@ func TestInstallSelfUpdate_AC033_StampsAreExactlyOnceAndValidated(t *testing.T) 
 	// The refusal of an unstamped script must test the shape of the values, not
 	// compare with the placeholder (which stamping would rewrite).
 	for _, want := range []string{`^[0-9]+\.[0-9]+\.[0-9]+$`, `^[0-9a-f]{64}$`} {
-		if !strings.Contains(mac, want) || !strings.Contains(win, want) {
-			t.Errorf("both scripts must validate stamps with %q", want)
+		if !strings.Contains(mac, want) || !strings.Contains(win, strings.ReplaceAll(want, "$", `\z`)) {
+			t.Errorf("both scripts must validate stamps with %q (the whole value; \\z on Windows)", want)
 		}
 	}
 	// verify gets the script file itself, so a changed script fails.
@@ -231,9 +231,17 @@ func TestInstallSelfUpdate_SEC001_CheckComesFirstAndNeverRepairs(t *testing.T) {
 		}
 		prev = i
 	}
-	// Nothing repairs an existing folder.
-	for _, bad := range []string{"icacls", "takeown", "SetOwner", "SetAccessControl", "Set-Acl"} {
-		if strings.Contains(codeLines(win), bad) && bad != "icacls" {
+	// Nothing repairs an existing folder. Owner and rules are written only for
+	// what the script creates itself: in New-ProtectedSecurity (create call) and
+	// Set-AdminOwner (a file just created).
+	winCode := codeLines(win)
+	for _, fn := range []string{"function New-ProtectedSecurity", "function Set-AdminOwner"} {
+		i := strings.Index(winCode, fn)
+		j := strings.Index(winCode[i:], "\n}\n")
+		winCode = winCode[:i] + winCode[i+j:]
+	}
+	for _, bad := range []string{"takeown", "SetOwner", "SetAccessControl", "Set-Acl", "Invoke-Native $script:Icacls"} {
+		if strings.Contains(winCode, bad) {
 			t.Errorf("Windows script must not change the owner or rules of an existing folder: %s", bad)
 		}
 	}
@@ -326,7 +334,7 @@ func TestInstallSelfUpdate_SEC008_KeysNeverLeakOrInject(t *testing.T) {
 	if !strings.Contains(mac, `*\"*|*\'*|*\\*)`) || !strings.Contains(mac, "[:graph:]") {
 		t.Error("mac: values with control characters, quotes or backslashes must be refused")
 	}
-	if !strings.Contains(win, `^[\x21-\x7E]+$`) || !strings.Contains(win, `["''\\]`) {
+	if !strings.Contains(win, `^[\x21-\x7E]+\z`) || !strings.Contains(win, `["''\\]`) {
 		t.Error("Windows: values with control characters, quotes or backslashes must be refused")
 	}
 }
@@ -368,11 +376,11 @@ func TestInstallSelfUpdate_SEC012_UninstalledDuringMoveRestoresNothing(t *testin
 
 func TestInstallSelfUpdate_Limits(t *testing.T) {
 	mac, win := macScript(t), winScript(t)
-	if !strings.Contains(mac, "--max-time 300") || !strings.Contains(win, "TotalSeconds -gt 300") {
-		t.Error("downloads are limited to 5 minutes")
+	if !strings.Contains(mac, `--max-time "$left"`) || !strings.Contains(mac, "DOWNLOAD_BUDGET_SECONDS=150") || !strings.Contains(win, "TotalSeconds -gt $left") || !strings.Contains(win, "$script:DownloadBudgetSeconds = 150") {
+		t.Error("downloads are limited to 150 seconds together")
 	}
-	if !strings.Contains(mac, "WAIT_TRIAL_SECONDS=480") || !strings.Contains(win, "$script:WaitTrialSeconds = 480") {
-		t.Error("wait is limited to 8 minutes")
+	if !strings.Contains(mac, "WAIT_TRIAL_SECONDS=420") || !strings.Contains(win, "$script:WaitTrialSeconds = 420") || !strings.Contains(mac, "OVERALL_SECONDS=900") || !strings.Contains(win, "$script:OverallSeconds = 900") {
+		t.Error("the whole run is limited to 15 minutes and the trial wait is 7 minutes")
 	}
 	if !strings.Contains(mac, "--max-filesize") || !strings.Contains(win, "larger than its limit") {
 		t.Error("download sizes are limited")
@@ -565,17 +573,17 @@ func TestInstallSelfUpdate_Review_UpgradeWaitsForIdleBeforeAnyChange(t *testing.
 	if !strings.Contains(body, "wait_idle") || strings.Index(body, "wait_idle") > strings.Index(body, "save_backup") {
 		t.Error("macOS: wait_idle must run before save_backup (before anything changes)")
 	}
-	if !strings.Contains(between(t, mac, "wait_idle() {", "\n}\n"), "seq 1 160") ||
+	if !strings.Contains(between(t, mac, "wait_idle() {", "\n}\n"), "IDLE_BUDGET_SECONDS / 3") ||
 		!strings.Contains(between(t, mac, "wait_idle() {", "\n}\n"), "sleep 3") {
-		t.Error("macOS: wait_idle must be bounded at 8 minutes (160 x 3 s)")
+		t.Error("macOS: wait_idle must be bounded by the idle budget (120 s)")
 	}
 	win := codeLines(winScript(t))
 	wbody := between(t, win, "function Install-Everything {", "\n}\n")
 	if !strings.Contains(wbody, "Wait-LauncherIdle") || strings.Index(wbody, "Wait-LauncherIdle") > strings.Index(wbody, "Save-Backup") {
 		t.Error("Windows: Wait-LauncherIdle must run before Save-Backup")
 	}
-	if !strings.Contains(between(t, win, "function Wait-LauncherIdle {", "\n}\n"), "$i -lt 160") {
-		t.Error("Windows: the idle wait must be bounded at 8 minutes (160 x 3 s)")
+	if !strings.Contains(between(t, win, "function Wait-LauncherIdle {", "\n}\n"), "$script:IdleBudgetSeconds / 3") {
+		t.Error("Windows: the idle wait must be bounded by the idle budget (120 s)")
 	}
 	if !strings.Contains(win, "Test-AnyEntry $script:OldAgent") {
 		t.Error("Windows: --installed must also be passed when the old agent is a link")
@@ -595,4 +603,113 @@ func between(t *testing.T, s, start, end string) string {
 		return rest
 	}
 	return rest[:len(start)+j]
+}
+
+// ---------------------------------------------------------------- QA round: D-01, D-03, D-06, D-07
+
+func TestInstallSelfUpdate_QA_WindowsOwnerIsAdministrators(t *testing.T) {
+	code := codeLines(winScript(t))
+	sec := between(t, code, "function New-ProtectedSecurity", "\n}\n")
+	if !strings.Contains(sec, "$sec.SetOwner($script:SidAdmins)") {
+		t.Error("New-ProtectedSecurity must set the owner to Administrators in the create call")
+	}
+	for _, want := range []string{
+		"Set-AdminOwner $new", "Set-AdminOwner $script:LauncherPrev", "Set-AdminOwner $tmp",
+		"Set-AdminOwner $taskFile", "Set-AdminOwner $caseFile", "Set-AdminOwner $script:TmpLauncher",
+	} {
+		if !strings.Contains(code, want) {
+			t.Errorf("a file the script creates must get its owner set: %q is missing", want)
+		}
+	}
+	// The owner is set before the launcher's full check runs on the new launcher.
+	body := between(t, code, "function Install-Everything {", "\n}\n")
+	if strings.Index(body, "Install-LauncherFile") > strings.Index(body, "Invoke-Check $false") {
+		t.Error("the launcher file must be installed (owner set) before the full check")
+	}
+}
+
+func TestInstallSelfUpdate_QA_ExitFourPrintsTheExactCommands(t *testing.T) {
+	win := codeLines(winScript(t))
+	help := between(t, win, "function Write-FolderHelp", "\n}\n")
+	for _, want := range []string{
+		`/setowner "*S-1-5-32-544" /T /C /L`,
+		`/inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"`,
+		`\*" /reset /T /C /L`,
+		"$script:RiotDataDir", "$script:RiotProgramDir",
+		"agent.yaml names your own server",
+	} {
+		if !strings.Contains(help, want) {
+			t.Errorf("the exit-4 help lacks %q", want)
+		}
+	}
+	// There is no switch that repairs a folder (SEC-001.3).
+	for _, bad := range []string{"-ResetDataPermissions", "-Repair", "-Force"} {
+		if strings.Contains(strings.SplitN(win, "function Fail", 2)[0], bad) {
+			t.Errorf("the script must not have a repair switch (%s)", bad)
+		}
+	}
+	mac := codeLines(macScript(t))
+	uf := between(t, mac, "unsafe_folder() {", "\n}\n")
+	for _, want := range []string{"/usr/sbin/chown root:wheel", "/bin/chmod -N", "/bin/chmod go-w", "exit 4"} {
+		if !strings.Contains(uf, want) {
+			t.Errorf("macOS unsafe_folder lacks %q", want)
+		}
+	}
+	readme := readPackagingFile(t, "../README.md")
+	for _, want := range []string{`/setowner "*S-1-5-32-544" /T /C /L`, `/inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F"`, "Do not close the window"} {
+		if !strings.Contains(readme, want) {
+			t.Errorf("README lacks %q", want)
+		}
+	}
+}
+
+func TestInstallSelfUpdate_QA_RegexesMatchTheWholeValue(t *testing.T) {
+	win := codeLines(winScript(t))
+	for _, l := range strings.Split(win, "\n") {
+		if (strings.Contains(l, "-match '^") || strings.Contains(l, "-notmatch '^") || strings.Contains(l, "-cmatch '^") || strings.Contains(l, "-cnotmatch '^")) &&
+			strings.Contains(l, "$'") {
+			t.Errorf("a PowerShell regex ends with $ (it also matches before a final line feed); use \\z: %s", strings.TrimSpace(l))
+		}
+	}
+	if !strings.Contains(win, `'^[\x21-\x7E]+\z'`) {
+		t.Error("Assert-SafeValue must use \\z")
+	}
+	mac := codeLines(macScript(t))
+	if strings.Contains(mac, "| grep -Eq '^[0-9a-f]{") {
+		t.Error("macOS: hash and id checks must use whole_match (grep tests each line alone)")
+	}
+	if !strings.Contains(mac, "whole_match() {") {
+		t.Error("macOS: whole_match is missing")
+	}
+}
+
+func TestInstallSelfUpdate_QA_InterruptedRunWaitsForIdleBeforeCleanup(t *testing.T) {
+	mac := codeLines(macScript(t))
+	rec := between(t, mac, "recover_interrupted() {", "\n}\n")
+	if i, j := strings.Index(rec, "wait_idle"), strings.Index(rec, `rm -rf "$BACKUP_DIR"`); i < 0 || i > j {
+		t.Error("macOS: recover_interrupted must wait for idle before it deletes the backup")
+	}
+	win := codeLines(winScript(t))
+	res := between(t, win, "function Resume-Interrupted {", "\n}\n")
+	if i, j := strings.Index(res, "Wait-LauncherIdle"), strings.Index(res, "Remove-Item -LiteralPath $script:BackupDir"); i < 0 || i > j {
+		t.Error("Windows: Resume-Interrupted must wait for idle before it deletes the backup")
+	}
+}
+
+func TestInstallSelfUpdate_QA_DoNotCloseNoticeAndOverallLimit(t *testing.T) {
+	win := codeLines(winScript(t))
+	if !strings.Contains(win, "Do not close this window. If it was closed, run this script again.") {
+		t.Error("Windows: the do-not-close notice is missing")
+	}
+	body := between(t, win, "function Install-Everything {", "\n}\n")
+	if strings.Index(body, "Write-DoNotClose") > strings.Index(body, "Stop-Entry") {
+		t.Error("Windows: the notice must come before the start entry is stopped")
+	}
+	if !strings.Contains(body, "$script:OverallSeconds") && !strings.Contains(win, "$script:OverallSeconds - $script:WaitHealthySeconds - $script:WaitTrialSeconds") {
+		t.Error("Windows: the overall limit must be checked before the change")
+	}
+	mac := codeLines(macScript(t))
+	if !strings.Contains(mac, "OVERALL_SECONDS - WAIT_HEALTHY_SECONDS - WAIT_TRIAL_SECONDS") {
+		t.Error("macOS: the overall limit must be checked before the change")
+	}
 }

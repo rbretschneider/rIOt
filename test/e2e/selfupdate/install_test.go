@@ -37,6 +37,21 @@ func formerState() string {
 	return snapshotTree(lay.rootDir, lay.launcherDir, lay.backupDir, lay.oldAgent, lay.config, lay.idFile)
 }
 
+// assertFailedAfterStart checks that a script run failed for the right reason:
+// exactly exit 1 (not a refusal such as 3, 4 or 6), after the launcher and the
+// new start entry were in place, and that the former state was put back.
+func assertFailedAfterStart(t *testing.T, res scriptResult, what string) {
+	t.Helper()
+	if res.code != 1 {
+		t.Fatalf("%s: the script must exit exactly 1 (a failed trial); got %d", what, res.code)
+	}
+	for _, want := range []string{"Writing the start entry and starting it", "Waiting for the agent trial", "Putting the former state back"} {
+		if !strings.Contains(res.out, want) {
+			t.Fatalf("%s: the failure did not come after the launcher was started; %q is missing in:\n%s", what, want, tail(res.out, 40))
+		}
+	}
+}
+
 func assertFormerEntry(t *testing.T, what string) {
 	t.Helper()
 	def := entryDefinition()
@@ -65,6 +80,8 @@ func phaseInstall(t *testing.T) {
 	deviceID := w.stub.DeviceID()
 	cfgHash, idHash := fileSHA(t, lay.config), fileSHA(t, lay.idFile)
 	oldPIDs := agentPIDs()
+	older := buildRelease(t, spec{version: "9.0.0"})
+	phaseSafety(t, rel1, older)
 	before, entryBefore := formerState(), entryDefinition()
 
 	t.Run("AC-033: a changed file is refused before any change", func(t *testing.T) {
@@ -94,7 +111,7 @@ func phaseInstall(t *testing.T) {
 
 	t.Run("AC-035: an older release and missing rights change nothing, no key in output", func(t *testing.T) {
 		defer dumpOnFailure(t)
-		older := buildRelease(t, spec{version: "9.0.0"})
+
 		keyArg := "--key"
 		if runtime.GOOS == "windows" {
 			keyArg = "-Key"
@@ -121,9 +138,7 @@ func phaseInstall(t *testing.T) {
 		defer dumpOnFailure(t)
 		bad := buildRelease(t, spec{version: "9.0.1", badWait: "10", label: "badlauncher"})
 		res := runInstall(t, bad, installArgs(bad))
-		if res.code == 0 {
-			t.Fatal("the script must exit non-zero when the launcher does not come up")
-		}
+		assertFailedAfterStart(t, res, "bad launcher")
 		assertFormerEntry(t, "bad launcher")
 		must(t, "the former agent to run again", 3*time.Minute, func() bool { return len(agentPIDs()) == 1 && runningVersion() == "9.0.1" })
 	})
@@ -132,9 +147,7 @@ func phaseInstall(t *testing.T) {
 		defer dumpOnFailure(t)
 		crash := buildRelease(t, spec{version: "9.0.1", agentMode: "crash", label: "crashfirst"})
 		res := runInstall(t, crash, installArgs(crash))
-		if res.code == 0 {
-			t.Fatal("the script must exit non-zero when the first agent fails its trial")
-		}
+		assertFailedAfterStart(t, res, "crashing first agent")
 		assertFormerEntry(t, "crashing first agent")
 		must(t, "the former agent to run again", 3*time.Minute, func() bool { return len(agentPIDs()) == 1 && runningVersion() == "9.0.1" })
 	})
@@ -247,6 +260,11 @@ func phaseInstall(t *testing.T) {
 			res := runInstall(t, bad, installArgs(bad))
 			if res.code != c.want {
 				t.Fatalf("the script must exit %d, the code of the failure; got %d", c.want, res.code)
+			}
+			for _, want := range []string{"Installing the launcher", "Putting the former state back"} {
+				if !strings.Contains(res.out, want) {
+					t.Fatalf("the failure did not come after the new launcher was installed; %q is missing in:\n%s", want, tail(res.out, 40))
+				}
 			}
 			if got := fileSHA(t, lay.launcher); got != wantLauncher {
 				t.Errorf("the old launcher must be back (sha %s, want %s)", got, wantLauncher)

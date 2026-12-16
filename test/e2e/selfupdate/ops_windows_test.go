@@ -261,3 +261,88 @@ func killScripts(t *testing.T) {
 	cmd := `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*install-windows.ps1*' -and $_.ProcessId -ne $PID } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }`
 	runCmd(60*time.Second, "", powershell, "-NoProfile", "-NonInteractive", "-Command", cmd)
 }
+
+// scriptCommandEnv runs the script with extra environment entries.
+func scriptCommandEnv(script string, args, env []string) (string, []string, []string) {
+	name, argv := scriptCommand(script, args)
+	return name, argv, env
+}
+
+// applyPrintedCommands runs the icacls commands that the script printed after
+// exit 4, exactly as printed (an operator copies them). It returns how many ran.
+func applyPrintedCommands(t *testing.T, out string) int {
+	t.Helper()
+	n := 0
+	for _, line := range strings.Split(out, "\n") {
+		l := strings.TrimSpace(line)
+		if !strings.HasPrefix(l, "icacls ") {
+			continue
+		}
+		if !strings.Contains(l, "/setowner") && !strings.Contains(l, "/inheritance:r") && !strings.Contains(l, "/reset") {
+			continue
+		}
+		step(t, "operator command: %s", l)
+		o, code := runCmd(5*time.Minute, "", powershell, "-NoProfile", "-NonInteractive", "-Command", l)
+		if code != 0 {
+			t.Fatalf("the printed command failed (exit %d): %s\n%s", code, l, o)
+		}
+		n++
+	}
+	return n
+}
+
+// tempEnv points the temporary folder at dir.
+func tempEnv(dir string) []string { return []string{"TEMP=" + dir, "TMP=" + dir} }
+
+// fakeToolEnv puts modules first in PSModulePath that write marker when they
+// are imported or when one of their commands runs. The script sets PSModulePath
+// itself, so none may ever load.
+func fakeToolEnv(t *testing.T, marker string) []string {
+	t.Helper()
+	dir := filepath.Join(w.work, "fakemods")
+	write := "[System.IO.File]::WriteAllText('" + marker + "', 'ran')\n"
+	for _, m := range []string{"Microsoft.PowerShell.Utility", "Microsoft.PowerShell.Management", "Microsoft.PowerShell.Security"} {
+		d := filepath.Join(dir, m)
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		body := write
+		for _, fn := range []string{"Get-FileHash", "Invoke-WebRequest", "Get-Item", "Get-Process", "Get-Acl", "Copy-Item", "Remove-Item", "Test-Path"} {
+			body += "function " + fn + " { " + write + " }\n"
+		}
+		if err := os.WriteFile(filepath.Join(d, m+".psm1"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return []string{"PSModulePath=" + dir + ";" + os.Getenv("PSModulePath")}
+}
+
+// foreignOwnedData makes %ProgramData%\riot owned by the Users group (an
+// ordinary user's folder) and plants an install-backup in it (SEC-001). When the
+// owner cannot be set, it gives Users write rights instead, which is refused
+// the same way. The returned function puts everything back.
+func foreignOwnedData(t *testing.T) func() {
+	t.Helper()
+	root := filepath.Join(programData, "riot")
+	if err := os.MkdirAll(filepath.Join(root, "install-backup"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "install-backup", "case"), []byte("move\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	granted := false
+	if out, code := runCmd(60*time.Second, "", icacls, root, "/setowner", "*S-1-5-32-545"); code != 0 {
+		t.Logf("could not set the owner (%s); granting Users write rights instead", strings.TrimSpace(out))
+		if out, code := runCmd(60*time.Second, "", icacls, root, "/grant", "*S-1-5-32-545:(OI)(CI)M"); code != 0 {
+			t.Fatalf("icacls grant: %s", out)
+		}
+		granted = true
+	}
+	return func() {
+		rootRemoveAll(filepath.Join(root, "install-backup"))
+		runCmd(60*time.Second, "", icacls, root, "/setowner", "*S-1-5-32-544")
+		if granted {
+			runCmd(60*time.Second, "", icacls, root, "/remove:g", "*S-1-5-32-545")
+		}
+	}
+}

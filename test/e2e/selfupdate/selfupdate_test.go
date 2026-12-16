@@ -8,7 +8,8 @@ import (
 )
 
 // TestSelfUpdate runs the scenarios in a fixed order on ONE installation, so
-// the run stays well below 25 minutes per system: a trial takes about two
+// the run stays within the 70 minute test limit (85 minute job limit) per
+// system: the fixed waits alone add up to about 30 minutes. A trial takes about two
 // minutes of real time (60 s settle time, 2 minute minimum confirmation) and
 // building a new installation for every scenario would repeat it.
 //

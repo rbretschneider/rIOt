@@ -29,7 +29,7 @@ jobs:
           - name: windows
             os: windows-latest
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 85
     steps:
       - uses: actions/checkout@v4
         with:
@@ -59,7 +59,7 @@ jobs:
           RIOT_E2E_INSTALL: "1"
         # The tests print their progress and, on failure, the launcher and
         # agent logs and the state files.
-        run: go test -tags e2e_selfupdate -count=1 -timeout 40m -v ./test/e2e/selfupdate/ 2>&1 | tee e2e.log
+        run: go test -tags e2e_selfupdate -count=1 -timeout 70m -v ./test/e2e/selfupdate/ 2>&1 | tee e2e.log
 
       - name: Assert that the scenarios really ran
         if: success()

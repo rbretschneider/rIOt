@@ -60,3 +60,18 @@ Everything in `test/e2e/selfupdate`: the scripts and the launcher under real lau
 ## Test run
 
 `go test ./scripts/ -run 'InstallSelfUpdate|SelfUpdateDocs|ReleaseGate|MaintenanceReleaseChecksums'`, `go test ./test/...`, `go vet -tags e2e_selfupdate ./test/...` for GOOS darwin, windows and linux: green on the last run. The full `go build ./...` was red because of a half-finished edit in `internal/agent` by Developer A.
+
+## Round 3: QA defects D-01, D-02, D-03, D-06, D-07 and missing behaviour tests
+
+| Point | Change |
+|---|---|
+| Windows owner | `New-ProtectedSecurity` sets the owner to Administrators in the create call. `Set-AdminOwner` (owner only) runs after every file the script creates in the layout: tmp launcher, new and previous launcher, `agent.yaml`, `task.xml` and `case` in the backup. All before the launcher's full check. |
+| D-01 | Exit-4 text (`Write-FolderHelp`) prints, for the root named (`%ProgramData%\riot` or `C:\Program Files\riot`), a look-first step and the three `icacls` commands. There is no repair switch (SEC-001.3 kept). macOS prints `chown root:wheel`, `chmod -N`, `chmod go-w` for the named own folder. README step added. |
+| D-02 | e2e: `go test -timeout 70m`, job `timeout-minutes: 85`; comment corrected. |
+| D-03 | No safe way without `/DISABLE` was found (the one-minute trigger would start the old launcher again while it is replaced). The window is kept and announced before it (`Write-DoNotClose`), and in the README. A re-run finishes or restores. |
+| D-06 | `\z` in `Assert-SafeValue`, server URL, stamps, staged id; `-cmatch` for the hex patterns (PowerShell `-match` is case-insensitive). macOS: `whole_match` rejects values with a line feed before `grep` (grep tests each line alone). |
+| D-07 | One overall limit of 900 s. Downloads together 150 s, idle wait 120 s, healthy wait 120 s, trial wait 420 s (above the 5 minute confirmation plus rollback). Before the first change, the script refuses (exit 1, nothing changed) when the time left is under the waits after the change plus 60 s. |
+| Interrupted run | `recover_interrupted` / `Resume-Interrupted` wait for the launcher state to be idle before they delete the old agent and the backup. |
+| e2e | AC-032 cases assert exactly exit 1 and that the failure came after the start entry was written (output markers). The failed-upgrade cases assert the output too. New `safety_test.go`: D-01 (Windows: exit 4, nothing changed, printed commands run as printed, then the older-release probe passes), fake tools first in PATH or PSModulePath never run, TMPDIR/TEMP of another folder unused, data folder owned by an ordinary user plus a planted install-backup refused with exit 4 and nothing changed. |
+
+Unproven (needs the CI runners): that `SetOwner(Administrators)` is accepted in the create call on the runner; that the three printed commands really leave the root and every direct entry passing the strict rule (owner Administrators, protected DACL, SYSTEM and Administrators only); that `icacls /setowner` works on entries owned by another user; that setting the owner to Users in the foreign-owner test is allowed (falls back to a Users grant); the fake PSModulePath test (the script resets the path, so the marker must stay absent); timing of the 70 minute limit.
