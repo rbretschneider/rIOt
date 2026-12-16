@@ -698,7 +698,7 @@ func TestInstallSelfUpdate_QA_InterruptedRunWaitsForIdleBeforeCleanup(t *testing
 
 func TestInstallSelfUpdate_QA_DoNotCloseNoticeAndOverallLimit(t *testing.T) {
 	win := codeLines(winScript(t))
-	if !strings.Contains(win, "Do not close this window. If it was closed, run this script again.") {
+	if !strings.Contains(win, "Do not close this window. If it is closed, the agent stays off, also after a restart, until this script runs again.") {
 		t.Error("Windows: the do-not-close notice is missing")
 	}
 	body := between(t, win, "function Install-Everything {", "\n}\n")

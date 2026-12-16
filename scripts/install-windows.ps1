@@ -814,7 +814,7 @@ function Wait-LauncherIdle {
 # script again finishes or restores.
 function Write-DoNotClose {
     Write-Say 'The start entry is off from here until the new one is written (a few minutes).'
-    Write-Say 'Do not close this window. If it was closed, run this script again.'
+    Write-Say 'Do not close this window. If it is closed, the agent stays off, also after a restart, until this script runs again.'
 }
 
 # Replaces the launcher by rename; the previous one is kept for the way back.
