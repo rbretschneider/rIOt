@@ -28,10 +28,10 @@ import (
 
 // Bounds of the lock wait (AD-004).
 const (
-	// AptLockWait is the longest total wait for all three locks.
-	AptLockWait = 120 * time.Second
-	// AptLockPoll is the pause between two all-or-nothing attempts.
-	AptLockPoll = time.Second
+	// aptLockWait is the longest total wait for all three locks.
+	aptLockWait = 120 * time.Second
+	// aptLockPoll is the pause between two all-or-nothing attempts.
+	aptLockPoll = time.Second
 )
 
 // aptLockRel are the lock files in the order they are taken. /var/lib/dpkg/lock
@@ -42,9 +42,9 @@ var aptLockRel = [3]string{
 	"var/cache/apt/archives/lock",
 }
 
-// AptLockConfig configures AcquireAptLocks. Root, the clock and the sleep exist
-// for tests; DefaultAptLockConfig is the production value.
-type AptLockConfig struct {
+// aptLockConfig configures acquireAptLocks. Root, the clock and the sleep exist
+// for tests; defaultAptLockConfig is the production value.
+type aptLockConfig struct {
 	// Root is the directory the paths of aptLockRel are relative to: "/".
 	Root       string
 	Wait, Poll time.Duration
@@ -52,9 +52,9 @@ type AptLockConfig struct {
 	Sleep      func(ctx context.Context, d time.Duration) error
 }
 
-// DefaultAptLockConfig waits up to 120 seconds, polling once a second.
-func DefaultAptLockConfig() AptLockConfig {
-	return AptLockConfig{Root: "/", Wait: AptLockWait, Poll: AptLockPoll, Now: time.Now, Sleep: sleepContext}
+// defaultAptLockConfig waits up to 120 seconds, polling once a second.
+func defaultAptLockConfig() aptLockConfig {
+	return aptLockConfig{Root: "/", Wait: aptLockWait, Poll: aptLockPoll, Now: time.Now, Sleep: sleepContext}
 }
 
 func sleepContext(ctx context.Context, d time.Duration) error {
@@ -68,8 +68,8 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// AptLockSet holds the three lock descriptors.
-type AptLockSet struct {
+// aptLockSet holds the three lock descriptors.
+type aptLockSet struct {
 	files []*os.File
 }
 
@@ -90,12 +90,12 @@ func ofdLayoutOK() bool {
 	return false
 }
 
-// AcquireAptLocks takes all three locks or none. If one is busy it closes those
+// acquireAptLocks takes all three locks or none. If one is busy it closes those
 // it holds, waits cfg.Poll and tries again, so there is no hold-and-wait and no
 // deadlock with any other order. After cfg.Wait in total it refuses with
 // refused_busy (R6). A lock file or directory that cannot be used safely is R16.
 // A cancelled context ends the wait with the context's error.
-func AcquireAptLocks(ctx context.Context, cfg AptLockConfig) (*AptLockSet, error) {
+func acquireAptLocks(ctx context.Context, cfg aptLockConfig) (*aptLockSet, error) {
 	if !ofdLayoutOK() {
 		return nil, refuse(PlanRefusePlanUnverified, "the lock structure of this system is not one that is known to work")
 	}
@@ -137,8 +137,8 @@ func AcquireAptLocks(ctx context.Context, cfg AptLockConfig) (*AptLockSet, error
 
 // tryAptLocks makes one all-or-nothing attempt. It returns the set, or the path
 // of the lock that was busy.
-func tryAptLocks(root string) (*AptLockSet, string, error) {
-	set := &AptLockSet{}
+func tryAptLocks(root string) (*aptLockSet, string, error) {
+	set := &aptLockSet{}
 	for _, rel := range aptLockRel {
 		path := filepath.Join(root, rel)
 		f, err := openLockFile(path)
@@ -267,7 +267,7 @@ func ensureDir(parentPath, name string) error {
 // process. They share the open file descriptions, so the child holds the locks
 // for as long as it lives. The caller passes them to the command, which closes
 // them; on an error none is left open.
-func (s *AptLockSet) ChildFiles() ([]*os.File, error) {
+func (s *aptLockSet) ChildFiles() ([]*os.File, error) {
 	if s == nil || len(s.files) != len(aptLockRel) {
 		return nil, errors.New("the apt locks are not held")
 	}
@@ -292,7 +292,7 @@ func (s *AptLockSet) ChildFiles() ([]*os.File, error) {
 }
 
 // Close closes the three descriptors. It never unlocks explicitly.
-func (s *AptLockSet) Close() error {
+func (s *aptLockSet) Close() error {
 	if s == nil {
 		return nil
 	}

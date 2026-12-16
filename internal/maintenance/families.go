@@ -96,7 +96,7 @@ func isGPUFamilyName(name string) bool {
 }
 
 // familyTable is ADD AD-013 in order. Rows 1 to 9; row 10 (DKMS) needs the
-// modules of the host and is applied by FamilySet.
+// modules of the host and is applied by familySet.
 var familyTable = []familyRow{
 	{family: famProxmoxVE, exact: []string{"proxmox-kernel-helper", "librados2-perl"}},
 	{family: famProxmoxKernel,
@@ -131,7 +131,7 @@ var familyTable = []familyRow{
 // FamilyOf returns the family of a package name by rows 1 to 9. proxmoxVE is true
 // when pve-manager is installed: the server passes it from the host's platform,
 // root sees it in the state query. DKMS modules (row 10) depend on the modules
-// of the host and are found by FamilySet.
+// of the host and are found by familySet.
 func FamilyOf(name string, proxmoxVE bool) (Family, bool) {
 	for _, row := range familyTable {
 		if row.matches(name, proxmoxVE) {
@@ -141,17 +141,17 @@ func FamilyOf(name string, proxmoxVE bool) (Family, bool) {
 	return Family{}, false
 }
 
-// FamilySet is the family lookup for one host and one plan: rows 1 to 9 plus one
+// familySet is the family lookup for one host and one plan: rows 1 to 9 plus one
 // DKMS family for each module S that is installed or in F as S-dkms.
-type FamilySet struct {
+type familySet struct {
 	proxmoxVE bool
 	stems     []string
 }
 
-// NewFamilySet collects the DKMS stems from the installed packages and from the
+// newFamilySet collects the DKMS stems from the installed packages and from the
 // changes of F.
-func NewFamilySet(state *DpkgState, changes []PlanChange) *FamilySet {
-	fs := &FamilySet{proxmoxVE: state.ProxmoxVE()}
+func newFamilySet(state *dpkgState, changes []PlanChange) *familySet {
+	fs := &familySet{proxmoxVE: state.ProxmoxVE()}
 	seen := map[string]bool{}
 	add := func(name string) {
 		stem, ok := strings.CutSuffix(name, "-dkms")
@@ -177,10 +177,10 @@ func NewFamilySet(state *DpkgState, changes []PlanChange) *FamilySet {
 }
 
 // ProxmoxVE reports whether the Proxmox-only names apply.
-func (fs *FamilySet) ProxmoxVE() bool { return fs.proxmoxVE }
+func (fs *familySet) ProxmoxVE() bool { return fs.proxmoxVE }
 
 // Of returns the family of a package: rows 1 to 9, then the DKMS row.
-func (fs *FamilySet) Of(name string) (Family, bool) {
+func (fs *familySet) Of(name string) (Family, bool) {
 	if f, ok := FamilyOf(name, fs.proxmoxVE); ok {
 		return f, true
 	}
@@ -192,12 +192,12 @@ func (fs *FamilySet) Of(name string) (Family, bool) {
 	return Family{}, false
 }
 
-// FamilyInput is what completeness is measured against.
-type FamilyInput struct {
-	State *DpkgState
+// familyEval is what completeness is measured against.
+type familyEval struct {
+	State *dpkgState
 	// Plan is F; its summary and kept-back block prove which unmoved members are
 	// current.
-	Plan *SimPlan
+	Plan *simPlan
 	// Changes are the resolved lines of F.
 	Changes []PlanChange
 	// InT holds the names of the upgrades the action would install, before any
@@ -205,12 +205,12 @@ type FamilyInput struct {
 	InT map[string]bool
 	// Class is collectors.ClassifyPackage.
 	Class func(name string) string
-	Set   *FamilySet
+	Set   *familySet
 }
 
-// FamilyReport says whether a family may move, and if not, which packages stand
+// familyReport says whether a family may move, and if not, which packages stand
 // in the way. The lists are tokens or names, sorted.
-type FamilyReport struct {
+type familyReport struct {
 	Family   Family
 	Held     []string
 	KeptBack []string
@@ -219,14 +219,14 @@ type FamilyReport struct {
 }
 
 // Complete is true when nothing stands in the way.
-func (r FamilyReport) Complete() bool {
+func (r familyReport) Complete() bool {
 	return len(r.Held)+len(r.KeptBack)+len(r.Unproven)+len(r.Missing) == 0
 }
 
 // Groups lists the reasons in the order a message names them: held members
 // first, then kept-back ones, then those that could not be checked, then the
 // changes the action does not make.
-func (r FamilyReport) Groups() []RefusalGroup {
+func (r familyReport) Groups() []RefusalGroup {
 	var out []RefusalGroup
 	for _, g := range []RefusalGroup{
 		{GroupHeld, r.Held}, {GroupKeptBack, r.KeptBack}, {GroupUnproven, r.Unproven}, {GroupMissing, r.Missing},
@@ -238,7 +238,7 @@ func (r FamilyReport) Groups() []RefusalGroup {
 	return out
 }
 
-// EvaluateFamily applies the two completeness rules of AD-013:
+// evaluateFamily applies the two completeness rules of AD-013:
 //
 //  1. every change of F that belongs to the family, an upgrade or a new package,
 //     is in T. A package of class kernel or GPU, and a new package, is never in
@@ -250,8 +250,8 @@ func (r FamilyReport) Groups() []RefusalGroup {
 // The ZFS family adds one rule: it is also incomplete when F changes a package of
 // class kernel or of a kernel family, or when an installed one is held, kept back
 // or not proven current, because the module may sit inside the kernel package.
-func EvaluateFamily(in FamilyInput, fam Family) FamilyReport {
-	rep := FamilyReport{Family: fam}
+func evaluateFamily(in familyEval, fam Family) familyReport {
+	rep := familyReport{Family: fam}
 	native := in.State.Native()
 	// An instance is moving when F changes exactly that instance. A change to or
 	// from "all" replaces the installed instance, so it is keyed by the old one.
@@ -292,9 +292,9 @@ func EvaluateFamily(in FamilyInput, fam Family) FamilyReport {
 			rep.Held = append(rep.Held, p.Name)
 		default:
 			switch in.Plan.Proof(p.Name, p.Arch, native) {
-			case ProofKeptBack:
+			case proofKeptBack:
 				rep.KeptBack = append(rep.KeptBack, p.Name)
-			case ProofUnknown:
+			case proofUnknown:
 				rep.Unproven = append(rep.Unproven, p.Name)
 			}
 		}

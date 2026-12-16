@@ -11,7 +11,7 @@ import (
 // dpkgJournalDir is dpkg's journal of unfinished package runs.
 const dpkgJournalDir = "/var/lib/dpkg/updates"
 
-// ReadDpkgJournal reports whether dpkg's journal holds any entry (SEC-016,
+// readDpkgJournal reports whether dpkg's journal holds any entry (SEC-016,
 // C18). apt makes this test itself when it takes its lock, and Debug::NoLocking
 // switches both off, so root reads the directory. It never writes and never
 // removes anything: finishing the journal is what `dpkg --configure -a` of the
@@ -19,7 +19,7 @@ const dpkgJournalDir = "/var/lib/dpkg/updates"
 //
 // A directory that is missing, not root-owned, writable by others or unreadable
 // is an error, and the caller treats an error like a non-empty journal.
-func ReadDpkgJournal() (nonEmpty bool, err error) { return readDpkgJournalAt(dpkgJournalDir) }
+func readDpkgJournal() (nonEmpty bool, err error) { return readDpkgJournalAt(dpkgJournalDir) }
 
 func readDpkgJournalAt(dir string) (bool, error) {
 	// openParent walks every component of dir without following links and checks

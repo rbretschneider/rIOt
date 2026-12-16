@@ -81,7 +81,7 @@ func TestFamilies_PD_AC063_OrdinaryNamesAreInNoFamily(t *testing.T) {
 func TestFamilies_PD_AC063_DKMSStemFamilies(t *testing.T) {
 	state := stateFrom(t, "amd64", "foo-dkms\tall\t1\tinstall\tinstalled\nfoo-utils\tamd64\t1\tinstall\tinstalled\nlibfoo1\tamd64\t1\tinstall\tinstalled\n"+
 		"fo-dkms\tall\t1\tinstall\tinstalled\nfo-tools\tall\t1\tinstall\tinstalled\nbar\tamd64\t1\tinstall\tinstalled\n")
-	set := NewFamilySet(state, nil)
+	set := newFamilySet(state, nil)
 	for name, wantStem := range map[string]string{"foo-dkms": "foo", "foo-utils": "foo", "libfoo1": "foo"} {
 		f, ok := set.Of(name)
 		if !ok || f.Stem != wantStem {
@@ -91,7 +91,7 @@ func TestFamilies_PD_AC063_DKMSStemFamilies(t *testing.T) {
 	if f, ok := set.Of("bar"); ok {
 		t.Errorf("[AC-063] bar is in %+v, want none", f)
 	}
-	short := NewFamilySet(stateFrom(t, "amd64", "ab-dkms\tall\t1\tinstall\tinstalled\nab-x\tall\t1\tinstall\tinstalled\n"), nil)
+	short := newFamilySet(stateFrom(t, "amd64", "ab-dkms\tall\t1\tinstall\tinstalled\nab-x\tall\t1\tinstall\tinstalled\n"), nil)
 	if _, ok := short.Of("ab-x"); ok {
 		t.Error("[AC-063] a stem shorter than 3 characters must not build a family")
 	}
@@ -99,10 +99,10 @@ func TestFamilies_PD_AC063_DKMSStemFamilies(t *testing.T) {
 
 // familyFixture builds state, F and the shared input for a family test. rows are
 // installed packages, plan the text of F's plan lines and summary.
-func familyFixture(t *testing.T, rows, plan string) (*DpkgState, *SimPlan, []PlanChange) {
+func familyFixture(t *testing.T, rows, plan string) (*dpkgState, *simPlan, []PlanChange) {
 	t.Helper()
 	state := stateFrom(t, "amd64", rows)
-	p, err := ParseFullPlan(PlanOutput{Stdout: plan})
+	p, err := parseFullPlan(PlanOutput{Stdout: plan})
 	if err != nil {
 		t.Fatalf("plan: %v\n%s", err, plan)
 	}
@@ -124,16 +124,16 @@ func TestFamilies_PD_AC075_UnprovenMemberIsIncomplete(t *testing.T) {
 	// The summary is missing: a host's quiet setting. libsystemd0 is not moving,
 	// and nothing proves it current.
 	state, plan, changes := familyFixture(t, rows, upLine("systemd", "1", "2"))
-	set := NewFamilySet(state, changes)
+	set := newFamilySet(state, changes)
 	fam, _ := set.Of("systemd")
-	rep := EvaluateFamily(FamilyInput{State: state, Plan: plan, Changes: changes, InT: map[string]bool{"systemd": true}, Class: testClass, Set: set}, fam)
+	rep := evaluateFamily(familyEval{State: state, Plan: plan, Changes: changes, InT: map[string]bool{"systemd": true}, Class: testClass, Set: set}, fam)
 	if rep.Complete() || !equalStrings(rep.Unproven, []string{"libsystemd0"}) {
 		t.Fatalf("[AC-075] report = %+v, want libsystemd0 unproven", rep)
 	}
 	// With the summary proving every other package current, the family is complete.
 	state, plan, changes = familyFixture(t, rows, summaryClean+upLine("systemd", "1", "2"))
-	set = NewFamilySet(state, changes)
-	rep = EvaluateFamily(FamilyInput{State: state, Plan: plan, Changes: changes, InT: map[string]bool{"systemd": true}, Class: testClass, Set: set}, fam)
+	set = newFamilySet(state, changes)
+	rep = evaluateFamily(familyEval{State: state, Plan: plan, Changes: changes, InT: map[string]bool{"systemd": true}, Class: testClass, Set: set}, fam)
 	if !rep.Complete() {
 		t.Errorf("[AC-075] a proven current member must not block the family: %+v", rep)
 	}
@@ -144,7 +144,7 @@ func TestFamilies_PD_AC075_HeldMemberRefusedAndNamed(t *testing.T) {
 	// udev is kept back and the held package is not mentioned by apt at all.
 	plan := "The following packages have been kept back:\n  udev\n1 upgraded, 0 newly installed, 0 to remove and 1 not upgraded.\n" + upLine("systemd", "1", "2")
 	state, p, changes := familyFixture(t, rows, plan)
-	_, err := SelectedTarget(TargetInput{State: state, Plan: p, Changes: changes, Class: testClass, Compare: testCompare}, []string{"systemd"})
+	_, err := selectedTarget(targetInput{State: state, Plan: p, Changes: changes, Class: testClass, Compare: testCompare}, []string{"systemd"})
 	r := wantRefusal(t, err, PlanRefuseIncompleteFamily)
 	if !equalStrings(r.Names, []string{"libsystemd0", "udev"}) {
 		t.Errorf("[AC-075] names %v, want [libsystemd0 udev]", r.Names)
@@ -160,7 +160,7 @@ func TestFamilies_PD_AC075_HeldMemberRefusedAndNamed(t *testing.T) {
 func TestFamilies_PD_AC075_HeldMemberBlocksEvenWhenCurrent(t *testing.T) {
 	rows := "systemd\tamd64\t1\tinstall\tinstalled\nlibsystemd0\tamd64\t1\thold\tinstalled\n"
 	state, p, changes := familyFixture(t, rows, summaryClean+upLine("systemd", "1", "2"))
-	_, err := SelectedTarget(TargetInput{State: state, Plan: p, Changes: changes, Class: testClass, Compare: testCompare}, []string{"systemd"})
+	_, err := selectedTarget(targetInput{State: state, Plan: p, Changes: changes, Class: testClass, Compare: testCompare}, []string{"systemd"})
 	r := wantRefusal(t, err, PlanRefuseIncompleteFamily)
 	if !equalStrings(r.Names, []string{"libsystemd0"}) {
 		t.Errorf("[AC-075] names %v, want [libsystemd0]", r.Names)
@@ -171,13 +171,13 @@ func TestFamilies_PD_AC063_PartOfAFamilyNeedsAllChanges(t *testing.T) {
 	rows := "systemd\tamd64\t1\tinstall\tinstalled\nlibsystemd0\tamd64\t1\tinstall\tinstalled\n"
 	plan := "1 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n" + upLine("systemd", "1", "2") + upLine("libsystemd0", "1", "2")
 	state, p, changes := familyFixture(t, rows, plan)
-	in := TargetInput{State: state, Plan: p, Changes: changes, Class: testClass, Compare: testCompare}
-	_, err := SelectedTarget(in, []string{"systemd"})
+	in := targetInput{State: state, Plan: p, Changes: changes, Class: testClass, Compare: testCompare}
+	_, err := selectedTarget(in, []string{"systemd"})
 	r := wantRefusal(t, err, PlanRefuseIncompleteFamily)
 	if !equalStrings(r.Names, []string{"libsystemd0"}) || r.Groups[0].Reason != GroupMissing {
 		t.Errorf("[AC-063] refusal = %+v, want libsystemd0 missing", r)
 	}
-	tg, err := SelectedTarget(in, []string{"systemd", "libsystemd0"})
+	tg, err := selectedTarget(in, []string{"systemd", "libsystemd0"})
 	if err != nil {
 		t.Fatalf("[AC-063] the whole family ticked must succeed: %v", err)
 	}
@@ -190,7 +190,7 @@ func TestFamilies_PD_AC063_NewPackageOfAFamilyBlocksIt(t *testing.T) {
 	rows := "systemd\tamd64\t1\tinstall\tinstalled\n"
 	plan := summaryClean + upLine("systemd", "1", "2") + "Inst libsystemd-shared (2 Debian:stable [amd64])\nConf libsystemd-shared (2 Debian:stable [amd64])\n"
 	state, p, changes := familyFixture(t, rows, plan)
-	_, err := SelectedTarget(TargetInput{State: state, Plan: p, Changes: changes, Class: testClass, Compare: testCompare}, []string{"systemd"})
+	_, err := selectedTarget(targetInput{State: state, Plan: p, Changes: changes, Class: testClass, Compare: testCompare}, []string{"systemd"})
 	r := wantRefusal(t, err, PlanRefuseIncompleteFamily)
 	if !equalStrings(r.Names, []string{"libsystemd-shared"}) {
 		t.Errorf("[AC-063] names %v, want [libsystemd-shared]", r.Names)
@@ -201,7 +201,7 @@ func TestFamilies_PD_AC063_ZFSWaitsForTheKernel(t *testing.T) {
 	rows := "zfsutils-linux\tamd64\t1\tinstall\tinstalled\nproxmox-kernel-6.8\tall\t1\tinstall\tinstalled\n"
 	plan := summaryClean + upLine("zfsutils-linux", "1", "2") + upLine("proxmox-kernel-6.8", "1", "2")
 	state, p, changes := familyFixture(t, rows, plan)
-	_, err := SelectedTarget(TargetInput{State: state, Plan: p, Changes: changes, Class: testClass, Compare: testCompare}, []string{"zfsutils-linux"})
+	_, err := selectedTarget(targetInput{State: state, Plan: p, Changes: changes, Class: testClass, Compare: testCompare}, []string{"zfsutils-linux"})
 	r := wantRefusal(t, err, PlanRefuseIncompleteFamily)
 	if !hasString(r.Names, "proxmox-kernel-6.8") {
 		t.Errorf("[AC-063] names %v must include the kernel package", r.Names)
@@ -211,7 +211,7 @@ func TestFamilies_PD_AC063_ZFSWaitsForTheKernel(t *testing.T) {
 func TestFamilies_PD_AC063_KernelFamilyIsNeverSelectable(t *testing.T) {
 	rows := "proxmox-kernel-6.8\tall\t1\tinstall\tinstalled\n"
 	state, p, changes := familyFixture(t, rows, summaryClean+upLine("proxmox-kernel-6.8", "1", "2"))
-	_, err := SelectedTarget(TargetInput{State: state, Plan: p, Changes: changes, Class: testClass, Compare: testCompare}, []string{"proxmox-kernel-6.8"})
+	_, err := selectedTarget(targetInput{State: state, Plan: p, Changes: changes, Class: testClass, Compare: testCompare}, []string{"proxmox-kernel-6.8"})
 	r := wantRefusal(t, err, PlanRefuseIncompleteFamily)
 	if r.Groups[0].Reason != GroupKernelFam {
 		t.Errorf("[AC-063] groups %+v, want the kernel family reason", r.Groups)
@@ -222,14 +222,14 @@ func TestFamilies_PD_AC063_SecurityOnlyLeavesFamiliesOutByName(t *testing.T) {
 	rows := "systemd\tamd64\t1\tinstall\tinstalled\nlibsystemd0\tamd64\t1\tinstall\tinstalled\nsec-a\tall\t1\tinstall\tinstalled\nproxmox-kernel-6.8\tall\t1\tinstall\tinstalled\nhold-me\tall\t1\thold\tinstalled\n"
 	plan := summaryClean + upLine("systemd", "1", "2") + upLine("sec-a", "1", "2") + upLine("proxmox-kernel-6.8", "1", "2") + upLine("libsystemd0", "1", "2")
 	state, p, changes := familyFixture(t, rows, plan)
-	counted := NewIndexOffers()
+	counted := newIndexOffers()
 	for _, n := range []string{"systemd", "sec-a", "proxmox-kernel-6.8"} {
 		if err := counted.add(n, "all", "2"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	tg, err := SecurityTarget(SecurityInput{TargetInput: TargetInput{State: state, Plan: p, Changes: changes, Class: testClass, Compare: testCompare},
-		Counted: counted, Dropped: NewIndexOffers()})
+	tg, err := securityTarget(securityInput{targetInput: targetInput{State: state, Plan: p, Changes: changes, Class: testClass, Compare: testCompare},
+		Counted: counted, Dropped: newIndexOffers()})
 	if err != nil {
 		t.Fatalf("[AC-063] %v", err)
 	}

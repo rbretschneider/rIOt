@@ -10,33 +10,33 @@ import (
 
 // Bounds of the lock wait (AD-004). The locks themselves are Linux only.
 const (
-	AptLockWait = 120 * time.Second
-	AptLockPoll = time.Second
+	aptLockWait = 120 * time.Second
+	aptLockPoll = time.Second
 )
 
-// AptLockConfig mirrors the Linux type.
-type AptLockConfig struct {
+// aptLockConfig mirrors the Linux type.
+type aptLockConfig struct {
 	Root       string
 	Wait, Poll time.Duration
 	Now        func() time.Time
 	Sleep      func(ctx context.Context, d time.Duration) error
 }
 
-// DefaultAptLockConfig mirrors the Linux function.
-func DefaultAptLockConfig() AptLockConfig {
-	return AptLockConfig{Root: "/", Wait: AptLockWait, Poll: AptLockPoll}
+// defaultAptLockConfig mirrors the Linux function.
+func defaultAptLockConfig() aptLockConfig {
+	return aptLockConfig{Root: "/", Wait: aptLockWait, Poll: aptLockPoll}
 }
 
-// AptLockSet is never held on this system.
-type AptLockSet struct{}
+// aptLockSet is never held on this system.
+type aptLockSet struct{}
 
-// AcquireAptLocks is only implemented on Linux.
-func AcquireAptLocks(context.Context, AptLockConfig) (*AptLockSet, error) {
+// acquireAptLocks is only implemented on Linux.
+func acquireAptLocks(context.Context, aptLockConfig) (*aptLockSet, error) {
 	return nil, ErrUnsupported
 }
 
 // ChildFiles is only implemented on Linux.
-func (*AptLockSet) ChildFiles() ([]*os.File, error) { return nil, ErrUnsupported }
+func (*aptLockSet) ChildFiles() ([]*os.File, error) { return nil, ErrUnsupported }
 
 // Close does nothing.
-func (*AptLockSet) Close() error { return nil }
+func (*aptLockSet) Close() error { return nil }

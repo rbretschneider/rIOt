@@ -79,7 +79,7 @@ func (s *sinkWriter) fault() error {
 	return s.err
 }
 
-// RunPlanCommand runs one command if allowed(path, args) says it is exactly one
+// runPlanCommand runs one command if allowed(path, args) says it is exactly one
 // of the fixed commands of the plan. A nil allowed refuses everything. The
 // descriptors in spec.Files are closed before it returns, on every path.
 //
@@ -87,7 +87,7 @@ func (s *sinkWriter) fault() error {
 // an error; the parsers refuse them. An error means the command did not run to
 // an end that can be told apart: it could not start, the sink failed, or ctx was
 // cancelled.
-func RunPlanCommand(ctx context.Context, allowed func(path string, args []string) bool, spec PlanCommandSpec) (PlanOutput, error) {
+func runPlanCommand(ctx context.Context, allowed func(path string, args []string) bool, spec planCommandSpec) (PlanOutput, error) {
 	defer closeFiles(spec.Files)
 	if allowed == nil || !allowed(spec.Command.Path, spec.Command.Args) {
 		return PlanOutput{}, errors.New("command is outside the fixed plan")
@@ -144,38 +144,38 @@ const (
 	osReleaseFallback  = "/usr/lib/os-release"
 )
 
-// ReadAutoMarks reads /var/lib/apt/extended_states. A missing file means that
+// readAutoMarks reads /var/lib/apt/extended_states. A missing file means that
 // no package is automatic; any other fault is an error, which is R16 before the
 // install (AD-004).
-func ReadAutoMarks(native string) (*AutoMarks, error) {
+func readAutoMarks(native string) (*autoMarks, error) {
 	return readAutoMarksAt(extendedStatesPath, native)
 }
 
-func readAutoMarksAt(path, native string) (*AutoMarks, error) {
+func readAutoMarksAt(path, native string) (*autoMarks, error) {
 	data, err := readSafeMode(path, MaxExtendedStatesBytes, 0, -1, 0644)
 	if errors.Is(err, os.ErrNotExist) {
-		return ParseExtendedStates("", native)
+		return parseExtendedStates("", native)
 	}
 	if err != nil {
 		return nil, refuse(PlanRefusePlanUnverified, "extended_states cannot be read: %v", err)
 	}
-	return ParseExtendedStates(string(data), native)
+	return parseExtendedStates(string(data), native)
 }
 
-// ReadOSRelease reads /etc/os-release, which is usually a link to
+// readOSRelease reads /etc/os-release, which is usually a link to
 // /usr/lib/os-release. The link is not followed: when /etc/os-release is not a
 // plain root-owned file, the file it names by convention is read instead.
-func ReadOSRelease() (OSRelease, error) {
+func readOSRelease() (osRelease, error) {
 	return readOSReleaseAt(osReleasePath, osReleaseFallback)
 }
 
-func readOSReleaseAt(path, fallback string) (OSRelease, error) {
+func readOSReleaseAt(path, fallback string) (osRelease, error) {
 	data, err := readSafeMode(path, MaxOSReleaseBytes, 0, -1, 0644)
 	if err != nil {
 		data, err = readSafeMode(fallback, MaxOSReleaseBytes, 0, -1, 0644)
 	}
 	if err != nil {
-		return OSRelease{}, r13("os-release cannot be read: %v", err)
+		return osRelease{}, r13("os-release cannot be read: %v", err)
 	}
-	return ParseOSRelease(string(data))
+	return parseOSRelease(string(data))
 }

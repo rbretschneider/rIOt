@@ -33,8 +33,8 @@ func TestState_PD_AC076_HalfConfiguredIsBroken(t *testing.T) {
 		if got := state.Unfinished(); !equalStrings(got, []string{"halfcfg"}) {
 			t.Fatalf("[AC-076] %s: unfinished = %v", rel, got)
 		}
-		wantRefusal(t, StateRefusal(state, PlanOutput{}), PlanRefuseStateBroken)
-		r := StateRefusal(state, audit)
+		wantRefusal(t, stateRefusal(state, PlanOutput{}), PlanRefuseStateBroken)
+		r := stateRefusal(state, audit)
 		if r == nil || r.Code != PlanRefuseStateBroken {
 			t.Errorf("[AC-076] %s: refusal = %v, want R14", rel, r)
 		}
@@ -52,11 +52,11 @@ func TestState_PD_AC076_AuditFailureIsBroken(t *testing.T) {
 		"audit text on stdout cut": {StdoutCut: true},
 	}
 	for name, out := range cases {
-		if r := StateRefusal(state, out); r == nil || r.Code != PlanRefuseStateBroken {
+		if r := stateRefusal(state, out); r == nil || r.Code != PlanRefuseStateBroken {
 			t.Errorf("[AC-076] %s: refusal = %v, want R14", name, r)
 		}
 	}
-	if r := StateRefusal(state, PlanOutput{}); r != nil {
+	if r := stateRefusal(state, PlanOutput{}); r != nil {
 		t.Errorf("[AC-076] a silent audit and a clean state refused: %v", r)
 	}
 }
@@ -68,15 +68,15 @@ func TestState_PD_AC076_RecordedJunkJournalAudit(t *testing.T) {
 			t.Fatalf("[AC-076] %s: the recording of a junk journal file must exit non-zero", rel)
 		}
 		state := stateFrom(t, "amd64", "foo\tall\t1\tinstall\tinstalled\n")
-		wantRefusal(t, StateRefusal(state, audit), PlanRefuseStateBroken)
+		wantRefusal(t, stateRefusal(state, audit), PlanRefuseStateBroken)
 	}
 }
 
 func TestDpkgJournal_PD_AC076_UnreadableIsBroken(t *testing.T) {
-	wantRefusal(t, JournalRefusal(true, nil), PlanRefuseStateBroken)
-	wantRefusal(t, JournalRefusal(false, errors.New("permission denied")), PlanRefuseStateBroken)
-	wantRefusal(t, JournalRefusal(true, errors.New("x")), PlanRefuseStateBroken)
-	if r := JournalRefusal(false, nil); r != nil {
+	wantRefusal(t, journalRefusal(true, nil), PlanRefuseStateBroken)
+	wantRefusal(t, journalRefusal(false, errors.New("permission denied")), PlanRefuseStateBroken)
+	wantRefusal(t, journalRefusal(true, errors.New("x")), PlanRefuseStateBroken)
+	if r := journalRefusal(false, nil); r != nil {
 		t.Errorf("[AC-076] an empty, readable journal must pass: %v", r)
 	}
 }
@@ -89,19 +89,19 @@ func TestState_PD_AC050_BadRowsRefuseTheWholeRead(t *testing.T) {
 		"foo\tall\t1\tinstall\tinstalled\nfoo\tall\t2\tinstall\tinstalled\n", "foo\tall\t1;x\tinstall\tinstalled\n",
 	}
 	for _, rows := range bad {
-		if _, err := ParseDpkgQuery(PlanOutput{Stdout: good + rows}, "amd64"); err == nil {
+		if _, err := parseDpkgQuery(PlanOutput{Stdout: good + rows}, "amd64"); err == nil {
 			t.Errorf("[AC-050] rows %q must refuse the whole read", rows)
 		}
 	}
 	for _, out := range []PlanOutput{{Stdout: good, ExitCode: 1}, {Stdout: good, StdoutCut: true}, {Stdout: good, TimedOut: true}} {
-		if _, err := ParseDpkgQuery(out, "amd64"); err == nil {
+		if _, err := parseDpkgQuery(out, "amd64"); err == nil {
 			t.Errorf("[AC-050] output %+v must refuse", out)
 		}
 	}
-	if _, err := ParseDpkgQuery(PlanOutput{Stdout: good}, "AMD64"); err == nil {
+	if _, err := parseDpkgQuery(PlanOutput{Stdout: good}, "AMD64"); err == nil {
 		t.Error("[AC-050] a bad native architecture must refuse")
 	}
-	if _, err := ParseDpkgQuery(PlanOutput{Stdout: strings.Repeat("a", MaxDpkgQueryBytes+1)}, "amd64"); err == nil {
+	if _, err := parseDpkgQuery(PlanOutput{Stdout: strings.Repeat("a", MaxDpkgQueryBytes+1)}, "amd64"); err == nil {
 		t.Error("[AC-050] output over the limit must refuse")
 	}
 }
@@ -121,11 +121,11 @@ func TestState_PD_AC076_UnusualWantIsUnfinished(t *testing.T) {
 }
 
 func TestState_PD_AC050_NativeArchitecture(t *testing.T) {
-	if a, err := ParseNativeArch(PlanOutput{Stdout: "arm64\n"}); err != nil || a != "arm64" {
+	if a, err := parseNativeArch(PlanOutput{Stdout: "arm64\n"}); err != nil || a != "arm64" {
 		t.Errorf("[AC-050] arch = %q, %v", a, err)
 	}
 	for _, out := range []PlanOutput{{Stdout: "ARM64\n"}, {Stdout: "\n"}, {Stdout: "amd64\n", ExitCode: 1}, {Stdout: strings.Repeat("a", 65)}} {
-		if _, err := ParseNativeArch(out); err == nil {
+		if _, err := parseNativeArch(out); err == nil {
 			t.Errorf("[AC-050] %+v must refuse", out)
 		}
 	}
@@ -146,7 +146,7 @@ func TestState_PD_AC050_ResolveTokenAndLookup(t *testing.T) {
 
 func TestExtendedStates_PD_C22_AllPackagesLiveUnderNativeArchitecture(t *testing.T) {
 	for _, rel := range plainReleases {
-		marks, err := ParseExtendedStates(mustRecording(t, rel, "extended_states"), "amd64")
+		marks, err := parseExtendedStates(mustRecording(t, rel, "extended_states"), "amd64")
 		if err != nil {
 			t.Fatalf("[X6] %s: %v", rel, err)
 		}
@@ -162,10 +162,10 @@ func TestExtendedStates_PD_C22_AllPackagesLiveUnderNativeArchitecture(t *testing
 
 func TestExtendedStates_PD_AC050_StrictGrammar(t *testing.T) {
 	ok := "Package: foo\nArchitecture: amd64\nAuto-Installed: 1\n\n"
-	if _, err := ParseExtendedStates(ok, "amd64"); err != nil {
+	if _, err := parseExtendedStates(ok, "amd64"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ParseExtendedStates("", "amd64"); err != nil {
+	if _, err := parseExtendedStates("", "amd64"); err != nil {
 		t.Errorf("[X6] an empty file is valid: %v", err)
 	}
 	bad := []string{
@@ -175,7 +175,7 @@ func TestExtendedStates_PD_AC050_StrictGrammar(t *testing.T) {
 		strings.Repeat("x", MaxExtendedStatesBytes+1),
 	}
 	for _, b := range bad {
-		if _, err := ParseExtendedStates(b, "amd64"); err == nil {
+		if _, err := parseExtendedStates(b, "amd64"); err == nil {
 			head := b
 			if len(head) > 60 {
 				head = head[:60]
@@ -186,20 +186,20 @@ func TestExtendedStates_PD_AC050_StrictGrammar(t *testing.T) {
 }
 
 func TestExtendedStates_PD_C22_MarksToRestoreAndDifferences(t *testing.T) {
-	before, _ := ParseExtendedStates("Package: aa\nArchitecture: amd64\nAuto-Installed: 1\n\nPackage: bb\nArchitecture: amd64\nAuto-Installed: 1\n\nPackage: gone-x\nArchitecture: amd64\nAuto-Installed: 1\n\n", "amd64")
-	after, _ := ParseExtendedStates("Package: aa\nArchitecture: amd64\nAuto-Installed: 0\n\nPackage: bb\nArchitecture: amd64\nAuto-Installed: 1\n\nPackage: gone-x\nArchitecture: amd64\nAuto-Installed: 1\n\n", "amd64")
-	tg := &Target{Changes: []PlanChange{
+	before, _ := parseExtendedStates("Package: aa\nArchitecture: amd64\nAuto-Installed: 1\n\nPackage: bb\nArchitecture: amd64\nAuto-Installed: 1\n\nPackage: gone-x\nArchitecture: amd64\nAuto-Installed: 1\n\n", "amd64")
+	after, _ := parseExtendedStates("Package: aa\nArchitecture: amd64\nAuto-Installed: 0\n\nPackage: bb\nArchitecture: amd64\nAuto-Installed: 1\n\nPackage: gone-x\nArchitecture: amd64\nAuto-Installed: 1\n\n", "amd64")
+	tg := &planTarget{Changes: []PlanChange{
 		{Kind: ChangeUpgrade, Token: "aa", Name: "aa", Arch: "all", NewArch: "all", Old: "1", New: "2"},
 		{Kind: ChangeUpgrade, Token: "bb", Name: "bb", Arch: "all", NewArch: "all", Old: "1", New: "2"},
 	}}
-	if got := MarksToRestore(before, after, tg); !equalStrings(got, []string{"aa"}) {
+	if got := marksToRestore(before, after, tg); !equalStrings(got, []string{"aa"}) {
 		t.Errorf("[X6] marks to restore = %v, want [aa]", got)
 	}
-	inst := []InstalledPackage{{Name: "aa", Arch: "all"}, {Name: "bb", Arch: "all"}}
-	if got := MarkDifferences(before, after, inst); !equalStrings(got, []string{"aa"}) {
+	inst := []installedPackage{{Name: "aa", Arch: "all"}, {Name: "bb", Arch: "all"}}
+	if got := markDifferences(before, after, inst); !equalStrings(got, []string{"aa"}) {
 		t.Errorf("[X6] differences = %v, want [aa]; the entry of a removed package must be ignored", got)
 	}
-	if got := MarkDifferences(before, before, inst); len(got) != 0 {
+	if got := markDifferences(before, before, inst); len(got) != 0 {
 		t.Errorf("[X6] identical files differ: %v", got)
 	}
 }
@@ -209,7 +209,7 @@ func FuzzDpkgQuery_PD_AC050(f *testing.F) {
 	f.Add("foo\tall\t1\thold\tinstalled\nbar\tamd64\t1:2-3\tinstall\thalf-configured\n")
 	f.Add("\t\t\t\t\n")
 	f.Fuzz(func(t *testing.T, rows string) {
-		state, err := ParseDpkgQuery(PlanOutput{Stdout: rows}, "amd64")
+		state, err := parseDpkgQuery(PlanOutput{Stdout: rows}, "amd64")
 		if err != nil {
 			return
 		}
@@ -225,7 +225,7 @@ func FuzzExtendedStates_PD_AC050(f *testing.F) {
 	f.Add("Package: foo\nArchitecture: amd64\nAuto-Installed: 1\n\n")
 	f.Add("Package: foo\nArchitecture: amd64\nAuto-Installed: 0\nExtra: x\n\n")
 	f.Fuzz(func(t *testing.T, data string) {
-		m, err := ParseExtendedStates(data, "amd64")
+		m, err := parseExtendedStates(data, "amd64")
 		if err != nil {
 			if _, ok := err.(*Refusal); !ok {
 				t.Fatalf("[AC-050] error that is not a refusal: %v", err)

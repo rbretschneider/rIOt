@@ -54,16 +54,16 @@ func recorded(t *testing.T, rel, name string) PlanOutput {
 }
 
 // stateFrom builds a state from dpkg-query rows.
-func stateFrom(t *testing.T, native string, rows string) *DpkgState {
+func stateFrom(t *testing.T, native string, rows string) *dpkgState {
 	t.Helper()
-	st, err := ParseDpkgQuery(PlanOutput{Stdout: rows}, native)
+	st, err := parseDpkgQuery(PlanOutput{Stdout: rows}, native)
 	if err != nil {
 		t.Fatalf("state rows: %v\n%s", err, rows)
 	}
 	return st
 }
 
-func recordedState(t *testing.T, rel, name string) *DpkgState {
+func recordedState(t *testing.T, rel, name string) *dpkgState {
 	t.Helper()
 	return stateFrom(t, "amd64", mustRecording(t, rel, name))
 }
@@ -183,9 +183,9 @@ func verrevcmpTest(a, b string) int {
 }
 
 // resolvedF parses and resolves a recorded F against a state.
-func resolvedF(t *testing.T, rel, fName string, state *DpkgState) (*SimPlan, []PlanChange) {
+func resolvedF(t *testing.T, rel, fName string, state *dpkgState) (*simPlan, []PlanChange) {
 	t.Helper()
-	plan, err := ParseFullPlan(recorded(t, rel, fName))
+	plan, err := parseFullPlan(recorded(t, rel, fName))
 	if err != nil {
 		t.Fatalf("%s/%s: %v", rel, fName, err)
 	}
@@ -196,8 +196,8 @@ func resolvedF(t *testing.T, rel, fName string, state *DpkgState) (*SimPlan, []P
 	return plan, changes
 }
 
-func targetInput(plan *SimPlan, changes []PlanChange, state *DpkgState) TargetInput {
-	return TargetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare}
+func newTargetInput(plan *simPlan, changes []PlanChange, state *dpkgState) targetInput {
+	return targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare}
 }
 
 func wantRefusal(t *testing.T, err error, code string) *Refusal {

@@ -16,21 +16,21 @@ import (
 //   - No version is ever passed to apt. The only variable part of any list is a
 //     package token or a lists file, and a token comes from apt's own simulation
 //     (a name, optionally with :ARCH), never from a request.
-//   - A list is built, not parsed: PlanCommandAllowed rebuilds each list from the
+//   - A list is built, not parsed: planCommandAllowed rebuilds each list from the
 //     saved plan and requires equality, so a command that is not exactly one of
 //     them is refused.
 
 // Programs of the plan library.
 const (
-	AptGetPath    = "/usr/bin/apt-get"
-	AptMarkPath   = "/usr/bin/apt-mark"
-	DpkgPath      = "/usr/bin/dpkg"
-	DpkgQueryPath = "/usr/bin/dpkg-query"
-	AptHelperPath = "/usr/lib/apt/apt-helper"
+	aptGetPath    = "/usr/bin/apt-get"
+	aptMarkPath   = "/usr/bin/apt-mark"
+	dpkgPath      = "/usr/bin/dpkg"
+	dpkgQueryPath = "/usr/bin/dpkg-query"
+	aptHelperPath = "/usr/lib/apt/apt-helper"
 )
 
-// PlanCommand is a program path and its complete argument list.
-type PlanCommand struct {
+// planCommand is a program path and its complete argument list.
+type planCommand struct {
 	Path string
 	Args []string
 }
@@ -39,8 +39,8 @@ type PlanCommand struct {
 // is killed 10 seconds after the stop signal; only the real install keeps the 90
 // seconds of TerminationGrace, because stopping dpkg half way is the worst case.
 const (
-	PlanGraceQuick   = 10 * time.Second
-	PlanGraceInstall = TerminationGrace
+	planGraceQuick   = 10 * time.Second
+	planGraceInstall = TerminationGrace
 )
 
 // CommandLimits bound one command. Nothing runs without a timeout and a grace.
@@ -55,11 +55,11 @@ type CommandLimits struct {
 	StdoutBytes, StderrBytes int
 }
 
-// PlanCommandSpec is one command of the locked section.
-type PlanCommandSpec struct {
-	Command PlanCommand
+// planCommandSpec is one command of the locked section.
+type planCommandSpec struct {
+	Command planCommand
 	Limits  CommandLimits
-	// Files are duplicates of the lock descriptors (AptLockSet.ChildFiles). They
+	// Files are duplicates of the lock descriptors (aptLockSet.ChildFiles). They
 	// become descriptors 3 and up of the child and are closed here, whatever
 	// happens, so a duplicate never outlives the call in the parent.
 	Files []*os.File
@@ -69,8 +69,8 @@ type PlanCommandSpec struct {
 	Sink io.Writer
 }
 
-// ErrPlanToken is returned for a token that may not reach an argument list.
-var ErrPlanToken = errors.New("a package token fails the plan grammar")
+// errPlanToken is returned for a token that may not reach an argument list.
+var errPlanToken = errors.New("a package token fails the plan grammar")
 
 // hardenedOptions are set explicitly on every apt command of the locked section.
 // Explicit "=false" wins over a host's apt.conf, also under Binary::apt-get::
@@ -101,110 +101,110 @@ func installOptions() []string {
 
 func checkTokens(tokens []string) error {
 	if len(tokens) == 0 || len(tokens) > MaxPlanTokens {
-		return ErrPlanToken
+		return errPlanToken
 	}
 	seen := map[string]bool{}
 	for _, t := range tokens {
 		if !ValidToken(t) || seen[t] {
-			return ErrPlanToken
+			return errPlanToken
 		}
 		seen[t] = true
 	}
 	return nil
 }
 
-func namedCommand(front []string, tokens []string) (PlanCommand, error) {
+func namedCommand(front []string, tokens []string) (planCommand, error) {
 	if err := checkTokens(tokens); err != nil {
-		return PlanCommand{}, err
+		return planCommand{}, err
 	}
 	args := append(append([]string{}, front...), "install", "--")
-	return PlanCommand{Path: AptGetPath, Args: append(args, tokens...)}, nil
+	return planCommand{Path: aptGetPath, Args: append(args, tokens...)}, nil
 }
 
 // StrictRefreshCommand is the refresh of the new modes: no retries, and a
 // partial failure ends with exit 100 (AD-007, X5).
-func StrictRefreshCommand() PlanCommand {
-	return PlanCommand{Path: AptGetPath, Args: []string{"-o", "Acquire::Retries=0", "-o", "APT::Update::Error-Mode=any", "update"}}
+func StrictRefreshCommand() planCommand {
+	return planCommand{Path: aptGetPath, Args: []string{"-o", "Acquire::Retries=0", "-o", "APT::Update::Error-Mode=any", "update"}}
 }
 
-// FullPlanCommand simulates Patch everything. It leaves out --no-remove on
+// fullPlanCommand simulates Patch everything. It leaves out --no-remove on
 // purpose: a removal then shows in F and is refused with its name (R12).
-func FullPlanCommand() PlanCommand {
-	return PlanCommand{Path: AptGetPath, Args: append(append([]string{"-s"}, hardenedOptions()...), "dist-upgrade")}
+func fullPlanCommand() planCommand {
+	return planCommand{Path: aptGetPath, Args: append(append([]string{"-s"}, hardenedOptions()...), "dist-upgrade")}
 }
 
-// IndexTargetsCommand lists the package index files apt knows.
-func IndexTargetsCommand() PlanCommand {
-	return PlanCommand{Path: AptGetPath, Args: []string{"-o", "Debug::NoLocking=true", "indextargets", "Created-By: Packages"}}
+// indexTargetsCommand lists the package index files apt knows.
+func indexTargetsCommand() planCommand {
+	return planCommand{Path: aptGetPath, Args: []string{"-o", "Debug::NoLocking=true", "indextargets", "Created-By: Packages"}}
 }
 
-// CatFileCommand streams one lists file, decompressed.
-func CatFileCommand(file string) (PlanCommand, error) {
-	if !ValidListFile(file) {
-		return PlanCommand{}, ErrPlanToken
+// catFileCommand streams one lists file, decompressed.
+func catFileCommand(file string) (planCommand, error) {
+	if !validListFile(file) {
+		return planCommand{}, errPlanToken
 	}
-	return PlanCommand{Path: AptHelperPath, Args: []string{"cat-file", file}}, nil
+	return planCommand{Path: aptHelperPath, Args: []string{"cat-file", file}}, nil
 }
 
-// ProofCommand simulates the install of the names of T: the second simulation P.
+// proofCommand simulates the install of the names of T: the second simulation P.
 // It drops --trivial-only and --no-remove, so that extras and removals show.
-func ProofCommand(tokens []string) (PlanCommand, error) {
+func proofCommand(tokens []string) (planCommand, error) {
 	return namedCommand(append([]string{"-s"}, installOptions()...), tokens)
 }
 
-// DownloadCommand fetches the archives of T and installs nothing (M4).
-func DownloadCommand(tokens []string) (PlanCommand, error) {
+// downloadCommand fetches the archives of T and installs nothing (M4).
+func downloadCommand(tokens []string) (planCommand, error) {
 	return namedCommand(append([]string{"--download-only", "--trivial-only", "--no-remove"}, installOptions()...), tokens)
 }
 
-// InstallCommand is the one command that changes packages (AD-004). --trivial-only
+// installCommand is the one command that changes packages (AD-004). --trivial-only
 // is a second line of defence only: it compares two counts, and the locks and P
 // carry the argument (T5).
-func InstallCommand(tokens []string) (PlanCommand, error) {
+func installCommand(tokens []string) (planCommand, error) {
 	return namedCommand(append([]string{"--trivial-only", "--no-remove"}, installOptions()...), tokens)
 }
 
-// CheckCommand is the look at the real result through apt. Fix-Broken is forced
+// checkCommand is the look at the real result through apt. Fix-Broken is forced
 // to false: with a host setting "true", a plain check reports success for a
 // broken state (M12).
-func CheckCommand() PlanCommand {
-	return PlanCommand{Path: AptGetPath, Args: []string{"-o", "Debug::NoLocking=true", "-o", "APT::Get::Fix-Broken=false", "check"}}
+func checkCommand() planCommand {
+	return planCommand{Path: aptGetPath, Args: []string{"-o", "Debug::NoLocking=true", "-o", "APT::Get::Fix-Broken=false", "check"}}
 }
 
-// MarkAutoCommand puts back automatic marks that the install turned manual (X6).
-func MarkAutoCommand(tokens []string) (PlanCommand, error) {
+// markAutoCommand puts back automatic marks that the install turned manual (X6).
+func markAutoCommand(tokens []string) (planCommand, error) {
 	if err := checkTokens(tokens); err != nil {
-		return PlanCommand{}, err
+		return planCommand{}, err
 	}
-	return PlanCommand{Path: AptMarkPath, Args: append([]string{"-o", "Debug::NoLocking=true", "auto", "--"}, tokens...)}, nil
+	return planCommand{Path: aptMarkPath, Args: append([]string{"-o", "Debug::NoLocking=true", "auto", "--"}, tokens...)}, nil
 }
 
-// StateQueryCommand reads the installed packages and their holds.
-func StateQueryCommand() PlanCommand {
-	return PlanCommand{Path: DpkgQueryPath, Args: []string{"-W", "-f=" + DpkgQueryFormat}}
+// stateQueryCommand reads the installed packages and their holds.
+func stateQueryCommand() planCommand {
+	return planCommand{Path: dpkgQueryPath, Args: []string{"-W", "-f=" + DpkgQueryFormat}}
 }
 
-// AuditCommand is `dpkg --audit`; the existing CommandAllowed knows it as well.
-func AuditCommand() PlanCommand { return PlanCommand{Path: DpkgPath, Args: []string{"--audit"}} }
+// auditCommand is `dpkg --audit`; the existing CommandAllowed knows it as well.
+func auditCommand() planCommand { return planCommand{Path: dpkgPath, Args: []string{"--audit"}} }
 
-// NativeArchCommand prints the native architecture.
-func NativeArchCommand() PlanCommand {
-	return PlanCommand{Path: DpkgPath, Args: []string{"--print-architecture"}}
+// nativeArchCommand prints the native architecture.
+func nativeArchCommand() planCommand {
+	return planCommand{Path: dpkgPath, Args: []string{"--print-architecture"}}
 }
 
-// PlanArgv is the saved plan that commands are checked against: the tokens of T,
+// planArgv is the saved plan that commands are checked against: the tokens of T,
 // the lists files of the counted and dropped indexes, and the tokens whose
 // automatic mark is put back.
-type PlanArgv struct {
+type planArgv struct {
 	Tokens     []string
 	ListFiles  []string
 	MarkTokens []string
 }
 
-// PlanCommandAllowed reports whether path and args are exactly one of the
+// planCommandAllowed reports whether path and args are exactly one of the
 // commands of the plan library for this plan. It rebuilds each list and requires
 // equality; it never inspects an argument on its own.
-func PlanCommandAllowed(plan PlanArgv, path string, args []string) bool {
+func planCommandAllowed(plan planArgv, path string, args []string) bool {
 	for _, want := range plan.allCommands() {
 		if want.Path == path && reflect.DeepEqual(want.Args, args) {
 			return true
@@ -213,22 +213,22 @@ func PlanCommandAllowed(plan PlanArgv, path string, args []string) bool {
 	return false
 }
 
-func (p PlanArgv) allCommands() []PlanCommand {
-	cmds := []PlanCommand{
-		StrictRefreshCommand(), FullPlanCommand(), IndexTargetsCommand(), CheckCommand(),
-		StateQueryCommand(), AuditCommand(), NativeArchCommand(),
+func (p planArgv) allCommands() []planCommand {
+	cmds := []planCommand{
+		StrictRefreshCommand(), fullPlanCommand(), indexTargetsCommand(), checkCommand(),
+		stateQueryCommand(), auditCommand(), nativeArchCommand(),
 	}
 	for _, f := range p.ListFiles {
-		if c, err := CatFileCommand(f); err == nil {
+		if c, err := catFileCommand(f); err == nil {
 			cmds = append(cmds, c)
 		}
 	}
-	for _, build := range []func([]string) (PlanCommand, error){ProofCommand, DownloadCommand, InstallCommand} {
+	for _, build := range []func([]string) (planCommand, error){proofCommand, downloadCommand, installCommand} {
 		if c, err := build(p.Tokens); err == nil {
 			cmds = append(cmds, c)
 		}
 	}
-	if c, err := MarkAutoCommand(p.MarkTokens); err == nil {
+	if c, err := markAutoCommand(p.MarkTokens); err == nil {
 		cmds = append(cmds, c)
 	}
 	return cmds

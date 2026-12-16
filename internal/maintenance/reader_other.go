@@ -4,13 +4,13 @@ package maintenance
 
 import "context"
 
-// RunPlanCommand is only implemented on Linux.
-func RunPlanCommand(context.Context, func(string, []string) bool, PlanCommandSpec) (PlanOutput, error) {
+// runPlanCommand is only implemented on Linux.
+func runPlanCommand(context.Context, func(string, []string) bool, planCommandSpec) (PlanOutput, error) {
 	return PlanOutput{}, ErrUnsupported
 }
 
-// ReadAutoMarks is only implemented on Linux.
-func ReadAutoMarks(string) (*AutoMarks, error) { return nil, ErrUnsupported }
+// readAutoMarks is only implemented on Linux.
+func readAutoMarks(string) (*autoMarks, error) { return nil, ErrUnsupported }
 
-// ReadOSRelease is only implemented on Linux.
-func ReadOSRelease() (OSRelease, error) { return OSRelease{}, ErrUnsupported }
+// readOSRelease is only implemented on Linux.
+func readOSRelease() (osRelease, error) { return osRelease{}, ErrUnsupported }

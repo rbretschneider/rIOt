@@ -28,24 +28,24 @@ const (
 	DpkgQueryFormat = "${Package}\t${Architecture}\t${Version}\t${db:Status-Want}\t${db:Status-Status}\n"
 )
 
-// InstalledPackage is one installed instance of a package.
-type InstalledPackage struct {
+// installedPackage is one installed instance of a package.
+type installedPackage struct {
 	Name, Arch, Version string
 	// Held is true when dpkg's wanted state is "hold".
 	Held bool
 }
 
-// DpkgState is the parsed output of the state query.
-type DpkgState struct {
+// dpkgState is the parsed output of the state query.
+type dpkgState struct {
 	native     string
-	pkgs       []InstalledPackage
+	pkgs       []installedPackage
 	index      map[string]int
 	byName     map[string][]int
 	unfinished []string
 }
 
-// ParseNativeArch reads the output of `dpkg --print-architecture`.
-func ParseNativeArch(out PlanOutput) (string, error) {
+// parseNativeArch reads the output of `dpkg --print-architecture`.
+func parseNativeArch(out PlanOutput) (string, error) {
 	if !out.Succeeded() || len(out.Stdout) > 64 {
 		return "", refuse(PlanRefusePlanUnverified, "the native architecture could not be read")
 	}
@@ -56,11 +56,11 @@ func ParseNativeArch(out PlanOutput) (string, error) {
 	return arch, nil
 }
 
-// ParseDpkgQuery parses the state query output. Every row that describes an
+// parseDpkgQuery parses the state query output. Every row that describes an
 // installed or unfinished package must pass the grammars; one bad row refuses
 // the whole read (no partial parse). Rows of packages that are not installed
 // (status not-installed or config-files) cannot affect a run and are skipped.
-func ParseDpkgQuery(out PlanOutput, native string) (*DpkgState, error) {
+func parseDpkgQuery(out PlanOutput, native string) (*dpkgState, error) {
 	if !out.Succeeded() || out.StderrCut {
 		return nil, refuse(PlanRefusePlanUnverified, "the installed packages could not be read")
 	}
@@ -70,7 +70,7 @@ func ParseDpkgQuery(out PlanOutput, native string) (*DpkgState, error) {
 	if !ValidArch(native) {
 		return nil, refuse(PlanRefusePlanUnverified, "the native architecture is not known")
 	}
-	s := &DpkgState{native: native, index: map[string]int{}, byName: map[string][]int{}}
+	s := &dpkgState{native: native, index: map[string]int{}, byName: map[string][]int{}}
 	text := out.Stdout
 	if text != "" && !strings.HasSuffix(text, "\n") {
 		return nil, refuse(PlanRefusePlanUnverified, "the list of installed packages ends inside a row")
@@ -115,36 +115,36 @@ func ParseDpkgQuery(out PlanOutput, native string) (*DpkgState, error) {
 		}
 		s.index[key] = len(s.pkgs)
 		s.byName[name] = append(s.byName[name], len(s.pkgs))
-		s.pkgs = append(s.pkgs, InstalledPackage{Name: name, Arch: arch, Version: version, Held: want == "hold"})
+		s.pkgs = append(s.pkgs, installedPackage{Name: name, Arch: arch, Version: version, Held: want == "hold"})
 	}
 	sort.Strings(s.unfinished)
 	return s, nil
 }
 
 // Native is the native architecture.
-func (s *DpkgState) Native() string { return s.native }
+func (s *dpkgState) Native() string { return s.native }
 
 // Installed lists the installed instances in the order dpkg printed them.
-func (s *DpkgState) Installed() []InstalledPackage { return s.pkgs }
+func (s *dpkgState) Installed() []installedPackage { return s.pkgs }
 
 // Unfinished names the packages that are neither installed nor absent:
 // half-installed, unpacked, half-configured, waiting for triggers, or wanted in
 // a state other than install or hold.
-func (s *DpkgState) Unfinished() []string { return s.unfinished }
+func (s *dpkgState) Unfinished() []string { return s.unfinished }
 
 // Lookup finds the installed instance with exactly this architecture.
-func (s *DpkgState) Lookup(name, arch string) (InstalledPackage, bool) {
+func (s *dpkgState) Lookup(name, arch string) (installedPackage, bool) {
 	i, ok := s.index[name+":"+arch]
 	if !ok {
-		return InstalledPackage{}, false
+		return installedPackage{}, false
 	}
 	return s.pkgs[i], true
 }
 
 // ByName lists every installed instance of a name.
-func (s *DpkgState) ByName(name string) []InstalledPackage {
+func (s *dpkgState) ByName(name string) []installedPackage {
 	idx := s.byName[name]
-	out := make([]InstalledPackage, len(idx))
+	out := make([]installedPackage, len(idx))
 	for i, j := range idx {
 		out[i] = s.pkgs[j]
 	}
@@ -152,10 +152,10 @@ func (s *DpkgState) ByName(name string) []InstalledPackage {
 }
 
 // Has reports whether any instance of the name is installed.
-func (s *DpkgState) Has(name string) bool { return len(s.byName[name]) > 0 }
+func (s *dpkgState) Has(name string) bool { return len(s.byName[name]) > 0 }
 
 // Held reports whether any installed instance of the name is held.
-func (s *DpkgState) Held(name string) bool {
+func (s *dpkgState) Held(name string) bool {
 	for _, i := range s.byName[name] {
 		if s.pkgs[i].Held {
 			return true
@@ -165,19 +165,19 @@ func (s *DpkgState) Held(name string) bool {
 }
 
 // Version returns the version of the native or "all" instance of a name.
-func (s *DpkgState) Version(name string) (string, bool) {
+func (s *dpkgState) Version(name string) (string, bool) {
 	p, ok := s.ResolveToken(name)
 	return p.Version, ok
 }
 
 // ProxmoxVE reports a Proxmox VE host: pve-manager is installed.
-func (s *DpkgState) ProxmoxVE() bool { return s.Has("pve-manager") }
+func (s *dpkgState) ProxmoxVE() bool { return s.Has("pve-manager") }
 
 // ResolveToken finds the instance a plan token means (ADD AD-002): a token
 // without an architecture is the installed instance of the native architecture
 // or of "all"; with one it is that instance. More than one candidate, or none,
 // is not an instance.
-func (s *DpkgState) ResolveToken(token string) (InstalledPackage, bool) {
+func (s *dpkgState) ResolveToken(token string) (installedPackage, bool) {
 	name, arch := SplitToken(token)
 	if arch != "" || strings.Contains(token, ":") {
 		return s.Lookup(name, arch)
@@ -190,14 +190,14 @@ func (s *DpkgState) ResolveToken(token string) (InstalledPackage, bool) {
 	case haveAll && !haveNat:
 		return all, true
 	}
-	return InstalledPackage{}, false
+	return installedPackage{}, false
 }
 
-// StateRefusal is the R14 verdict of the first two tests of "the state F starts
+// stateRefusal is the R14 verdict of the first two tests of "the state F starts
 // from" (AD-002): no half-installed package and an empty `dpkg --audit`. The
-// journal test is JournalRefusal. A failed audit command is R14 too: the state
+// journal test is journalRefusal. A failed audit command is R14 too: the state
 // could not be shown to be sound.
-func StateRefusal(state *DpkgState, audit PlanOutput) *Refusal {
+func stateRefusal(state *dpkgState, audit PlanOutput) *Refusal {
 	// Unfinished packages are named first: that is the more useful answer, and
 	// `dpkg --audit` lists the same packages in prose.
 	if names := state.Unfinished(); len(names) > 0 {
@@ -209,10 +209,10 @@ func StateRefusal(state *DpkgState, audit PlanOutput) *Refusal {
 	return nil
 }
 
-// JournalRefusal is the third test (SEC-016): dpkg's journal must be readable
+// journalRefusal is the third test (SEC-016): dpkg's journal must be readable
 // and empty. Under Debug::NoLocking apt does not make this test itself, and
 // `dpkg --audit` can be silent while the journal holds an unfinished run.
-func JournalRefusal(nonEmpty bool, readErr error) *Refusal {
+func journalRefusal(nonEmpty bool, readErr error) *Refusal {
 	switch {
 	case readErr != nil:
 		return refuse(PlanRefuseStateBroken, "dpkg's journal could not be read: %v", readErr)
@@ -222,23 +222,23 @@ func JournalRefusal(nonEmpty bool, readErr error) *Refusal {
 	return nil
 }
 
-// AutoMarks are the automatic-installation marks of /var/lib/apt/extended_states.
+// autoMarks are the automatic-installation marks of /var/lib/apt/extended_states.
 // apt stores a package of architecture "all" under the native architecture, and
 // keeps the entries of removed packages (M13), so a lookup always goes through an
 // installed package.
-type AutoMarks struct {
+type autoMarks struct {
 	native string
 	auto   map[string]bool
 }
 
-// ParseExtendedStates parses the file. Every stanza needs Package,
+// parseExtendedStates parses the file. Every stanza needs Package,
 // Architecture and Auto-Installed (0 or 1); other well-formed fields are
 // ignored. A fault anywhere refuses the whole file. An empty file is valid.
-func ParseExtendedStates(data string, native string) (*AutoMarks, error) {
+func parseExtendedStates(data string, native string) (*autoMarks, error) {
 	if len(data) > MaxExtendedStatesBytes {
 		return nil, refuse(PlanRefusePlanUnverified, "extended_states is larger than %d bytes", MaxExtendedStatesBytes)
 	}
-	m := &AutoMarks{native: native, auto: map[string]bool{}}
+	m := &autoMarks{native: native, auto: map[string]bool{}}
 	var name, arch, flag string
 	have := false
 	entries := 0
@@ -303,7 +303,7 @@ func ParseExtendedStates(data string, native string) (*AutoMarks, error) {
 	return m, nil
 }
 
-func (m *AutoMarks) key(name, arch string) string {
+func (m *autoMarks) key(name, arch string) string {
 	if arch == "all" {
 		arch = m.native
 	}
@@ -312,12 +312,12 @@ func (m *AutoMarks) key(name, arch string) string {
 
 // IsAuto reports whether the installed instance is marked as automatically
 // installed. A package without an entry is manual.
-func (m *AutoMarks) IsAuto(name, arch string) bool { return m.auto[m.key(name, arch)] }
+func (m *autoMarks) IsAuto(name, arch string) bool { return m.auto[m.key(name, arch)] }
 
-// MarksToRestore lists the tokens of T that were automatic before the install
+// marksToRestore lists the tokens of T that were automatic before the install
 // and are manual now (X6): `install` marks a named package as manual. Only T's
 // own packages are looked at; the list is in plan order.
-func MarksToRestore(before, after *AutoMarks, t *Target) []string {
+func marksToRestore(before, after *autoMarks, t *planTarget) []string {
 	var out []string
 	for _, c := range t.Changes {
 		if before.IsAuto(c.Name, c.Arch) && !after.IsAuto(c.Name, c.NewArch) {
@@ -327,9 +327,9 @@ func MarksToRestore(before, after *AutoMarks, t *Target) []string {
 	return out
 }
 
-// MarkDifferences names the installed packages whose automatic mark differs
+// markDifferences names the installed packages whose automatic mark differs
 // between the two files. After the marks were put back it must be empty.
-func MarkDifferences(before, after *AutoMarks, installed []InstalledPackage) []string {
+func markDifferences(before, after *autoMarks, installed []installedPackage) []string {
 	var out []string
 	for _, p := range installed {
 		if before.IsAuto(p.Name, p.Arch) != after.IsAuto(p.Name, p.Arch) {

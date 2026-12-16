@@ -5,10 +5,10 @@ import (
 	"testing"
 )
 
-func argvJoin(c PlanCommand) string { return c.Path + " " + strings.Join(c.Args, " ") }
+func argvJoin(c planCommand) string { return c.Path + " " + strings.Join(c.Args, " ") }
 
 func TestPlanArgv_PD_AC060_InstallListIsExactlyTheDesignedOne(t *testing.T) {
-	c, err := InstallCommand([]string{"sec-a", "ms:i386"})
+	c, err := installCommand([]string{"sec-a", "ms:i386"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -22,8 +22,8 @@ func TestPlanArgv_PD_AC060_InstallListIsExactlyTheDesignedOne(t *testing.T) {
 }
 
 func TestPlanArgv_PD_AC060_ProofListDropsTheTwoGuards(t *testing.T) {
-	inst, _ := InstallCommand([]string{"sec-a"})
-	p, err := ProofCommand([]string{"sec-a"})
+	inst, _ := installCommand([]string{"sec-a"})
+	p, err := proofCommand([]string{"sec-a"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,13 +38,13 @@ func TestPlanArgv_PD_AC060_ProofListDropsTheTwoGuards(t *testing.T) {
 
 func TestPlanArgv_PD_AC060_NoVersionOperand(t *testing.T) {
 	for _, tok := range []string{"foo=1.0", "-oX=y", "--allow-downgrades", "foo-", "foo/unstable", "foo bar", "Foo", "", "foo=", "*", "^foo$", "foo:", "foo*"} {
-		for _, build := range []func([]string) (PlanCommand, error){InstallCommand, ProofCommand, DownloadCommand, MarkAutoCommand} {
+		for _, build := range []func([]string) (planCommand, error){installCommand, proofCommand, downloadCommand, markAutoCommand} {
 			if _, err := build([]string{"ok-pkg", tok}); err == nil {
 				t.Errorf("[AC-060][AC-042] token %q reached an argument list", tok)
 			}
 		}
 	}
-	for _, build := range []func([]string) (PlanCommand, error){InstallCommand, ProofCommand, DownloadCommand, MarkAutoCommand} {
+	for _, build := range []func([]string) (planCommand, error){installCommand, proofCommand, downloadCommand, markAutoCommand} {
 		if _, err := build(nil); err == nil {
 			t.Error("[AC-060] an empty token list must be refused")
 		}
@@ -62,7 +62,7 @@ func TestPlanArgv_PD_AC060_NoVersionOperand(t *testing.T) {
 }
 
 func TestPlanArgv_PD_AC060_TokensComeAfterDoubleDash(t *testing.T) {
-	for name, build := range map[string]func([]string) (PlanCommand, error){"install": InstallCommand, "proof": ProofCommand, "download": DownloadCommand, "mark": MarkAutoCommand} {
+	for name, build := range map[string]func([]string) (planCommand, error){"install": installCommand, "proof": proofCommand, "download": downloadCommand, "mark": markAutoCommand} {
 		c, err := build([]string{"aa", "bb:i386"})
 		if err != nil {
 			t.Fatal(err)
@@ -80,7 +80,7 @@ func TestPlanArgv_PD_AC060_TokensComeAfterDoubleDash(t *testing.T) {
 }
 
 func TestPlanArgv_PD_AC060_FullPlanAndCheckForceTheirOptions(t *testing.T) {
-	f := argvJoin(FullPlanCommand())
+	f := argvJoin(fullPlanCommand())
 	for _, must := range []string{"-s ", "Debug::NoLocking=true", "APT::Get::Fix-Broken=false", "allow-downgrades=false", "allow-remove-essential=false", "AutomaticRemove=false", " dist-upgrade"} {
 		if !strings.Contains(f, must) {
 			t.Errorf("[AC-060] full plan argv lacks %q: %s", must, f)
@@ -89,37 +89,37 @@ func TestPlanArgv_PD_AC060_FullPlanAndCheckForceTheirOptions(t *testing.T) {
 	if strings.Contains(f, "--no-remove") {
 		t.Error("[AC-047] F must not carry --no-remove: a removal has to show in the plan")
 	}
-	c := CheckCommand()
+	c := checkCommand()
 	if got := strings.Join(c.Args, " "); got != "-o Debug::NoLocking=true -o APT::Get::Fix-Broken=false check" {
 		t.Errorf("[AC-076][C24] check argv = %q", got)
 	}
 }
 
 func TestPlanArgv_PD_AC060_CatFileOnlyForListFiles(t *testing.T) {
-	if c, err := CatFileCommand("/var/lib/apt/lists/x_Packages.lz4"); err != nil || c.Path != AptHelperPath || c.Args[0] != "cat-file" {
+	if c, err := catFileCommand("/var/lib/apt/lists/x_Packages.lz4"); err != nil || c.Path != aptHelperPath || c.Args[0] != "cat-file" {
 		t.Errorf("[AC-060] cat-file = %+v, %v", c, err)
 	}
 	for _, f := range []string{"/etc/shadow", "/var/lib/apt/lists/../../etc/shadow", "-x", ""} {
-		if _, err := CatFileCommand(f); err == nil {
+		if _, err := catFileCommand(f); err == nil {
 			t.Errorf("[AC-060] cat-file of %q must be refused", f)
 		}
 	}
 }
 
 func TestPlanArgv_PD_AC060_CommandAllowedIsEqualityWithTheRebuiltList(t *testing.T) {
-	plan := PlanArgv{Tokens: []string{"aa", "bb:i386"}, ListFiles: []string{"/var/lib/apt/lists/x_Packages.lz4"}, MarkTokens: []string{"aa"}}
-	inst, _ := InstallCommand(plan.Tokens)
-	proof, _ := ProofCommand(plan.Tokens)
-	dl, _ := DownloadCommand(plan.Tokens)
-	mark, _ := MarkAutoCommand(plan.MarkTokens)
-	cat, _ := CatFileCommand(plan.ListFiles[0])
-	allowed := []PlanCommand{inst, proof, dl, mark, cat, FullPlanCommand(), CheckCommand(), IndexTargetsCommand(), StrictRefreshCommand(), StateQueryCommand(), AuditCommand(), NativeArchCommand()}
+	plan := planArgv{Tokens: []string{"aa", "bb:i386"}, ListFiles: []string{"/var/lib/apt/lists/x_Packages.lz4"}, MarkTokens: []string{"aa"}}
+	inst, _ := installCommand(plan.Tokens)
+	proof, _ := proofCommand(plan.Tokens)
+	dl, _ := downloadCommand(plan.Tokens)
+	mark, _ := markAutoCommand(plan.MarkTokens)
+	cat, _ := catFileCommand(plan.ListFiles[0])
+	allowed := []planCommand{inst, proof, dl, mark, cat, fullPlanCommand(), checkCommand(), indexTargetsCommand(), StrictRefreshCommand(), stateQueryCommand(), auditCommand(), nativeArchCommand()}
 	for _, c := range allowed {
-		if !PlanCommandAllowed(plan, c.Path, c.Args) {
+		if !planCommandAllowed(plan, c.Path, c.Args) {
 			t.Errorf("[AC-060] the designed command %s was refused", argvJoin(c))
 		}
 	}
-	mutate := func(c PlanCommand, f func(a []string) []string) (string, []string) {
+	mutate := func(c planCommand, f func(a []string) []string) (string, []string) {
 		return c.Path, f(append([]string{}, c.Args...))
 	}
 	cases := map[string]func() (string, []string){
@@ -141,26 +141,26 @@ func TestPlanArgv_PD_AC060_CommandAllowedIsEqualityWithTheRebuiltList(t *testing
 		"install reordered": func() (string, []string) {
 			return mutate(inst, func(a []string) []string { n := len(a); a[n-1], a[n-2] = a[n-2], a[n-1]; return a })
 		},
-		"cat-file of another file": func() (string, []string) { return AptHelperPath, []string{"cat-file", "/etc/shadow"} },
-		"remove":                   func() (string, []string) { return AptGetPath, []string{"remove", "aa"} },
-		"plain upgrade":            func() (string, []string) { return AptGetPath, []string{"-y", "upgrade"} },
+		"cat-file of another file": func() (string, []string) { return aptHelperPath, []string{"cat-file", "/etc/shadow"} },
+		"remove":                   func() (string, []string) { return aptGetPath, []string{"remove", "aa"} },
+		"plain upgrade":            func() (string, []string) { return aptGetPath, []string{"-y", "upgrade"} },
 		"empty":                    func() (string, []string) { return "", nil },
-		"check without the option": func() (string, []string) { return AptGetPath, []string{"check"} },
+		"check without the option": func() (string, []string) { return aptGetPath, []string{"check"} },
 	}
 	for name, f := range cases {
 		path, args := f()
-		if PlanCommandAllowed(plan, path, args) {
+		if planCommandAllowed(plan, path, args) {
 			t.Errorf("[AC-060] %s must be refused: %s %v", name, path, args)
 		}
 	}
-	if PlanCommandAllowed(PlanArgv{}, inst.Path, inst.Args) {
+	if planCommandAllowed(planArgv{}, inst.Path, inst.Args) {
 		t.Error("[AC-060] an install is not allowed without a saved plan")
 	}
 }
 
 func TestArchive_PD_AC033_UbuntuRowIgnoresCodenameWhenItNamesASuite(t *testing.T) {
-	row, _ := ArchiveRowFor(OSRelease{ID: "ubuntu", Codename: "noble"})
-	t1 := IndexTarget{Origin: "Ubuntu", Label: "Ubuntu", Codename: "noble", Suite: "noble-security", CreatedBy: "Packages", Filename: "/var/lib/apt/lists/x"}
+	row, _ := archiveRowFor(osRelease{ID: "ubuntu", Codename: "noble"})
+	t1 := indexTarget{Origin: "Ubuntu", Label: "Ubuntu", Codename: "noble", Suite: "noble-security", CreatedBy: "Packages", Filename: "/var/lib/apt/lists/x"}
 	if !row.matches(t1) {
 		t.Error("[AC-033] the Ubuntu security stanza must match")
 	}
@@ -170,7 +170,7 @@ func TestArchive_PD_AC033_UbuntuRowIgnoresCodenameWhenItNamesASuite(t *testing.T
 		t.Error("[AC-033] noble-updates is not the security archive")
 	}
 	d := debianRow(t, "trixie")
-	t3 := IndexTarget{Origin: "Debian", Label: "Debian-Security", Codename: "trixie-security", Suite: "stable-security", CreatedBy: "Packages"}
+	t3 := indexTarget{Origin: "Debian", Label: "Debian-Security", Codename: "trixie-security", Suite: "stable-security", CreatedBy: "Packages"}
 	if !d.matches(t3) {
 		t.Error("[AC-033] the Debian security stanza must match whatever its suite")
 	}

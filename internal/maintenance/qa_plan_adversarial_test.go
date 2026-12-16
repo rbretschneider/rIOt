@@ -17,15 +17,15 @@ func qaRow(name, arch, version, want string) string {
 	return name + "\t" + arch + "\t" + version + "\t" + want + "\tinstalled\n"
 }
 
-func qaState(t *testing.T, rows ...string) *DpkgState {
+func qaState(t *testing.T, rows ...string) *dpkgState {
 	t.Helper()
 	return stateFrom(t, qaNative, strings.Join(rows, ""))
 }
 
 // qaPlan parses and resolves an F text against a state.
-func qaPlan(t *testing.T, state *DpkgState, text string) (*SimPlan, []PlanChange) {
+func qaPlan(t *testing.T, state *dpkgState, text string) (*simPlan, []PlanChange) {
 	t.Helper()
-	plan, err := ParseFullPlan(PlanOutput{Stdout: text})
+	plan, err := parseFullPlan(PlanOutput{Stdout: text})
 	if err != nil {
 		t.Fatalf("parse: %v\n%s", err, text)
 	}
@@ -53,7 +53,7 @@ func TestSimulation_PD_AC050_QA_CRLFEndingsRefuse(t *testing.T) {
 		"remove": "Remv bar [1.0]\r\nInst foo [1.0] (2.0 Debian:stable [amd64])\nConf foo (2.0 Debian:stable [amd64])\n",
 		"nul":    "Remv bar [1.0]\x00\nInst foo [1.0] (2.0 Debian:stable [amd64])\nConf foo (2.0 Debian:stable [amd64])\n",
 	} {
-		_, err := ParseProofPlan(PlanOutput{Stdout: text})
+		_, err := parseProofPlan(PlanOutput{Stdout: text})
 		if RefusalCode(err) != PlanRefusePlanUnverified {
 			t.Errorf("[AC-050] %s: a line ending in CR or holding NUL gave %v, want %s", name, err, PlanRefusePlanUnverified)
 		}
@@ -73,7 +73,7 @@ func TestSimulation_PD_AC050_QA_KnownDefectCarriageReturnHidesARemoval(t *testin
 		t.Skip("known defect QA8-D1; set RIOT_QA_KNOWN_DEFECTS=1 to show it")
 	}
 	text := "Reading package lists... Done\rRemv bar [1.0]\n" + qaInst("foo", "1.0", "2.0", "amd64") + qaConf("foo", "2.0", "amd64")
-	plan, err := ParseProofPlan(PlanOutput{Stdout: text})
+	plan, err := parseProofPlan(PlanOutput{Stdout: text})
 	if err != nil {
 		return
 	}
@@ -92,13 +92,13 @@ func TestSimulation_PD_AC047_QA_InstalledAndRemovedPackageIsR12(t *testing.T) {
 	state := qaState(t, qaRow("foo", "amd64", "1.0", "install"))
 	text := qaInst("foo", "1.0", "2.0", "amd64") + "Remv foo [1.0]\n" + qaConf("foo", "2.0", "amd64") + qaSummaryNone
 	plan, changes := qaPlan(t, state, text)
-	wantRefusal(t, CheckFullPlan(changes), PlanRefuseRemovalDowngrade)
+	wantRefusal(t, checkFullPlan(changes), PlanRefuseRemovalDowngrade)
 
-	target, err := SelectedTarget(TargetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare}, []string{"foo"})
+	target, err := selectedTarget(targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare}, []string{"foo"})
 	if err != nil {
 		t.Fatalf("[AC-047] T for foo: %v", err)
 	}
-	proof, err := ParseProofPlan(PlanOutput{Stdout: text})
+	proof, err := parseProofPlan(PlanOutput{Stdout: text})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestSimulation_PD_AC047_QA_InstalledAndRemovedPackageIsR12(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantRefusal(t, CompareProof(target, pc), PlanRefuseRemovalDowngrade)
+	wantRefusal(t, compareProof(target, pc), PlanRefuseRemovalDowngrade)
 }
 
 // Covers AC-047, AC-050
@@ -127,7 +127,7 @@ func TestResolve_PD_AC047_QA_VersionOrderWithEpochsTildesAndPlus(t *testing.T) {
 	}
 	for _, tc := range cases {
 		state := qaState(t, qaRow("foo", "amd64", tc.old, "install"))
-		plan, err := ParseFullPlan(PlanOutput{Stdout: qaInst("foo", tc.old, tc.new, "amd64") + qaConf("foo", tc.new, "amd64")})
+		plan, err := parseFullPlan(PlanOutput{Stdout: qaInst("foo", tc.old, tc.new, "amd64") + qaConf("foo", tc.new, "amd64")})
 		if err != nil {
 			t.Fatalf("[AC-047] %s -> %s: %v", tc.old, tc.new, err)
 		}
@@ -143,9 +143,9 @@ func TestResolve_PD_AC047_QA_VersionOrderWithEpochsTildesAndPlus(t *testing.T) {
 func TestSelection_PD_AC044_QA_DowngradeNameIsNotUpgradable(t *testing.T) {
 	state := qaState(t, qaRow("foo", "amd64", "2.0", "install"))
 	plan, changes := qaPlan(t, state, qaInst("foo", "2.0", "1.0", "amd64")+qaConf("foo", "1.0", "amd64")+qaSummaryNone)
-	_, err := SelectedTarget(TargetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare}, []string{"foo"})
+	_, err := selectedTarget(targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare}, []string{"foo"})
 	wantRefusal(t, err, PlanRefuseNotUpgradable)
-	wantRefusal(t, CheckFullPlan(changes), PlanRefuseRemovalDowngrade)
+	wantRefusal(t, checkFullPlan(changes), PlanRefuseRemovalDowngrade)
 }
 
 // A summary in another language, or two summaries, proves nothing about the
@@ -160,10 +160,10 @@ func TestSimulation_PD_AC075_QA_TranslatedOrRepeatedSummaryProvesNothing(t *test
 			qaRow("zfsutils-linux", "amd64", "2.1.0", "install"),
 			qaRow("libzfs4linux", "amd64", "2.1.0", "install"))
 		plan, changes := qaPlan(t, state, qaInst("zfsutils-linux", "2.1.0", "2.1.1", "amd64")+qaConf("zfsutils-linux", "2.1.1", "amd64")+tail)
-		if got := plan.Proof("libzfs4linux", "amd64", qaNative); got != ProofUnknown {
-			t.Errorf("[AC-075] %s: proof = %v, want ProofUnknown", name, got)
+		if got := plan.Proof("libzfs4linux", "amd64", qaNative); got != proofUnknown {
+			t.Errorf("[AC-075] %s: proof = %v, want proofUnknown", name, got)
 		}
-		_, err := SelectedTarget(TargetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare}, []string{"zfsutils-linux"})
+		_, err := selectedTarget(targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare}, []string{"zfsutils-linux"})
 		r := wantRefusal(t, err, PlanRefuseIncompleteFamily)
 		if len(r.Groups) == 0 || r.Groups[0].Reason != GroupUnproven || !hasString(r.Groups[0].Names, "libzfs4linux") {
 			t.Errorf("[AC-075] %s: groups %+v, want not_provable with libzfs4linux", name, r.Groups)
@@ -180,7 +180,7 @@ func TestSimulation_PD_AC075_QA_ProvenCurrentMemberLetsTheFamilyMove(t *testing.
 		qaRow("libzfs4linux", "amd64", "2.1.0", "install"))
 	plan, changes := qaPlan(t, state, qaInst("zfsutils-linux", "2.1.0", "2.1.1", "amd64")+qaConf("zfsutils-linux", "2.1.1", "amd64")+
 		"1 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n")
-	target, err := SelectedTarget(TargetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare}, []string{"zfsutils-linux"})
+	target, err := selectedTarget(targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare}, []string{"zfsutils-linux"})
 	if err != nil || len(target.Changes) != 1 {
 		t.Fatalf("[AC-075] %v %+v", err, target)
 	}
@@ -199,7 +199,7 @@ func TestFamilies_PD_AC075_QA_KeptBackForeignInstanceBlocksTheFamily(t *testing.
 		"The following packages have been kept back:\n  libsystemd0:i386\n" +
 		"2 upgraded, 0 newly installed, 0 to remove and 1 not upgraded.\n"
 	plan, changes := qaPlan(t, state, text)
-	_, err := SelectedTarget(TargetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare}, []string{"systemd", "libsystemd0"})
+	_, err := selectedTarget(targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare}, []string{"systemd", "libsystemd0"})
 	r := wantRefusal(t, err, PlanRefuseIncompleteFamily)
 	if len(r.Groups) == 0 || r.Groups[0].Reason != GroupKeptBack || !hasString(r.Groups[0].Names, "libsystemd0") {
 		t.Errorf("[AC-075] groups %+v, want kept_back with libsystemd0", r.Groups)
@@ -217,12 +217,12 @@ func TestSimulation_PD_AC075_QA_KeptBackBlockMustAddUpToTheCount(t *testing.T) {
 		"two blocks":                 "The following packages have been kept back:\n  a-pkg\nThe following packages have been kept back:\n  b-pkg\n0 upgraded, 0 newly installed, 0 to remove and 2 not upgraded.\n",
 		"bad token in the list":      "The following packages have been kept back:\n  A_pkg\n0 upgraded, 0 newly installed, 0 to remove and 1 not upgraded.\n",
 	} {
-		plan, err := ParseFullPlan(PlanOutput{Stdout: text})
+		plan, err := parseFullPlan(PlanOutput{Stdout: text})
 		if err != nil {
 			t.Fatalf("[AC-075] %s: %v", name, err)
 		}
-		if got := plan.Proof("c-pkg", "amd64", qaNative); got != ProofUnknown {
-			t.Errorf("[AC-075] %s: proof of an unlisted package = %v, want ProofUnknown", name, got)
+		if got := plan.Proof("c-pkg", "amd64", qaNative); got != proofUnknown {
+			t.Errorf("[AC-075] %s: proof of an unlisted package = %v, want proofUnknown", name, got)
 		}
 	}
 }
@@ -238,14 +238,14 @@ func TestFamilies_PD_AC075_QA_HeldForeignInstanceBlocksTheFamily(t *testing.T) {
 		qaInst("libsystemd0", "250", "251", "amd64") + qaConf("libsystemd0", "251", "amd64") +
 		"2 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n"
 	plan, changes := qaPlan(t, state, text)
-	in := TargetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare}
+	in := targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare}
 	// The name is held on one instance: the early rules already treat it as held.
-	_, err := SelectedTarget(in, []string{"systemd", "libsystemd0"})
+	_, err := selectedTarget(in, []string{"systemd", "libsystemd0"})
 	if code := RefusalCode(err); code != PlanRefuseHeldOrKernelGPU && code != PlanRefuseIncompleteFamily {
 		t.Errorf("[AC-063] got %v, want R10 or R17", err)
 	}
 	// Selecting only systemd leaves the held libsystemd0 out: that is R17 naming it.
-	_, err = SelectedTarget(in, []string{"systemd"})
+	_, err = selectedTarget(in, []string{"systemd"})
 	r := wantRefusal(t, err, PlanRefuseIncompleteFamily)
 	if !hasString(r.Names, "libsystemd0") {
 		t.Errorf("[AC-063] refusal names %v, want libsystemd0 among them", r.Names)
@@ -262,12 +262,12 @@ func TestFamilies_PD_AC047_QA_RemovedMemberEndsInR12AtTheProof(t *testing.T) {
 	text := qaInst("systemd", "250", "251", "amd64") + "Remv libsystemd0 [250]\n" + qaConf("systemd", "251", "amd64") +
 		"1 upgraded, 0 newly installed, 1 to remove and 0 not upgraded.\n"
 	plan, changes := qaPlan(t, state, text)
-	target, err := SelectedTarget(TargetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare}, []string{"systemd"})
+	target, err := selectedTarget(targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare}, []string{"systemd"})
 	if err != nil {
 		t.Logf("[AC-047] T refused early: %v", err)
 		return
 	}
-	proof, perr := ParseProofPlan(PlanOutput{Stdout: text})
+	proof, perr := parseProofPlan(PlanOutput{Stdout: text})
 	if perr != nil {
 		t.Fatal(perr)
 	}
@@ -275,7 +275,7 @@ func TestFamilies_PD_AC047_QA_RemovedMemberEndsInR12AtTheProof(t *testing.T) {
 	if rerr != nil {
 		t.Fatal(rerr)
 	}
-	wantRefusal(t, CompareProof(target, pc), PlanRefuseRemovalDowngrade)
+	wantRefusal(t, compareProof(target, pc), PlanRefuseRemovalDowngrade)
 }
 
 // A half-installed member is not in the installed list, so the family rules
@@ -287,9 +287,9 @@ func TestState_PD_AC076_QA_HalfInstalledFamilyMemberIsCaughtByTheStateTest(t *te
 	if state.Has("libsystemd0") {
 		t.Fatalf("[AC-076] a half-configured package counted as installed")
 	}
-	r := StateRefusal(state, PlanOutput{})
+	r := stateRefusal(state, PlanOutput{})
 	if r == nil || r.Code != PlanRefuseStateBroken || !hasString(r.Names, "libsystemd0") {
-		t.Errorf("[AC-076] StateRefusal = %v, want R14 naming libsystemd0", r)
+		t.Errorf("[AC-076] stateRefusal = %v, want R14 naming libsystemd0", r)
 	}
 }
 
@@ -301,7 +301,7 @@ func TestFamilies_PD_AC063_QA_RemovedMemberIsNotRequired(t *testing.T) {
 		"libzfs4linux\tamd64\t2.1.0\tdeinstall\tconfig-files\n")
 	plan, changes := qaPlan(t, state, qaInst("zfsutils-linux", "2.1.0", "2.1.1", "amd64")+qaConf("zfsutils-linux", "2.1.1", "amd64")+
 		"1 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n")
-	if _, err := SelectedTarget(TargetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare}, []string{"zfsutils-linux"}); err != nil {
+	if _, err := selectedTarget(targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare}, []string{"zfsutils-linux"}); err != nil {
 		t.Errorf("[AC-063] a package that is only removed with its configuration blocked the family: %v", err)
 	}
 }
@@ -329,12 +329,12 @@ func TestSimulation_PD_AC050_QA_NamesThatLookLikeOtherLines(t *testing.T) {
 		}
 	}
 	// A kept-back line of a package called like a plan keyword is still a name.
-	plan, err := ParseFullPlan(PlanOutput{Stdout: "The following packages have been kept back:\n  inst remv-tools\n0 upgraded, 0 newly installed, 0 to remove and 2 not upgraded.\n"})
+	plan, err := parseFullPlan(PlanOutput{Stdout: "The following packages have been kept back:\n  inst remv-tools\n0 upgraded, 0 newly installed, 0 to remove and 2 not upgraded.\n"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := plan.Proof("inst", "amd64", qaNative); got != ProofKeptBack {
-		t.Errorf("[AC-050] proof of inst = %v, want ProofKeptBack", got)
+	if got := plan.Proof("inst", "amd64", qaNative); got != proofKeptBack {
+		t.Errorf("[AC-050] proof of inst = %v, want proofKeptBack", got)
 	}
 }
 
@@ -344,12 +344,12 @@ func TestSimulation_PD_AC050_QA_NamesThatLookLikeOtherLines(t *testing.T) {
 func TestTarget_PD_AC050_QA_TwoSpellingsOfOneInstanceInTheProofRefuse(t *testing.T) {
 	state := qaState(t, qaRow("foo", "amd64", "1.0", "install"))
 	plan, changes := qaPlan(t, state, qaInst("foo", "1.0", "2.0", "amd64")+qaConf("foo", "2.0", "amd64")+"1 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n")
-	target, err := SelectedTarget(TargetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare}, []string{"foo"})
+	target, err := selectedTarget(targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare}, []string{"foo"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	proofText := qaInst("foo", "1.0", "2.0", "amd64") + "Inst foo:amd64 [1.0] (2.0 Debian:stable [amd64])\n" + qaConf("foo", "2.0", "amd64")
-	proof, err := ParseProofPlan(PlanOutput{Stdout: proofText})
+	proof, err := parseProofPlan(PlanOutput{Stdout: proofText})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -357,7 +357,7 @@ func TestTarget_PD_AC050_QA_TwoSpellingsOfOneInstanceInTheProofRefuse(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantRefusal(t, CompareProof(target, pc), PlanRefusePlanUnverified)
+	wantRefusal(t, compareProof(target, pc), PlanRefusePlanUnverified)
 }
 
 // Covers AC-049
@@ -367,12 +367,12 @@ func TestVerify_PD_AC049_QA_AnyOtherChangeIsNamed(t *testing.T) {
 		qaRow("bar", "amd64", "1.0", "install"),
 		qaRow("baz", "amd64", "1.0", "hold"))
 	plan, changes := qaPlan(t, before, qaInst("foo", "1.0", "2.0", "amd64")+qaConf("foo", "2.0", "amd64")+"1 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n")
-	target, err := SelectedTarget(TargetInput{State: before, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare}, []string{"foo"})
+	target, err := selectedTarget(targetInput{State: before, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare}, []string{"foo"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	good := qaState(t, qaRow("foo", "amd64", "2.0", "install"), qaRow("bar", "amd64", "1.0", "install"), qaRow("baz", "amd64", "1.0", "hold"))
-	if d := VerifyInstalled(before, good, target); len(d) != 0 {
+	if d := verifyInstalled(before, good, target); len(d) != 0 {
 		t.Fatalf("[AC-049] the expected result differs: %v", d)
 	}
 	for name, tc := range map[string]struct {
@@ -391,7 +391,7 @@ func TestVerify_PD_AC049_QA_AnyOtherChangeIsNamed(t *testing.T) {
 		"the target as a foreign instance": {[]string{qaRow("foo", "i386", "2.0", "install"), qaRow("bar", "amd64", "1.0", "install"), qaRow("baz", "amd64", "1.0", "hold")}, "foo"},
 	} {
 		after := qaState(t, tc.after...)
-		d := VerifyInstalled(before, after, target)
+		d := verifyInstalled(before, after, target)
 		if !hasString(d, tc.want) {
 			t.Errorf("[AC-049] %s: difference %v does not name %s", name, d, tc.want)
 		}
@@ -400,15 +400,15 @@ func TestVerify_PD_AC049_QA_AnyOtherChangeIsNamed(t *testing.T) {
 
 // Covers AC-033, AC-034
 func TestKeyRule_PD_AC033_QA_ImitationsAmongRealStanzas(t *testing.T) {
-	row, ok := ArchiveRowFor(OSRelease{ID: "debian", Codename: "bookworm"})
+	row, ok := archiveRowFor(osRelease{ID: "debian", Codename: "bookworm"})
 	if !ok {
 		t.Fatal("no row")
 	}
-	stanza := func(site, signed string, hasSigned bool, file string) IndexTarget {
-		return IndexTarget{Origin: "Debian", Label: "Debian-Security", Codename: "bookworm-security", CreatedBy: "Packages",
+	stanza := func(site, signed string, hasSigned bool, file string) indexTarget {
+		return indexTarget{Origin: "Debian", Label: "Debian-Security", Codename: "bookworm-security", CreatedBy: "Packages",
 			Site: site, Filename: "/var/lib/apt/lists/" + file, SignedBy: signed, HasSignedBy: hasSigned}
 	}
-	targets := []IndexTarget{
+	targets := []indexTarget{
 		stanza("security.example.org", "/usr/share/keyrings/debian-archive-keyring.gpg", true, "a_Packages"),
 		stanza("mirror.example.net", "/usr/share/keyrings/debian-archive-keyring.pgp", true, "b_Packages"),
 		stanza("evil.example.com", "", false, "c_Packages"),
@@ -419,7 +419,7 @@ func TestKeyRule_PD_AC033_QA_ImitationsAmongRealStanzas(t *testing.T) {
 		stanza("evil6.example.com", "/usr/share/keyrings/debian-archive-keyring.gpg\n", true, "h_Packages"),
 		stanza("evil7.example.com", "/usr/share/keyrings/ubuntu-archive-keyring.gpg", true, "i_Packages"),
 	}
-	sel, err := SelectSecurityIndexes(row, targets)
+	sel, err := selectSecurityIndexes(row, targets)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -440,22 +440,22 @@ func TestKeyRule_PD_AC033_QA_ImitationsAmongRealStanzas(t *testing.T) {
 // codename, another kind of index.
 // Covers AC-033
 func TestArchive_PD_AC033_QA_NearMissesDoNotMatch(t *testing.T) {
-	row, _ := ArchiveRowFor(OSRelease{ID: "debian", Codename: "bookworm"})
-	base := IndexTarget{Origin: "Debian", Label: "Debian-Security", Codename: "bookworm-security", CreatedBy: "Packages", Filename: "/var/lib/apt/lists/x_Packages"}
+	row, _ := archiveRowFor(osRelease{ID: "debian", Codename: "bookworm"})
+	base := indexTarget{Origin: "Debian", Label: "Debian-Security", Codename: "bookworm-security", CreatedBy: "Packages", Filename: "/var/lib/apt/lists/x_Packages"}
 	if !row.matches(base) {
 		t.Fatal("the base stanza must match")
 	}
-	for name, mut := range map[string]func(*IndexTarget){
-		"origin case":      func(x *IndexTarget) { x.Origin = "debian" },
-		"origin space":     func(x *IndexTarget) { x.Origin = "Debian " },
-		"label":            func(x *IndexTarget) { x.Label = "Debian-Security-Extra" },
-		"codename":         func(x *IndexTarget) { x.Codename = "trixie-security" },
-		"codename plain":   func(x *IndexTarget) { x.Codename = "bookworm" },
-		"codename prefix":  func(x *IndexTarget) { x.Codename = "bookworm-security2" },
-		"created by":       func(x *IndexTarget) { x.CreatedBy = "Translations" },
-		"created by empty": func(x *IndexTarget) { x.CreatedBy = "" },
-		"origin empty":     func(x *IndexTarget) { x.Origin = "" },
-		"all fields empty": func(x *IndexTarget) { x.Origin, x.Label, x.Codename = "", "", "" },
+	for name, mut := range map[string]func(*indexTarget){
+		"origin case":      func(x *indexTarget) { x.Origin = "debian" },
+		"origin space":     func(x *indexTarget) { x.Origin = "Debian " },
+		"label":            func(x *indexTarget) { x.Label = "Debian-Security-Extra" },
+		"codename":         func(x *indexTarget) { x.Codename = "trixie-security" },
+		"codename plain":   func(x *indexTarget) { x.Codename = "bookworm" },
+		"codename prefix":  func(x *indexTarget) { x.Codename = "bookworm-security2" },
+		"created by":       func(x *indexTarget) { x.CreatedBy = "Translations" },
+		"created by empty": func(x *indexTarget) { x.CreatedBy = "" },
+		"origin empty":     func(x *indexTarget) { x.Origin = "" },
+		"all fields empty": func(x *indexTarget) { x.Origin, x.Label, x.Codename = "", "", "" },
 	} {
 		x := base
 		mut(&x)
@@ -463,8 +463,8 @@ func TestArchive_PD_AC033_QA_NearMissesDoNotMatch(t *testing.T) {
 			t.Errorf("[AC-033] %s: a near miss matched the Debian row", name)
 		}
 	}
-	for _, o := range []OSRelease{{ID: "raspbian", Codename: "bookworm"}, {ID: "debian"}, {ID: "", Codename: "bookworm"}, {ID: "Debian", Codename: "bookworm"}, {ID: "ubuntu"}, {ID: "linuxmint", Codename: "wilma"}} {
-		if _, ok := ArchiveRowFor(o); ok {
+	for _, o := range []osRelease{{ID: "raspbian", Codename: "bookworm"}, {ID: "debian"}, {ID: "", Codename: "bookworm"}, {ID: "Debian", Codename: "bookworm"}, {ID: "ubuntu"}, {ID: "linuxmint", Codename: "wilma"}} {
+		if _, ok := archiveRowFor(o); ok {
 			t.Errorf("[AC-033] %+v has an archive row, want none", o)
 		}
 	}
@@ -484,7 +484,7 @@ func TestSecurityTarget_PD_AC033_QA_OnlyTheExactVersionOfFCounts(t *testing.T) {
 		qaConf("lowsec", "1.6-1", "amd64") + qaConf("othersec", "1.2-1", "amd64") + qaConf("archsec", "1.1-1", "amd64") + qaConf("goodsec", "1.1-1", "amd64") +
 		"4 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n"
 	plan, changes := qaPlan(t, state, text)
-	counted := NewIndexOffers()
+	counted := newIndexOffers()
 	for _, o := range [][3]string{
 		{"lowsec", "amd64", "1.4-1+deb12u1"},
 		{"othersec", "amd64", "1.1-1+deb12u1"},
@@ -495,8 +495,8 @@ func TestSecurityTarget_PD_AC033_QA_OnlyTheExactVersionOfFCounts(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	target, err := SecurityTarget(SecurityInput{
-		TargetInput: TargetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare},
+	target, err := securityTarget(securityInput{
+		targetInput: targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare},
 		Counted:     counted,
 	})
 	if err != nil {
@@ -521,7 +521,7 @@ func TestSecurityTarget_PD_AC033_QA_OnlyTheExactVersionOfFCounts(t *testing.T) {
 // version twice; the offers are kept once.
 // Covers AC-033
 func TestOffers_PD_AC033_QA_RepeatedOffersCountOnce(t *testing.T) {
-	o := NewIndexOffers()
+	o := newIndexOffers()
 	for i := 0; i < 5; i++ {
 		if err := o.add("foo", "amd64", "1.1-1"); err != nil {
 			t.Fatal(err)
@@ -545,7 +545,7 @@ func TestIndexReader_PD_AC033_QA_ListsThatProveNothingRefuse(t *testing.T) {
 		"repeated package": "Package: foo\nPackage: bar\nVersion: 1\nArchitecture: amd64\n\n",
 		"not a field":      "Package: foo\nVersion: 1\nArchitecture: amd64\ngarbage\n\n",
 	} {
-		r := NewIndexReader(map[string]bool{"foo": true}, NewIndexOffers(), 0)
+		r := newIndexReader(map[string]bool{"foo": true}, newIndexOffers(), 0)
 		_, werr := r.Write([]byte(text))
 		ferr := r.Finish()
 		if werr == nil && ferr == nil {
@@ -565,29 +565,29 @@ func TestFamilies_PD_AC075_QA_KnownDefectS8_02_ContradictorySummaryCountsAsProof
 	state := qaState(t,
 		qaRow("systemd", "amd64", "250", "install"),
 		qaRow("libsystemd0", "amd64", "250", "install"))
-	in := func(plan *SimPlan, changes []PlanChange) TargetInput {
-		return TargetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare}
+	in := func(plan *simPlan, changes []PlanChange) targetInput {
+		return targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare}
 	}
 	// 1. The summary says 2 upgraded, only one Inst line was read.
 	plan, changes := qaPlan(t, state, qaInst("systemd", "250", "251", "amd64")+qaConf("systemd", "251", "amd64")+
 		"2 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n")
-	if _, err := SelectedTarget(in(plan, changes), []string{"systemd"}); err != nil {
+	if _, err := selectedTarget(in(plan, changes), []string{"systemd"}); err != nil {
 		t.Logf("S8-02 (counts) seems fixed: %v", err)
 	} else {
 		t.Log("S8-02 confirmed: systemd approved without libsystemd0 although the summary counts 2 upgrades")
 	}
-	if _, err := SelectedTarget(in(plan, changes), []string{"systemd"}); err != nil {
+	if _, err := selectedTarget(in(plan, changes), []string{"systemd"}); err != nil {
 		t.Errorf("expected today's approval (defect S8-02), got %v; if this is now a refusal, flip the test", err)
 	}
 	// 2. A kept-back block with an unreadable name and "0 not upgraded".
 	plan, _ = qaPlan(t, state, "The following packages have been kept back:\n  Libsystemd0\n0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n")
-	if got := plan.Proof("libsystemd0", "amd64", qaNative); got != ProofCurrent {
-		t.Errorf("S8-02: proof with an unreadable kept-back name = %v, defect expects ProofCurrent", got)
+	if got := plan.Proof("libsystemd0", "amd64", qaNative); got != proofCurrent {
+		t.Errorf("S8-02: proof with an unreadable kept-back name = %v, defect expects proofCurrent", got)
 	}
 	// 3. A kept-back name that matches no installed instance.
 	plan, _ = qaPlan(t, state, "The following packages have been kept back:\n  libsystemd0:amd64\n1 upgraded, 0 newly installed, 0 to remove and 1 not upgraded.\n")
-	if got := plan.Proof("libsystemd0", "amd64", qaNative); got != ProofCurrent {
-		t.Errorf("S8-02: proof with a kept-back name that no lookup finds = %v, defect expects ProofCurrent", got)
+	if got := plan.Proof("libsystemd0", "amd64", qaNative); got != proofCurrent {
+		t.Errorf("S8-02: proof with a kept-back name that no lookup finds = %v, defect expects proofCurrent", got)
 	}
 }
 
@@ -601,14 +601,14 @@ func TestFamilies_PD_AC075_QA_KnownDefectS8_03_PinnedMemberCountsAsCurrent(t *te
 		qaRow("shim-fix", "amd64", "1", "install"))
 	plan, changes := qaPlan(t, state, qaInst("grub-fix", "1", "2", "amd64")+qaConf("grub-fix", "2", "amd64")+
 		"1 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n")
-	counted := NewIndexOffers()
+	counted := newIndexOffers()
 	for _, n := range []string{"grub-fix", "shim-fix"} {
 		if err := counted.add(n, "amd64", "2"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	target, err := SecurityTarget(SecurityInput{
-		TargetInput: TargetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare},
+	target, err := securityTarget(securityInput{
+		targetInput: targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare},
 		Counted:     counted,
 	})
 	if err != nil {
@@ -630,8 +630,8 @@ func TestFamilies_PD_AC075_QA_KnownDefectS8_03_PinnedMemberCountsAsCurrent(t *te
 func TestIndexReader_PD_AC033_QA_KnownDefectS8_04_PartialListLooksComplete(t *testing.T) {
 	state := qaState(t, qaRow("sec-a", "amd64", "1", "install"))
 	plan, changes := qaPlan(t, state, qaSummaryNone)
-	offers := NewIndexOffers()
-	r := NewIndexReader(map[string]bool{"sec-a": true}, offers, 0)
+	offers := newIndexOffers()
+	r := newIndexReader(map[string]bool{"sec-a": true}, offers, 0)
 	// One stanza of another package; the stanza of sec-a was never delivered.
 	if _, err := r.Write([]byte("Package: other\nVersion: 1\nArchitecture: all\n\n")); err != nil {
 		t.Fatal(err)
@@ -639,8 +639,8 @@ func TestIndexReader_PD_AC033_QA_KnownDefectS8_04_PartialListLooksComplete(t *te
 	if err := r.Finish(); err != nil {
 		t.Fatalf("Finish refused (S8-04 seems fixed): %v", err)
 	}
-	target, err := SecurityTarget(SecurityInput{
-		TargetInput: TargetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare},
+	target, err := securityTarget(securityInput{
+		targetInput: targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare},
 		Counted:     offers,
 	})
 	if err != nil {
@@ -665,14 +665,14 @@ func TestFamilies_PD_AC063_QA_KnownDefectQA8_D2_ZFSApprovedWhileKernelFamilyIsLe
 	plan, changes := qaPlan(t, state, qaInst("proxmox-kernel-6.8", "1", "2", "amd64")+qaInst("zfsutils-linux", "1", "2", "amd64")+
 		qaConf("proxmox-kernel-6.8", "2", "amd64")+qaConf("zfsutils-linux", "2", "amd64")+
 		"2 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n")
-	counted := NewIndexOffers()
+	counted := newIndexOffers()
 	for _, n := range []string{"proxmox-kernel-6.8", "zfsutils-linux"} {
 		if err := counted.add(n, "amd64", "2"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	target, err := SecurityTarget(SecurityInput{
-		TargetInput: TargetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare},
+	target, err := securityTarget(securityInput{
+		targetInput: targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare},
 		Counted:     counted,
 	})
 	if err != nil {

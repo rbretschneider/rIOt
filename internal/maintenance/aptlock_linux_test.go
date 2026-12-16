@@ -56,8 +56,8 @@ func (c *lockClock) Sleep(_ context.Context, d time.Duration) error {
 	return nil
 }
 
-func testLockConfig(root string, clock *lockClock) AptLockConfig {
-	return AptLockConfig{Root: root, Wait: 3 * time.Second, Poll: time.Second, Now: clock.Now, Sleep: clock.Sleep}
+func testLockConfig(root string, clock *lockClock) aptLockConfig {
+	return aptLockConfig{Root: root, Wait: 3 * time.Second, Poll: time.Second, Now: clock.Now, Sleep: clock.Sleep}
 }
 
 func newClock() *lockClock { return &lockClock{now: time.Unix(1_000_000, 0)} }
@@ -87,7 +87,7 @@ func TestLock_PD_AC061_TakesAllThreeAndCreatesTheCacheDirs(t *testing.T) {
 	root := lockRoot(t)
 	old := syscall.Umask(0027)
 	defer syscall.Umask(old)
-	set, err := AcquireAptLocks(context.Background(), testLockConfig(root, newClock()))
+	set, err := acquireAptLocks(context.Background(), testLockConfig(root, newClock()))
 	if err != nil {
 		t.Fatalf("[AC-061] %v", err)
 	}
@@ -119,7 +119,7 @@ func TestLock_PD_AC061_ExistingCacheDirKeepsItsMode(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	set, err := AcquireAptLocks(context.Background(), testLockConfig(root, newClock()))
+	set, err := acquireAptLocks(context.Background(), testLockConfig(root, newClock()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,13 +132,13 @@ func TestLock_PD_AC061_ExistingCacheDirKeepsItsMode(t *testing.T) {
 
 func TestLock_PD_AC061_LockWaitLimitRefuses(t *testing.T) {
 	root := lockRoot(t)
-	holder, err := AcquireAptLocks(context.Background(), testLockConfig(root, newClock()))
+	holder, err := acquireAptLocks(context.Background(), testLockConfig(root, newClock()))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer holder.Close()
 	clock := newClock()
-	_, err = AcquireAptLocks(context.Background(), testLockConfig(root, clock))
+	_, err = acquireAptLocks(context.Background(), testLockConfig(root, clock))
 	r := wantRefusal(t, err, PlanRefuseBusy)
 	if clock.sleeps < 2 || clock.sleeps > 4 {
 		t.Errorf("[AC-061] %d polls for a 3 second wait at 1 second, want about 3", clock.sleeps)
@@ -150,21 +150,21 @@ func TestLock_PD_AC061_LockWaitLimitRefuses(t *testing.T) {
 
 func TestLock_PD_AC061_ClockThatStandsStillStillEnds(t *testing.T) {
 	root := lockRoot(t)
-	holder, err := AcquireAptLocks(context.Background(), testLockConfig(root, newClock()))
+	holder, err := acquireAptLocks(context.Background(), testLockConfig(root, newClock()))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer holder.Close()
-	cfg := AptLockConfig{Root: root, Wait: 5 * time.Second, Poll: time.Second, Now: func() time.Time { return time.Unix(1, 0) },
+	cfg := aptLockConfig{Root: root, Wait: 5 * time.Second, Poll: time.Second, Now: func() time.Time { return time.Unix(1, 0) },
 		Sleep: func(context.Context, time.Duration) error { return nil }}
-	_, err = AcquireAptLocks(context.Background(), cfg)
+	_, err = acquireAptLocks(context.Background(), cfg)
 	wantRefusal(t, err, PlanRefuseBusy)
 }
 
 func TestLock_PD_AC061_AllOrNothing(t *testing.T) {
 	root := lockRoot(t)
 	// Hold only the last lock from outside.
-	first, err := AcquireAptLocks(context.Background(), testLockConfig(root, newClock()))
+	first, err := acquireAptLocks(context.Background(), testLockConfig(root, newClock()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +178,7 @@ func TestLock_PD_AC061_AllOrNothing(t *testing.T) {
 	if busy, err := lockOFD(last); busy || err != nil {
 		t.Fatalf("setup: busy %v err %v", busy, err)
 	}
-	_, err = AcquireAptLocks(context.Background(), testLockConfig(root, newClock()))
+	_, err = acquireAptLocks(context.Background(), testLockConfig(root, newClock()))
 	wantRefusal(t, err, PlanRefuseBusy)
 	// The refused attempt must not keep the first two.
 	for _, rel := range aptLockRel[:2] {
@@ -196,7 +196,7 @@ func TestLock_PD_AC061_AllOrNothing(t *testing.T) {
 
 func TestLock_PD_AC061_InheritedDescriptorKeepsTheLockAfterTheParentCloses(t *testing.T) {
 	root := lockRoot(t)
-	set, err := AcquireAptLocks(context.Background(), testLockConfig(root, newClock()))
+	set, err := acquireAptLocks(context.Background(), testLockConfig(root, newClock()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +211,7 @@ func TestLock_PD_AC061_InheritedDescriptorKeepsTheLockAfterTheParentCloses(t *te
 		t.Fatal(err)
 	}
 	busyNow := func() bool {
-		_, err := AcquireAptLocks(context.Background(), testLockConfig(root, newClock()))
+		_, err := acquireAptLocks(context.Background(), testLockConfig(root, newClock()))
 		if err == nil {
 			return false
 		}
@@ -221,7 +221,7 @@ func TestLock_PD_AC061_InheritedDescriptorKeepsTheLockAfterTheParentCloses(t *te
 		t.Error("[AC-061][M2] the lock was released when the parent's descriptors closed, but a duplicate is still open")
 	}
 	closeFiles(dups)
-	other, err := AcquireAptLocks(context.Background(), testLockConfig(root, newClock()))
+	other, err := acquireAptLocks(context.Background(), testLockConfig(root, newClock()))
 	if err != nil {
 		t.Fatalf("[AC-061] the lock must end with the last descriptor: %v", err)
 	}
@@ -230,7 +230,7 @@ func TestLock_PD_AC061_InheritedDescriptorKeepsTheLockAfterTheParentCloses(t *te
 
 func TestLock_PD_AC061_ChildProcessKeepsTheLockWhileItLives(t *testing.T) {
 	root := lockRoot(t)
-	set, err := AcquireAptLocks(context.Background(), testLockConfig(root, newClock()))
+	set, err := acquireAptLocks(context.Background(), testLockConfig(root, newClock()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,8 +241,8 @@ func TestLock_PD_AC061_ChildProcessKeepsTheLockWhileItLives(t *testing.T) {
 	set.Close()
 	done := make(chan error, 1)
 	go func() {
-		_, err := RunPlanCommand(context.Background(), func(string, []string) bool { return true }, PlanCommandSpec{
-			Command: PlanCommand{Path: "/bin/sleep", Args: []string{"2"}},
+		_, err := runPlanCommand(context.Background(), func(string, []string) bool { return true }, planCommandSpec{
+			Command: planCommand{Path: "/bin/sleep", Args: []string{"2"}},
 			Limits:  CommandLimits{Timeout: 10 * time.Second, Grace: time.Second},
 			Files:   files,
 		})
@@ -251,7 +251,7 @@ func TestLock_PD_AC061_ChildProcessKeepsTheLockWhileItLives(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	sawBusy := false
 	for time.Now().Before(deadline) && !sawBusy {
-		_, err := AcquireAptLocks(context.Background(), testLockConfig(root, newClock()))
+		_, err := acquireAptLocks(context.Background(), testLockConfig(root, newClock()))
 		sawBusy = err != nil && RefusalCode(err) == PlanRefuseBusy
 		if err == nil {
 			// The child may not have started yet; the parent took the lock first.
@@ -265,7 +265,7 @@ func TestLock_PD_AC061_ChildProcessKeepsTheLockWhileItLives(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	after, err := AcquireAptLocks(context.Background(), testLockConfig(root, newClock()))
+	after, err := acquireAptLocks(context.Background(), testLockConfig(root, newClock()))
 	if err != nil {
 		t.Fatalf("[AC-061] the locks must be free after the child ended: %v", err)
 	}
@@ -278,7 +278,7 @@ func TestLock_PD_AC061_UnsafeFilesAndDirectoriesAreR16(t *testing.T) {
 		if err := os.Symlink("/etc/passwd", filepath.Join(root, aptLockRel[0])); err != nil {
 			t.Fatal(err)
 		}
-		_, err := AcquireAptLocks(context.Background(), testLockConfig(root, newClock()))
+		_, err := acquireAptLocks(context.Background(), testLockConfig(root, newClock()))
 		wantRefusal(t, err, PlanRefusePlanUnverified)
 	})
 	t.Run("lock file with a second link", func(t *testing.T) {
@@ -290,7 +290,7 @@ func TestLock_PD_AC061_UnsafeFilesAndDirectoriesAreR16(t *testing.T) {
 		if err := os.Link(p, p+".other"); err != nil {
 			t.Fatal(err)
 		}
-		_, err := AcquireAptLocks(context.Background(), testLockConfig(root, newClock()))
+		_, err := acquireAptLocks(context.Background(), testLockConfig(root, newClock()))
 		wantRefusal(t, err, PlanRefusePlanUnverified)
 	})
 	t.Run("group-writable lock file", func(t *testing.T) {
@@ -302,7 +302,7 @@ func TestLock_PD_AC061_UnsafeFilesAndDirectoriesAreR16(t *testing.T) {
 		if err := os.Chmod(p, 0660); err != nil {
 			t.Fatal(err)
 		}
-		_, err := AcquireAptLocks(context.Background(), testLockConfig(root, newClock()))
+		_, err := acquireAptLocks(context.Background(), testLockConfig(root, newClock()))
 		wantRefusal(t, err, PlanRefusePlanUnverified)
 	})
 	t.Run("lock file owned by another user", func(t *testing.T) {
@@ -314,7 +314,7 @@ func TestLock_PD_AC061_UnsafeFilesAndDirectoriesAreR16(t *testing.T) {
 		if err := os.Chown(p, 12345, 12345); err != nil {
 			t.Skipf("cannot chown: %v", err)
 		}
-		_, err := AcquireAptLocks(context.Background(), testLockConfig(root, newClock()))
+		_, err := acquireAptLocks(context.Background(), testLockConfig(root, newClock()))
 		wantRefusal(t, err, PlanRefusePlanUnverified)
 	})
 	t.Run("lists directory missing", func(t *testing.T) {
@@ -322,7 +322,7 @@ func TestLock_PD_AC061_UnsafeFilesAndDirectoriesAreR16(t *testing.T) {
 		if err := os.Remove(filepath.Join(root, "var/lib/apt/lists")); err != nil {
 			t.Fatal(err)
 		}
-		_, err := AcquireAptLocks(context.Background(), testLockConfig(root, newClock()))
+		_, err := acquireAptLocks(context.Background(), testLockConfig(root, newClock()))
 		wantRefusal(t, err, PlanRefusePlanUnverified)
 	})
 	t.Run("lists directory writable by others", func(t *testing.T) {
@@ -330,7 +330,7 @@ func TestLock_PD_AC061_UnsafeFilesAndDirectoriesAreR16(t *testing.T) {
 		if err := os.Chmod(filepath.Join(root, "var/lib/apt/lists"), 0777); err != nil {
 			t.Fatal(err)
 		}
-		_, err := AcquireAptLocks(context.Background(), testLockConfig(root, newClock()))
+		_, err := acquireAptLocks(context.Background(), testLockConfig(root, newClock()))
 		wantRefusal(t, err, PlanRefusePlanUnverified)
 	})
 	t.Run("cache directory is a link", func(t *testing.T) {
@@ -338,7 +338,7 @@ func TestLock_PD_AC061_UnsafeFilesAndDirectoriesAreR16(t *testing.T) {
 		if err := os.Symlink("/tmp", filepath.Join(root, "var/cache/apt")); err != nil {
 			t.Fatal(err)
 		}
-		_, err := AcquireAptLocks(context.Background(), testLockConfig(root, newClock()))
+		_, err := acquireAptLocks(context.Background(), testLockConfig(root, newClock()))
 		wantRefusal(t, err, PlanRefusePlanUnverified)
 	})
 	t.Run("cache archives is a file", func(t *testing.T) {
@@ -349,17 +349,17 @@ func TestLock_PD_AC061_UnsafeFilesAndDirectoriesAreR16(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(root, "var/cache/apt/archives"), nil, 0644); err != nil {
 			t.Fatal(err)
 		}
-		_, err := AcquireAptLocks(context.Background(), testLockConfig(root, newClock()))
+		_, err := acquireAptLocks(context.Background(), testLockConfig(root, newClock()))
 		wantRefusal(t, err, PlanRefusePlanUnverified)
 	})
 }
 
 func TestLock_PD_AC061_BadConfigurationAndCancel(t *testing.T) {
 	root := lockRoot(t)
-	if _, err := AcquireAptLocks(context.Background(), AptLockConfig{Root: root}); err == nil {
+	if _, err := acquireAptLocks(context.Background(), aptLockConfig{Root: root}); err == nil {
 		t.Error("[AC-061] a zero wait must be refused")
 	}
-	holder, err := AcquireAptLocks(context.Background(), testLockConfig(root, newClock()))
+	holder, err := acquireAptLocks(context.Background(), testLockConfig(root, newClock()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -368,13 +368,13 @@ func TestLock_PD_AC061_BadConfigurationAndCancel(t *testing.T) {
 	cancel()
 	cfg := testLockConfig(root, newClock())
 	cfg.Sleep = sleepContext
-	if _, err := AcquireAptLocks(ctx, cfg); !errors.Is(err, context.Canceled) {
+	if _, err := acquireAptLocks(ctx, cfg); !errors.Is(err, context.Canceled) {
 		t.Errorf("[AC-061] a cancelled wait returned %v, want context.Canceled", err)
 	}
 }
 
 func TestLock_PD_AC061_ChildFilesNeedHeldLocks(t *testing.T) {
-	var s *AptLockSet
+	var s *aptLockSet
 	if _, err := s.ChildFiles(); err == nil {
 		t.Error("[AC-061] ChildFiles of nothing must fail")
 	}
@@ -382,7 +382,7 @@ func TestLock_PD_AC061_ChildFilesNeedHeldLocks(t *testing.T) {
 		t.Errorf("[AC-061] Close of nothing: %v", err)
 	}
 	root := lockRoot(t)
-	set, err := AcquireAptLocks(context.Background(), testLockConfig(root, newClock()))
+	set, err := acquireAptLocks(context.Background(), testLockConfig(root, newClock()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -451,8 +451,8 @@ func TestDpkgJournal_PD_AC076_UnreadableOrUnsafeIsAnError(t *testing.T) {
 
 func TestReader_PD_AC050_StreamsAreSeparatedAndExitCodeIsData(t *testing.T) {
 	allow := func(string, []string) bool { return true }
-	out, err := RunPlanCommand(context.Background(), allow, PlanCommandSpec{
-		Command: PlanCommand{Path: "/bin/sh", Args: []string{"-c", "echo to-out; echo to-err >&2; exit 3"}},
+	out, err := runPlanCommand(context.Background(), allow, planCommandSpec{
+		Command: planCommand{Path: "/bin/sh", Args: []string{"-c", "echo to-out; echo to-err >&2; exit 3"}},
 		Limits:  CommandLimits{Timeout: 10 * time.Second, Grace: time.Second},
 	})
 	if err != nil {
@@ -465,8 +465,8 @@ func TestReader_PD_AC050_StreamsAreSeparatedAndExitCodeIsData(t *testing.T) {
 
 func TestReader_PD_AC050_OutputIsBoundedAndMarkedCut(t *testing.T) {
 	allow := func(string, []string) bool { return true }
-	out, err := RunPlanCommand(context.Background(), allow, PlanCommandSpec{
-		Command: PlanCommand{Path: "/bin/sh", Args: []string{"-c", "i=0; while [ $i -lt 2000 ]; do echo 0123456789; echo 0123456789 >&2; i=$((i+1)); done"}},
+	out, err := runPlanCommand(context.Background(), allow, planCommandSpec{
+		Command: planCommand{Path: "/bin/sh", Args: []string{"-c", "i=0; while [ $i -lt 2000 ]; do echo 0123456789; echo 0123456789 >&2; i=$((i+1)); done"}},
 		Limits:  CommandLimits{Timeout: 10 * time.Second, Grace: time.Second, StdoutBytes: 100, StderrBytes: 50},
 	})
 	if err != nil {
@@ -478,7 +478,7 @@ func TestReader_PD_AC050_OutputIsBoundedAndMarkedCut(t *testing.T) {
 	if !out.Unusable() {
 		t.Error("[AC-050] a cut stream must be unusable")
 	}
-	if _, err := ParseFullPlan(out); err == nil {
+	if _, err := parseFullPlan(out); err == nil {
 		t.Error("[AC-050] a cut stream must be refused by the parser")
 	}
 }
@@ -486,8 +486,8 @@ func TestReader_PD_AC050_OutputIsBoundedAndMarkedCut(t *testing.T) {
 func TestReader_PD_AC050_TimeoutKillsAndIsReported(t *testing.T) {
 	allow := func(string, []string) bool { return true }
 	start := time.Now()
-	out, err := RunPlanCommand(context.Background(), allow, PlanCommandSpec{
-		Command: PlanCommand{Path: "/bin/sleep", Args: []string{"30"}},
+	out, err := runPlanCommand(context.Background(), allow, planCommandSpec{
+		Command: planCommand{Path: "/bin/sleep", Args: []string{"30"}},
 		Limits:  CommandLimits{Timeout: 300 * time.Millisecond, Grace: 500 * time.Millisecond},
 	})
 	if err != nil {
@@ -505,8 +505,8 @@ func TestReader_PD_AC050_CancelledContextIsAnError(t *testing.T) {
 	allow := func(string, []string) bool { return true }
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() { time.Sleep(200 * time.Millisecond); cancel() }()
-	_, err := RunPlanCommand(ctx, allow, PlanCommandSpec{
-		Command: PlanCommand{Path: "/bin/sleep", Args: []string{"30"}},
+	_, err := runPlanCommand(ctx, allow, planCommandSpec{
+		Command: planCommand{Path: "/bin/sleep", Args: []string{"30"}},
 		Limits:  CommandLimits{Timeout: 20 * time.Second, Grace: 500 * time.Millisecond},
 	})
 	if !errors.Is(err, context.Canceled) {
@@ -520,8 +520,8 @@ func TestReader_PD_AC060_OnlyAllowedCommandsRunAndFilesAreClosedAnyway(t *testin
 		t.Fatal(err)
 	}
 	defer w.Close()
-	_, err = RunPlanCommand(context.Background(), func(string, []string) bool { return false }, PlanCommandSpec{
-		Command: PlanCommand{Path: "/bin/true"}, Limits: CommandLimits{Timeout: time.Second, Grace: time.Second}, Files: []*os.File{r},
+	_, err = runPlanCommand(context.Background(), func(string, []string) bool { return false }, planCommandSpec{
+		Command: planCommand{Path: "/bin/true"}, Limits: CommandLimits{Timeout: time.Second, Grace: time.Second}, Files: []*os.File{r},
 	})
 	if err == nil {
 		t.Fatal("[AC-060] a command outside the plan ran")
@@ -529,12 +529,12 @@ func TestReader_PD_AC060_OnlyAllowedCommandsRunAndFilesAreClosedAnyway(t *testin
 	if _, err := r.Stat(); !errors.Is(err, os.ErrClosed) {
 		t.Errorf("[AC-061] the descriptor handed to a refused command is still open: %v", err)
 	}
-	if _, err := RunPlanCommand(context.Background(), nil, PlanCommandSpec{Command: PlanCommand{Path: "/bin/true"}, Limits: CommandLimits{Timeout: time.Second, Grace: time.Second}}); err == nil {
+	if _, err := runPlanCommand(context.Background(), nil, planCommandSpec{Command: planCommand{Path: "/bin/true"}, Limits: CommandLimits{Timeout: time.Second, Grace: time.Second}}); err == nil {
 		t.Error("[AC-060] a nil check must refuse everything")
 	}
 	allow := func(string, []string) bool { return true }
 	for _, lim := range []CommandLimits{{}, {Timeout: time.Second}, {Grace: time.Second}} {
-		if _, err := RunPlanCommand(context.Background(), allow, PlanCommandSpec{Command: PlanCommand{Path: "/bin/true"}, Limits: lim}); err == nil {
+		if _, err := runPlanCommand(context.Background(), allow, planCommandSpec{Command: planCommand{Path: "/bin/true"}, Limits: lim}); err == nil {
 			t.Errorf("[AC-050] limits %+v: a command without a timeout and a grace must not run", lim)
 		}
 	}
@@ -545,7 +545,7 @@ type failingSink struct{ n int }
 func (f *failingSink) Write(p []byte) (int, error) {
 	f.n += len(p)
 	if f.n > 100 {
-		return 0, ErrIndexTooLarge
+		return 0, errIndexTooLarge
 	}
 	return len(p), nil
 }
@@ -553,12 +553,12 @@ func (f *failingSink) Write(p []byte) (int, error) {
 func TestReader_PD_AC033_SinkErrorEndsTheCommand(t *testing.T) {
 	allow := func(string, []string) bool { return true }
 	start := time.Now()
-	_, err := RunPlanCommand(context.Background(), allow, PlanCommandSpec{
-		Command: PlanCommand{Path: "/bin/sh", Args: []string{"-c", "while true; do echo 0123456789012345678901234567890123456789; done"}},
+	_, err := runPlanCommand(context.Background(), allow, planCommandSpec{
+		Command: planCommand{Path: "/bin/sh", Args: []string{"-c", "while true; do echo 0123456789012345678901234567890123456789; done"}},
 		Limits:  CommandLimits{Timeout: 20 * time.Second, Grace: time.Second},
 		Sink:    &failingSink{},
 	})
-	if !errors.Is(err, ErrIndexTooLarge) {
+	if !errors.Is(err, errIndexTooLarge) {
 		t.Errorf("[AC-033] err = %v, want the sink's error", err)
 	}
 	if time.Since(start) > 10*time.Second {
@@ -568,15 +568,15 @@ func TestReader_PD_AC033_SinkErrorEndsTheCommand(t *testing.T) {
 
 func TestReader_PD_AC033_SinkReadsAWholeList(t *testing.T) {
 	allow := func(string, []string) bool { return true }
-	offers := NewIndexOffers()
-	r := NewIndexReader(map[string]bool{"sec-a": true}, offers, 0)
+	offers := newIndexOffers()
+	r := newIndexReader(map[string]bool{"sec-a": true}, offers, 0)
 	text := mustRecording(t, "trixie", "packages_sec.stdout")
 	path := filepath.Join(t.TempDir(), "list")
 	if err := os.WriteFile(path, []byte(text), 0644); err != nil {
 		t.Fatal(err)
 	}
-	out, err := RunPlanCommand(context.Background(), allow, PlanCommandSpec{
-		Command: PlanCommand{Path: "/bin/cat", Args: []string{path}}, Limits: CommandLimits{Timeout: 10 * time.Second, Grace: time.Second}, Sink: r,
+	out, err := runPlanCommand(context.Background(), allow, planCommandSpec{
+		Command: planCommand{Path: "/bin/cat", Args: []string{path}}, Limits: CommandLimits{Timeout: 10 * time.Second, Grace: time.Second}, Sink: r,
 	})
 	if err != nil || out.ExitCode != 0 {
 		t.Fatalf("[AC-033] %+v, %v", out, err)
@@ -644,7 +644,7 @@ func TestLockHelperProcess_PD_AC061(t *testing.T) {
 	if root == "" {
 		t.Skip("only runs as the helper of TestLock_PD_AC061_ChildKeepsTheLockWhenTheParentIsKilled")
 	}
-	set, err := AcquireAptLocks(context.Background(), AptLockConfig{Root: root, Wait: 3 * time.Second, Poll: 100 * time.Millisecond})
+	set, err := acquireAptLocks(context.Background(), aptLockConfig{Root: root, Wait: 3 * time.Second, Poll: 100 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -652,11 +652,11 @@ func TestLockHelperProcess_PD_AC061(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// RunPlanCommand blocks until the child ends; the parent kills this process
+	// runPlanCommand blocks until the child ends; the parent kills this process
 	// first. The child is a sleep that outlives it.
 	go func() {
-		_, _ = RunPlanCommand(context.Background(), func(string, []string) bool { return true }, PlanCommandSpec{
-			Command: PlanCommand{Path: "/bin/sleep", Args: []string{"4"}},
+		_, _ = runPlanCommand(context.Background(), func(string, []string) bool { return true }, planCommandSpec{
+			Command: planCommand{Path: "/bin/sleep", Args: []string{"4"}},
 			Limits:  CommandLimits{Timeout: time.Minute, Grace: time.Second},
 			Files:   files,
 		})
@@ -697,13 +697,13 @@ func TestLock_PD_AC061_ChildKeepsTheLockWhenTheParentIsKilled(t *testing.T) {
 	}
 	_ = cmd.Wait()
 	reaped = true
-	cfg := AptLockConfig{Root: root, Wait: 500 * time.Millisecond, Poll: 100 * time.Millisecond}
-	if _, err := AcquireAptLocks(context.Background(), cfg); RefusalCode(err) != PlanRefuseBusy {
+	cfg := aptLockConfig{Root: root, Wait: 500 * time.Millisecond, Poll: 100 * time.Millisecond}
+	if _, err := acquireAptLocks(context.Background(), cfg); RefusalCode(err) != PlanRefuseBusy {
 		t.Errorf("[AC-061][M2] the parent was killed, its child still runs, and the locks are gone: %v", err)
 	}
 	// The child ends after 4 seconds; then the locks are free again.
 	cfg.Wait = 10 * time.Second
-	set, err := AcquireAptLocks(context.Background(), cfg)
+	set, err := acquireAptLocks(context.Background(), cfg)
 	if err != nil {
 		t.Fatalf("[AC-061] the locks must be free once the child has ended: %v", err)
 	}

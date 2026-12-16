@@ -113,7 +113,7 @@ func TestSimulation_PD_AC047_FullPlanWithRemovalIsR12(t *testing.T) {
 	for _, rel := range plainReleases {
 		state := recordedState(t, rel, "dpkgquery.stdout")
 		_, changes := resolvedF(t, rel, "F_clean", state)
-		r := wantRefusal(t, CheckFullPlan(changes), PlanRefuseRemovalDowngrade)
+		r := wantRefusal(t, checkFullPlan(changes), PlanRefuseRemovalDowngrade)
 		if !equalStrings(r.Names, []string{"gone-pkg"}) {
 			t.Errorf("[AC-047] %s: R12 names %v, want [gone-pkg]", rel, r.Names)
 		}
@@ -122,7 +122,7 @@ func TestSimulation_PD_AC047_FullPlanWithRemovalIsR12(t *testing.T) {
 
 func TestSimulation_PD_AC047_DowngradeInFullPlanIsR12(t *testing.T) {
 	state := stateFrom(t, "amd64", "foo\tall\t2\tinstall\tinstalled\n")
-	plan, err := ParseFullPlan(PlanOutput{Stdout: "Inst foo [2] (1 Debian:stable [all])\nConf foo (1 Debian:stable [all])\n"})
+	plan, err := parseFullPlan(PlanOutput{Stdout: "Inst foo [2] (1 Debian:stable [all])\nConf foo (1 Debian:stable [all])\n"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,43 +133,43 @@ func TestSimulation_PD_AC047_DowngradeInFullPlanIsR12(t *testing.T) {
 	if changes[0].Kind != ChangeDowngrade {
 		t.Fatalf("[AC-047] kind = %v, want a downgrade", changes[0].Kind)
 	}
-	wantRefusal(t, CheckFullPlan(changes), PlanRefuseRemovalDowngrade)
+	wantRefusal(t, checkFullPlan(changes), PlanRefuseRemovalDowngrade)
 }
 
 func TestSimulation_PD_AC050_ProofOfRecordedOutput(t *testing.T) {
 	for _, rel := range plainReleases {
 		t.Run(rel+"/held and kept back", func(t *testing.T) {
-			plan, err := ParseFullPlan(recorded(t, rel, "F_held"))
+			plan, err := parseFullPlan(recorded(t, rel, "F_held"))
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := plan.Proof("held-e", "all", "amd64"); got != ProofKeptBack {
+			if got := plan.Proof("held-e", "all", "amd64"); got != proofKeptBack {
 				t.Errorf("[AC-075] held-e = %v, want kept back", got)
 			}
-			if got := plan.Proof("zfs-dkms", "all", "amd64"); got != ProofKeptBack {
+			if got := plan.Proof("zfs-dkms", "all", "amd64"); got != proofKeptBack {
 				t.Errorf("[AC-075] zfs-dkms = %v, want kept back", got)
 			}
-			if got := plan.Proof("libc6", "amd64", "amd64"); got != ProofCurrent {
+			if got := plan.Proof("libc6", "amd64", "amd64"); got != proofCurrent {
 				t.Errorf("[AC-075] an unrelated package = %v, want current", got)
 			}
 		})
 		t.Run(rel+"/nothing kept back", func(t *testing.T) {
-			plan, err := ParseFullPlan(recorded(t, rel, "F_clean"))
+			plan, err := parseFullPlan(recorded(t, rel, "F_clean"))
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := plan.Proof("libc6", "amd64", "amd64"); got != ProofCurrent {
+			if got := plan.Proof("libc6", "amd64", "amd64"); got != proofCurrent {
 				t.Errorf("[AC-075] with 0 not upgraded, libc6 = %v, want current", got)
 			}
 		})
 		for _, name := range []string{"F_clean_quiet2", "F_held_quiet2", "F_clean_ov30", "F_clean_ov30_quiet2", "F_held_ov30"} {
 			// apt 2.6 does not know APT::Output-Version and keeps its classic text.
-			want := ProofUnknown
+			want := proofUnknown
 			if rel == "bookworm" && strings.HasSuffix(name, "_ov30") {
-				want = ProofCurrent
+				want = proofCurrent
 			}
 			t.Run(rel+"/"+name, func(t *testing.T) {
-				plan, err := ParseFullPlan(recorded(t, rel, name))
+				plan, err := parseFullPlan(recorded(t, rel, name))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -188,26 +188,26 @@ func TestSimulation_PD_AC075_ProofTable(t *testing.T) {
 		stdout string
 		pkg    string
 		arch   string
-		want   CurrencyProof
+		want   currencyProof
 	}{
-		{"zero not upgraded", "1 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n" + upgrades, "x", "all", ProofCurrent},
-		{"count equals block, not in block", "The following packages have been kept back:\n  k1 k2\n1 upgraded, 0 newly installed, 0 to remove and 2 not upgraded.\n" + upgrades, "x", "all", ProofCurrent},
-		{"count equals block, in block", "The following packages have been kept back:\n  k1 k2\n1 upgraded, 0 newly installed, 0 to remove and 2 not upgraded.\n" + upgrades, "k2", "all", ProofKeptBack},
-		{"foreign architecture in block", "The following packages have been kept back:\n  k1:i386\n1 upgraded, 0 newly installed, 0 to remove and 1 not upgraded.\n" + upgrades, "k1", "i386", ProofKeptBack},
-		{"native name does not match the foreign token", "The following packages have been kept back:\n  k1:i386\n1 upgraded, 0 newly installed, 0 to remove and 1 not upgraded.\n" + upgrades, "k1", "amd64", ProofCurrent},
-		{"no summary line", upgrades, "x", "all", ProofUnknown},
-		{"another wording", "Summary:\n  Upgrading: 1, Installing: 0, Removing: 0, Not Upgrading: 0\n" + upgrades, "x", "all", ProofUnknown},
-		{"numbers do not match", "The following packages have been kept back:\n  k1\n1 upgraded, 0 newly installed, 0 to remove and 2 not upgraded.\n" + upgrades, "x", "all", ProofUnknown},
-		{"not upgraded but no block", "1 upgraded, 0 newly installed, 0 to remove and 2 not upgraded.\n" + upgrades, "x", "all", ProofUnknown},
-		{"an unreadable name in the block", "The following packages have been kept back:\n  k1 Bad/Name\n1 upgraded, 0 newly installed, 0 to remove and 2 not upgraded.\n" + upgrades, "x", "all", ProofUnknown},
-		{"a block although zero not upgraded", "The following packages have been kept back:\n  k1\n1 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n" + upgrades, "x", "all", ProofUnknown},
-		{"two summary lines", "1 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n1 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n" + upgrades, "x", "all", ProofUnknown},
-		{"a name twice in the block", "The following packages have been kept back:\n  k1 k1\n1 upgraded, 0 newly installed, 0 to remove and 2 not upgraded.\n" + upgrades, "x", "all", ProofUnknown},
-		{"two blocks", "The following packages have been kept back:\n  k1\nThe following packages have been kept back:\n  k2\n1 upgraded, 0 newly installed, 0 to remove and 2 not upgraded.\n" + upgrades, "x", "all", ProofUnknown},
+		{"zero not upgraded", "1 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n" + upgrades, "x", "all", proofCurrent},
+		{"count equals block, not in block", "The following packages have been kept back:\n  k1 k2\n1 upgraded, 0 newly installed, 0 to remove and 2 not upgraded.\n" + upgrades, "x", "all", proofCurrent},
+		{"count equals block, in block", "The following packages have been kept back:\n  k1 k2\n1 upgraded, 0 newly installed, 0 to remove and 2 not upgraded.\n" + upgrades, "k2", "all", proofKeptBack},
+		{"foreign architecture in block", "The following packages have been kept back:\n  k1:i386\n1 upgraded, 0 newly installed, 0 to remove and 1 not upgraded.\n" + upgrades, "k1", "i386", proofKeptBack},
+		{"native name does not match the foreign token", "The following packages have been kept back:\n  k1:i386\n1 upgraded, 0 newly installed, 0 to remove and 1 not upgraded.\n" + upgrades, "k1", "amd64", proofCurrent},
+		{"no summary line", upgrades, "x", "all", proofUnknown},
+		{"another wording", "Summary:\n  Upgrading: 1, Installing: 0, Removing: 0, Not Upgrading: 0\n" + upgrades, "x", "all", proofUnknown},
+		{"numbers do not match", "The following packages have been kept back:\n  k1\n1 upgraded, 0 newly installed, 0 to remove and 2 not upgraded.\n" + upgrades, "x", "all", proofUnknown},
+		{"not upgraded but no block", "1 upgraded, 0 newly installed, 0 to remove and 2 not upgraded.\n" + upgrades, "x", "all", proofUnknown},
+		{"an unreadable name in the block", "The following packages have been kept back:\n  k1 Bad/Name\n1 upgraded, 0 newly installed, 0 to remove and 2 not upgraded.\n" + upgrades, "x", "all", proofUnknown},
+		{"a block although zero not upgraded", "The following packages have been kept back:\n  k1\n1 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n" + upgrades, "x", "all", proofUnknown},
+		{"two summary lines", "1 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n1 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n" + upgrades, "x", "all", proofUnknown},
+		{"a name twice in the block", "The following packages have been kept back:\n  k1 k1\n1 upgraded, 0 newly installed, 0 to remove and 2 not upgraded.\n" + upgrades, "x", "all", proofUnknown},
+		{"two blocks", "The following packages have been kept back:\n  k1\nThe following packages have been kept back:\n  k2\n1 upgraded, 0 newly installed, 0 to remove and 2 not upgraded.\n" + upgrades, "x", "all", proofUnknown},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			plan, err := ParseFullPlan(PlanOutput{Stdout: tc.stdout})
+			plan, err := parseFullPlan(PlanOutput{Stdout: tc.stdout})
 			if err != nil {
 				t.Fatalf("parse: %v", err)
 			}
@@ -220,7 +220,7 @@ func TestSimulation_PD_AC075_ProofTable(t *testing.T) {
 
 func TestSimulation_PD_AC050_ColourAndBannerLinesAreIgnored(t *testing.T) {
 	out := "Installing:\n  foo\n\nInstalling dependencies:\n  bar\n\nRemoving:\n  baz\nSummary:\n  Upgrading: 1\nInst foo [1] (2 Debian:stable [all])\n"
-	plan, err := ParseFullPlan(PlanOutput{Stdout: out})
+	plan, err := parseFullPlan(PlanOutput{Stdout: out})
 	if err != nil {
 		t.Fatalf("[AC-050] apt 3's other output style must not be read as plan lines: %v", err)
 	}
@@ -276,7 +276,7 @@ func TestSimulation_PD_AC050_RefusedLineForms(t *testing.T) {
 	}
 	for _, line := range bad {
 		out := PlanOutput{Stdout: line + "\n"}
-		if _, err := ParseFullPlan(out); err == nil {
+		if _, err := parseFullPlan(out); err == nil {
 			t.Errorf("[AC-050] the line %q must refuse the plan", line)
 		} else {
 			wantRefusal(t, err, PlanRefusePlanUnverified)
@@ -307,7 +307,7 @@ func TestSimulation_PD_AC050_StructuralRefusals(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := ParseFullPlan(tc.out)
+			_, err := parseFullPlan(tc.out)
 			if tc.code == "" {
 				if err != nil {
 					t.Fatalf("[AC-050] unexpected refusal: %v", err)
@@ -324,7 +324,7 @@ func TestSimulation_PD_AC050_TooManyLinesRefuse(t *testing.T) {
 	for i := 0; i <= MaxPlanChanges; i++ {
 		fmt.Fprintf(&b, "Inst p%d [1] (2 D [all])\n", i)
 	}
-	if _, err := ParseFullPlan(PlanOutput{Stdout: b.String()}); err == nil {
+	if _, err := parseFullPlan(PlanOutput{Stdout: b.String()}); err == nil {
 		t.Fatalf("[AC-050] %d plan lines must be refused", MaxPlanChanges+1)
 	}
 }
@@ -332,17 +332,17 @@ func TestSimulation_PD_AC050_TooManyLinesRefuse(t *testing.T) {
 func TestSimulation_PD_C24_RecordedUnmetDependency(t *testing.T) {
 	for _, rel := range plainReleases {
 		for _, name := range []string{"F_unmet", "F_unmet_ov30"} {
-			_, err := ParseFullPlan(recorded(t, rel, name))
+			_, err := parseFullPlan(recorded(t, rel, name))
 			wantRefusal(t, err, PlanRefuseStateBroken)
 		}
-		_, err := ParseFullPlan(recorded(t, rel, "F_half"))
+		_, err := parseFullPlan(recorded(t, rel, "F_half"))
 		wantRefusal(t, err, PlanRefuseStateBroken)
 	}
 }
 
 func TestSimulation_PD_AC050_UnknownNameOfProofIsR16(t *testing.T) {
 	for _, rel := range plainReleases {
-		_, err := ParseProofPlan(recorded(t, rel, "P_unknown"))
+		_, err := parseProofPlan(recorded(t, rel, "P_unknown"))
 		wantRefusal(t, err, PlanRefusePlanUnverified)
 	}
 }
@@ -362,7 +362,7 @@ func TestResolve_PD_AC050_DoubtRefuses(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			plan, err := ParseFullPlan(PlanOutput{Stdout: tc.out})
+			plan, err := parseFullPlan(PlanOutput{Stdout: tc.out})
 			if err != nil {
 				t.Fatalf("parse: %v", err)
 			}
@@ -374,7 +374,7 @@ func TestResolve_PD_AC050_DoubtRefuses(t *testing.T) {
 
 func TestResolve_PD_AC029_ArchitectureChangeToAllIsAnUpgrade(t *testing.T) {
 	state := stateFrom(t, "amd64", "amd64only\tamd64\t1\tinstall\tinstalled\nwasall\tall\t1\tinstall\tinstalled\n")
-	plan, err := ParseFullPlan(PlanOutput{Stdout: "Inst amd64only [1] (2 D [all])\nInst wasall [1] (2 D [amd64])\n"})
+	plan, err := parseFullPlan(PlanOutput{Stdout: "Inst amd64only [1] (2 D [all])\nInst wasall [1] (2 D [amd64])\n"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -389,7 +389,7 @@ func TestResolve_PD_AC029_ArchitectureChangeToAllIsAnUpgrade(t *testing.T) {
 
 func TestResolve_PD_AC050_VersionOrderUsesInjectedComparison(t *testing.T) {
 	state := stateFrom(t, "amd64", "libc6\tamd64\t2.36-9+rpt2+deb12u14\tinstall\tinstalled\n")
-	plan, _ := ParseFullPlan(PlanOutput{Stdout: "Inst libc6 [2.36-9+rpt2+deb12u14] (2.36-9+deb12u15 D [amd64])\n"})
+	plan, _ := parseFullPlan(PlanOutput{Stdout: "Inst libc6 [2.36-9+rpt2+deb12u14] (2.36-9+deb12u15 D [amd64])\n"})
 	changes, err := plan.Resolve(state, testCompare)
 	if err != nil {
 		t.Fatal(err)
@@ -411,7 +411,7 @@ func FuzzSimulationLine_PD_AC050(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, line string) {
 		out := PlanOutput{Stdout: line + "\n"}
-		plan, err := ParseFullPlan(out)
+		plan, err := parseFullPlan(out)
 		if err != nil {
 			if _, ok := err.(*Refusal); !ok {
 				t.Fatalf("[AC-050] an error that is not a refusal: %v", err)
@@ -437,14 +437,14 @@ func FuzzSimulationOutput_PD_AC050(f *testing.F) {
 	f.Add("\n\n  \n1 not fully installed or removed.\n")
 	f.Add("Inst pa [1] (2 D [all])\r\nConf pa (2 D [all])\r\n")
 	f.Fuzz(func(t *testing.T, text string) {
-		plan, err := ParseFullPlan(PlanOutput{Stdout: text})
+		plan, err := parseFullPlan(PlanOutput{Stdout: text})
 		if err != nil {
 			return
 		}
 		// A parsed plan must answer every proof query without panicking, and an
 		// answer of "current" needs a summary that says so.
 		for _, pkg := range []string{"a", "b", "zzz"} {
-			if plan.Proof(pkg, "amd64", "amd64") == ProofCurrent && plan.summary == nil {
+			if plan.Proof(pkg, "amd64", "amd64") == proofCurrent && plan.summary == nil {
 				t.Fatalf("[AC-075] proof of current without a summary line")
 			}
 		}
@@ -455,8 +455,8 @@ func TestTarget_PD_AC045_ProofMustEqualTarget(t *testing.T) {
 	for _, rel := range plainReleases {
 		state := recordedState(t, rel, "dpkgquery.stdout")
 		_, f := resolvedF(t, rel, "F_clean", state)
-		pick := func(tokens ...string) *Target {
-			tg := &Target{}
+		pick := func(tokens ...string) *planTarget {
+			tg := &planTarget{}
 			for _, c := range f {
 				if hasString(tokens, c.Token) {
 					tg.Changes = append(tg.Changes, c)
@@ -465,7 +465,7 @@ func TestTarget_PD_AC045_ProofMustEqualTarget(t *testing.T) {
 			return tg
 		}
 		resolveP := func(name string) []PlanChange {
-			p, err := ParseProofPlan(recorded(t, rel, name))
+			p, err := parseProofPlan(recorded(t, rel, name))
 			if err != nil {
 				t.Fatalf("%s: %v", name, err)
 			}
@@ -476,70 +476,70 @@ func TestTarget_PD_AC045_ProofMustEqualTarget(t *testing.T) {
 			return c
 		}
 		t.Run(rel+"/equal", func(t *testing.T) {
-			if err := CompareProof(pick("sec-a", "plain-b"), resolveP("P_sec_plain")); err != nil {
+			if err := compareProof(pick("sec-a", "plain-b"), resolveP("P_sec_plain")); err != nil {
 				t.Errorf("[AC-045] P equals T but was refused: %v", err)
 			}
 		})
 		t.Run(rel+"/equal with a change of architecture", func(t *testing.T) {
-			if err := CompareProof(pick("arch-chg"), resolveP("P_arch_chg")); err != nil {
+			if err := compareProof(pick("arch-chg"), resolveP("P_arch_chg")); err != nil {
 				t.Errorf("[AC-029] amd64 to all, P equals T, refused: %v", err)
 			}
 		})
 		t.Run(rel+"/needs a new package", func(t *testing.T) {
-			r := wantRefusal(t, CompareProof(pick("dep-user"), resolveP("P_dep_user")), PlanRefuseNeedsOthers)
+			r := wantRefusal(t, compareProof(pick("dep-user"), resolveP("P_dep_user")), PlanRefuseNeedsOthers)
 			if !equalStrings(r.Names, []string{"newdep"}) {
 				t.Errorf("[AC-045] R11 names %v, want [newdep]", r.Names)
 			}
 		})
 		t.Run(rel+"/one instance of a Multi-Arch same pair", func(t *testing.T) {
-			r := wantRefusal(t, CompareProof(pick("ms:i386"), resolveP("P_ms_i386_only")), PlanRefuseNeedsOthers)
+			r := wantRefusal(t, compareProof(pick("ms:i386"), resolveP("P_ms_i386_only")), PlanRefuseNeedsOthers)
 			if !equalStrings(r.Names, []string{"ms"}) {
 				t.Errorf("[AC-046] R11 names %v, want [ms]", r.Names)
 			}
 		})
 		t.Run(rel+"/both instances", func(t *testing.T) {
-			if err := CompareProof(pick("ms", "ms:i386"), resolveP("P_ms_both")); err != nil {
+			if err := compareProof(pick("ms", "ms:i386"), resolveP("P_ms_both")); err != nil {
 				t.Errorf("[AC-046] ticking both must succeed: %v", err)
 			}
 		})
 		t.Run(rel+"/removal", func(t *testing.T) {
-			r := wantRefusal(t, CompareProof(pick("rm-old"), resolveP("P_rm_old")), PlanRefuseRemovalDowngrade)
+			r := wantRefusal(t, compareProof(pick("rm-old"), resolveP("P_rm_old")), PlanRefuseRemovalDowngrade)
 			if !equalStrings(r.Names, []string{"gone-pkg"}) {
 				t.Errorf("[AC-047] R12 names %v, want [gone-pkg]", r.Names)
 			}
 		})
 		t.Run(rel+"/a member of T missing from P", func(t *testing.T) {
-			wantRefusal(t, CompareProof(pick("sec-a", "plain-b", "both-d"), resolveP("P_sec_plain")), PlanRefusePlanUnverified)
+			wantRefusal(t, compareProof(pick("sec-a", "plain-b", "both-d"), resolveP("P_sec_plain")), PlanRefusePlanUnverified)
 		})
 	}
 }
 
 func TestTarget_PD_AC045_ProofWithAnotherVersionIsR16(t *testing.T) {
-	tg := &Target{Changes: []PlanChange{{Kind: ChangeUpgrade, Token: "pa", Name: "pa", Arch: "all", Old: "1", New: "2", NewArch: "all"}}}
+	tg := &planTarget{Changes: []PlanChange{{Kind: ChangeUpgrade, Token: "pa", Name: "pa", Arch: "all", Old: "1", New: "2", NewArch: "all"}}}
 	for name, p := range map[string]PlanChange{
 		"another new version": {Kind: ChangeUpgrade, Token: "pa", Name: "pa", Arch: "all", Old: "1", New: "3", NewArch: "all"},
 		"another old version": {Kind: ChangeUpgrade, Token: "pa", Name: "pa", Arch: "all", Old: "0", New: "2", NewArch: "all"},
 		"another new arch":    {Kind: ChangeUpgrade, Token: "pa", Name: "pa", Arch: "all", Old: "1", New: "2", NewArch: "amd64"},
 	} {
-		err := CompareProof(tg, []PlanChange{p})
+		err := compareProof(tg, []PlanChange{p})
 		if code := RefusalCode(err); code != PlanRefuseNeedsOthers && code != PlanRefusePlanUnverified {
 			t.Errorf("[AC-045] %s: code %q, want a refusal", name, code)
 		}
 	}
-	if err := CompareProof(tg, []PlanChange{{Kind: ChangeUpgrade, Token: "pa:all", Name: "pa", Arch: "all", Old: "1", New: "2", NewArch: "all"}}); err != nil {
+	if err := compareProof(tg, []PlanChange{{Kind: ChangeUpgrade, Token: "pa:all", Name: "pa", Arch: "all", Old: "1", New: "2", NewArch: "all"}}); err != nil {
 		t.Errorf("[AC-045] another spelling of the same token must not matter: %v", err)
 	}
 }
 
 func TestTarget_PD_AC047_SimulatedDowngradeInProofIsR12(t *testing.T) {
-	tg := &Target{Changes: []PlanChange{{Kind: ChangeUpgrade, Token: "pa", Name: "pa", Arch: "all", Old: "1", New: "2", NewArch: "all"}}}
+	tg := &planTarget{Changes: []PlanChange{{Kind: ChangeUpgrade, Token: "pa", Name: "pa", Arch: "all", Old: "1", New: "2", NewArch: "all"}}}
 	p := []PlanChange{tg.Changes[0], {Kind: ChangeDowngrade, Token: "pb", Name: "pb", Arch: "all", Old: "2", New: "1", NewArch: "all"}}
-	wantRefusal(t, CompareProof(tg, p), PlanRefuseRemovalDowngrade)
+	wantRefusal(t, compareProof(tg, p), PlanRefuseRemovalDowngrade)
 }
 
 func TestVerify_PD_AC049_DifferenceMustEqualTarget(t *testing.T) {
 	before := stateFrom(t, "amd64", "pa\tall\t1\tinstall\tinstalled\npb\tamd64\t1\tinstall\tinstalled\npc\tall\t1\thold\tinstalled\n")
-	tg := &Target{Changes: []PlanChange{
+	tg := &planTarget{Changes: []PlanChange{
 		{Kind: ChangeUpgrade, Token: "pa", Name: "pa", Arch: "all", Old: "1", New: "2", NewArch: "all"},
 		{Kind: ChangeUpgrade, Token: "pb", Name: "pb", Arch: "amd64", Old: "1", New: "2", NewArch: "all"},
 	}}
@@ -560,7 +560,7 @@ func TestVerify_PD_AC049_DifferenceMustEqualTarget(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := VerifyInstalled(before, stateFrom(t, "amd64", tc.rows), tg)
+			got := verifyInstalled(before, stateFrom(t, "amd64", tc.rows), tg)
 			if !equalStrings(got, tc.want) {
 				t.Errorf("[AC-049] differences = %v, want %v", got, tc.want)
 			}
@@ -589,34 +589,34 @@ func TestSelection_PD_AC044_EarlyRefusals(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			r := wantRefusal(t, CheckSelectionEarly(state, testClass, tc.names), tc.code)
+			r := wantRefusal(t, checkSelectionEarly(state, testClass, tc.names), tc.code)
 			if tc.list != nil && !equalStrings(r.Names, tc.list) {
 				t.Errorf("[AC-044] names %v, want %v", r.Names, tc.list)
 			}
 		})
 	}
-	if err := CheckSelectionEarly(state, testClass, []string{"sec-a", "plain-b"}); err != nil {
+	if err := checkSelectionEarly(state, testClass, []string{"sec-a", "plain-b"}); err != nil {
 		t.Errorf("[AC-044] a good selection was refused: %v", err)
 	}
 	many := make([]string, MaxSelectedNames+1)
 	for i := range many {
 		many[i] = fmt.Sprintf("p%d", i+10)
 	}
-	wantRefusal(t, CheckSelectionEarly(state, testClass, many), PlanRefuseInvalidSelection)
+	wantRefusal(t, checkSelectionEarly(state, testClass, many), PlanRefuseInvalidSelection)
 }
 
 func TestSelection_PD_AC044_NotUpgradableIsJudgedAgainstF(t *testing.T) {
 	for _, rel := range plainReleases {
 		state := recordedState(t, rel, "dpkgquery.stdout")
 		plan, changes := resolvedF(t, rel, "F_clean", state)
-		in := targetInput(plan, changes, state)
+		in := newTargetInput(plan, changes, state)
 		// zz-user is installed and has no change in F.
-		r := wantRefusal(t, func() error { _, err := SelectedTarget(in, []string{"plain-b", "zz-user"}); return err }(), PlanRefuseNotUpgradable)
+		r := wantRefusal(t, func() error { _, err := selectedTarget(in, []string{"plain-b", "zz-user"}); return err }(), PlanRefuseNotUpgradable)
 		if !equalStrings(r.Names, []string{"zz-user"}) {
 			t.Errorf("[AC-044] R9 names %v, want [zz-user]", r.Names)
 		}
 		// gone-pkg is a removal in F, not an upgrade.
-		wantRefusal(t, func() error { _, err := SelectedTarget(in, []string{"gone-pkg"}); return err }(), PlanRefuseNotUpgradable)
+		wantRefusal(t, func() error { _, err := selectedTarget(in, []string{"gone-pkg"}); return err }(), PlanRefuseNotUpgradable)
 	}
 }
 
@@ -624,7 +624,7 @@ func TestSelection_PD_AC036_NameCoversEveryInstance(t *testing.T) {
 	for _, rel := range plainReleases {
 		state := recordedState(t, rel, "dpkgquery.stdout")
 		plan, changes := resolvedF(t, rel, "F_clean", state)
-		tg, err := SelectedTarget(targetInput(plan, changes, state), []string{"ms"})
+		tg, err := selectedTarget(newTargetInput(plan, changes, state), []string{"ms"})
 		if err != nil {
 			t.Fatalf("[AC-036] %v", err)
 		}
@@ -636,10 +636,10 @@ func TestSelection_PD_AC036_NameCoversEveryInstance(t *testing.T) {
 
 func TestSelection_PD_AC042_UnknownNameNeverBecomesAToken(t *testing.T) {
 	state := stateFrom(t, "amd64", nativeRows)
-	plan, _ := ParseFullPlan(PlanOutput{Stdout: "Inst sec-a [1] (2 D [all])\nConf sec-a (2 D [all])\n"})
+	plan, _ := parseFullPlan(PlanOutput{Stdout: "Inst sec-a [1] (2 D [all])\nConf sec-a (2 D [all])\n"})
 	changes, _ := plan.Resolve(state, testCompare)
 	for _, name := range []string{"foo+", "foo-", "python3.13", "sec-a-", "sec-a+"} {
-		_, err := SelectedTarget(targetInput(plan, changes, state), []string{name})
+		_, err := selectedTarget(newTargetInput(plan, changes, state), []string{name})
 		wantRefusal(t, err, PlanRefuseNotUpgradable)
 	}
 }

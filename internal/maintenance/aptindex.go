@@ -44,23 +44,23 @@ const (
 	KeyTextForeign  = "signing key not named or not the distribution's"
 )
 
-// ErrIndexTooLarge is returned by the index reader at the byte limit.
-var ErrIndexTooLarge = errors.New("the package lists are larger than the read limit")
+// errIndexTooLarge is returned by the index reader at the byte limit.
+var errIndexTooLarge = errors.New("the package lists are larger than the read limit")
 
 func r13(format string, args ...any) *Refusal {
 	return refuse(PlanRefuseSecurityUnknown, format, args...)
 }
 
-// OSRelease is what the archive table needs from /etc/os-release.
-type OSRelease struct {
+// osRelease is what the archive table needs from /etc/os-release.
+type osRelease struct {
 	ID, Codename string
 }
 
-// ParseOSRelease reads ID and VERSION_CODENAME. Values may be quoted; anything
+// parseOSRelease reads ID and VERSION_CODENAME. Values may be quoted; anything
 // that is not a plain lower-case token is refused, because the codename is
 // compared against the archive.
-func ParseOSRelease(data string) (OSRelease, error) {
-	var o OSRelease
+func parseOSRelease(data string) (osRelease, error) {
+	var o osRelease
 	if len(data) > MaxOSReleaseBytes {
 		return o, r13("os-release is larger than %d bytes", MaxOSReleaseBytes)
 	}
@@ -75,7 +75,7 @@ func ParseOSRelease(data string) (OSRelease, error) {
 			value = value[1 : len(value)-1]
 		}
 		if !plainWord(value) {
-			return OSRelease{}, r13("os-release has an unreadable %s", key)
+			return osRelease{}, r13("os-release has an unreadable %s", key)
 		}
 		if key == "ID" {
 			o.ID = value
@@ -99,27 +99,27 @@ func plainWord(s string) bool {
 	return true
 }
 
-// ArchiveRow is a row of the closed table of OQ-01.
-type ArchiveRow struct {
+// archiveRow is a row of the closed table of OQ-01.
+type archiveRow struct {
 	Name            string
 	Origin, Label   string
 	Codename, Suite string
 	keyringOK       func(string) bool
 }
 
-// ArchiveRowFor returns the security archive of a recognised system. Every other
+// archiveRowFor returns the security archive of a recognised system. Every other
 // system, Raspbian and Ubuntu ESM included, has none (R13).
-func ArchiveRowFor(o OSRelease) (ArchiveRow, bool) {
+func archiveRowFor(o osRelease) (archiveRow, bool) {
 	if o.Codename == "" {
-		return ArchiveRow{}, false
+		return archiveRow{}, false
 	}
 	switch o.ID {
 	case "debian":
-		return ArchiveRow{Name: "debian", Origin: "Debian", Label: "Debian-Security", Codename: o.Codename + "-security", keyringOK: debianKeyring}, true
+		return archiveRow{Name: "debian", Origin: "Debian", Label: "Debian-Security", Codename: o.Codename + "-security", keyringOK: debianKeyring}, true
 	case "ubuntu":
-		return ArchiveRow{Name: "ubuntu", Origin: "Ubuntu", Label: "Ubuntu", Suite: o.Codename + "-security", keyringOK: ubuntuKeyring}, true
+		return archiveRow{Name: "ubuntu", Origin: "Ubuntu", Label: "Ubuntu", Suite: o.Codename + "-security", keyringOK: ubuntuKeyring}, true
 	}
-	return ArchiveRow{}, false
+	return archiveRow{}, false
 }
 
 func debianKeyring(v string) bool {
@@ -143,17 +143,17 @@ func debianKeyring(v string) bool {
 
 func ubuntuKeyring(v string) bool { return v == "/usr/share/keyrings/ubuntu-archive-keyring.gpg" }
 
-// IndexTarget is one stanza of `apt-get indextargets 'Created-By: Packages'`.
-type IndexTarget struct {
+// indexTarget is one stanza of `apt-get indextargets 'Created-By: Packages'`.
+type indexTarget struct {
 	Origin, Label, Suite, Codename string
 	Site, Filename, CreatedBy      string
 	SignedBy                       string
 	HasSignedBy                    bool
 }
 
-// ValidListFile accepts a file directly inside /var/lib/apt/lists/ and nothing
+// validListFile accepts a file directly inside /var/lib/apt/lists/ and nothing
 // else, so `apt-helper cat-file` is never pointed outside it.
-func ValidListFile(path string) bool {
+func validListFile(path string) bool {
 	rest, ok := strings.CutPrefix(path, listsDir+"/")
 	if !ok || rest == "" || len(rest) > 255 {
 		return false
@@ -172,14 +172,14 @@ func ValidListFile(path string) bool {
 	return !strings.HasPrefix(rest, ".")
 }
 
-// ParseIndexTargets parses the stanzas of `apt-get indextargets`. A stanza with
+// parseIndexTargets parses the stanzas of `apt-get indextargets`. A stanza with
 // a repeated key, an unreadable line or no Filename refuses the whole output.
-func ParseIndexTargets(out PlanOutput) ([]IndexTarget, error) {
+func parseIndexTargets(out PlanOutput) ([]indexTarget, error) {
 	if !out.Succeeded() || len(out.Stdout) > MaxIndexTargetsBytes {
 		return nil, r13("the index targets could not be read")
 	}
-	var targets []IndexTarget
-	var cur IndexTarget
+	var targets []indexTarget
+	var cur indexTarget
 	seen := map[string]bool{}
 	started := false
 	flush := func() error {
@@ -195,7 +195,7 @@ func ParseIndexTargets(out PlanOutput) ([]IndexTarget, error) {
 			return r13("more than %d index targets", MaxIndexTargets)
 		}
 		targets = append(targets, cur)
-		cur = IndexTarget{}
+		cur = indexTarget{}
 		return nil
 	}
 	for text := out.Stdout; text != ""; {
@@ -247,18 +247,18 @@ func ParseIndexTargets(out PlanOutput) ([]IndexTarget, error) {
 
 // matches compares every field the row names. A field the row leaves empty is
 // not compared: Debian names the archive by Codename, Ubuntu by Suite.
-func (r ArchiveRow) matches(t IndexTarget) bool {
+func (r archiveRow) matches(t indexTarget) bool {
 	return t.CreatedBy == "Packages" && t.Origin == r.Origin && t.Label == r.Label &&
 		(r.Codename == "" || t.Codename == r.Codename) && (r.Suite == "" || t.Suite == r.Suite)
 }
 
-// IndexSelection is the outcome of the key rule.
-type IndexSelection struct {
+// indexSelection is the outcome of the key rule.
+type indexSelection struct {
 	// Counted are the indexes whose packages count as security updates.
-	Counted []IndexTarget
+	Counted []indexTarget
 	// Dropped matched the archive but are not counted. They are still read, only
 	// to count what they would have offered.
-	Dropped []IndexTarget
+	Dropped []indexTarget
 	// AnyKeyReported is true when any stanza of the host names a key, a stanza that
 	// is not an archive match included. apt 2.x never does (S-T3).
 	AnyKeyReported bool
@@ -266,7 +266,7 @@ type IndexSelection struct {
 	CountedWithoutKey bool
 }
 
-// SelectSecurityIndexes applies the archive row and the key rule (AD-003):
+// selectSecurityIndexes applies the archive row and the key rule (AD-003):
 //
 //	Signed-By names exactly one of the distribution's own keyrings: proven, counts.
 //	Signed-By names anything else: dropped.
@@ -276,15 +276,15 @@ type IndexSelection struct {
 // host whose main archive names its key, and whose security entry does not, is
 // a correct host (M8) and must not be refused. No match, a file outside the lists
 // directory or an unreadable file name is R13.
-func SelectSecurityIndexes(row ArchiveRow, targets []IndexTarget) (IndexSelection, error) {
-	var sel IndexSelection
-	var matching []IndexTarget
+func selectSecurityIndexes(row archiveRow, targets []indexTarget) (indexSelection, error) {
+	var sel indexSelection
+	var matching []indexTarget
 	for _, t := range targets {
 		if t.HasSignedBy {
 			sel.AnyKeyReported = true
 		}
 		if row.matches(t) {
-			if !ValidListFile(t.Filename) {
+			if !validListFile(t.Filename) {
 				return sel, r13("an index file lies outside %s", listsDir)
 			}
 			matching = append(matching, t)
@@ -317,7 +317,7 @@ func SelectSecurityIndexes(row ArchiveRow, targets []IndexTarget) (IndexSelectio
 
 // KeySentence says why a counted index has no named key, or "" if every counted
 // index has one. aptVersion is the installed version of apt.
-func (s IndexSelection) KeySentence(aptVersion string, cmp func(a, b string) int) string {
+func (s indexSelection) KeySentence(aptVersion string, cmp func(a, b string) int) string {
 	if !s.CountedWithoutKey {
 		return ""
 	}
@@ -327,9 +327,9 @@ func (s IndexSelection) KeySentence(aptVersion string, cmp func(a, b string) int
 	return KeyTextNotNamed
 }
 
-// SourceLabel names the site of an index for a result text. The site is text
+// sourceLabel names the site of an index for a result text. The site is text
 // from the host's configuration: it is displayed and never used for a decision.
-func SourceLabel(site string) string {
+func sourceLabel(site string) string {
 	const another = "another source"
 	if rest, ok := strings.CutPrefix(site, "mirror+file:"); ok {
 		if rest == "" || !printableASCII(rest) || len(rest) > MaxSourceLabelBytes-len("mirror list ") {
@@ -386,13 +386,13 @@ func printableASCII(s string) bool {
 	return true
 }
 
-// FormatSources names the distinct sources of some indexes: at most five, then
+// formatSources names the distinct sources of some indexes: at most five, then
 // "and N more".
-func FormatSources(targets []IndexTarget) string {
+func formatSources(targets []indexTarget) string {
 	var labels []string
 	seen := map[string]bool{}
 	for _, t := range targets {
-		l := SourceLabel(t.Site)
+		l := sourceLabel(t.Site)
 		if !seen[l] {
 			seen[l] = true
 			labels = append(labels, l)
@@ -405,18 +405,18 @@ func FormatSources(targets []IndexTarget) string {
 	return strings.Join(labels, ", ")
 }
 
-// IndexOffers holds, for installed package names only, the versions that a set
+// indexOffers holds, for installed package names only, the versions that a set
 // of indexes offers.
-type IndexOffers struct {
+type indexOffers struct {
 	byName map[string][]indexOffer
 }
 
 type indexOffer struct{ arch, version string }
 
-// NewIndexOffers returns an empty set.
-func NewIndexOffers() *IndexOffers { return &IndexOffers{byName: map[string][]indexOffer{}} }
+// newIndexOffers returns an empty set.
+func newIndexOffers() *indexOffers { return &indexOffers{byName: map[string][]indexOffer{}} }
 
-func (o *IndexOffers) add(name, arch, version string) error {
+func (o *indexOffers) add(name, arch, version string) error {
 	list := o.byName[name]
 	for _, e := range list {
 		if e.arch == arch && e.version == version {
@@ -432,7 +432,7 @@ func (o *IndexOffers) add(name, arch, version string) error {
 
 // Has reports whether the index offers exactly this name, architecture and
 // version.
-func (o *IndexOffers) Has(name, arch, version string) bool {
+func (o *indexOffers) Has(name, arch, version string) bool {
 	for _, e := range o.byName[name] {
 		if e.arch == arch && e.version == version {
 			return true
@@ -444,7 +444,7 @@ func (o *IndexOffers) Has(name, arch, version string) bool {
 // OffersHigher reports whether the index offers a higher version than installed
 // for an installed instance of architecture arch. A build of the same
 // architecture or an "all" build counts, and for an "all" instance any build.
-func (o *IndexOffers) OffersHigher(name, arch, installed string, cmp func(a, b string) int) bool {
+func (o *indexOffers) OffersHigher(name, arch, installed string, cmp func(a, b string) int) bool {
 	for _, e := range o.byName[name] {
 		if (e.arch == arch || e.arch == "all" || arch == "all") && cmp(e.version, installed) > 0 {
 			return true
@@ -453,13 +453,13 @@ func (o *IndexOffers) OffersHigher(name, arch, installed string, cmp func(a, b s
 	return false
 }
 
-// IndexReader reads the output of `apt-helper cat-file LIST` while it is
+// indexReader reads the output of `apt-helper cat-file LIST` while it is
 // written, so a list of many megabytes is never held in memory. Only the fields
 // Package, Version and Architecture are looked at, and only for installed
 // package names. It is an io.Writer: a write error ends the command (SIGPIPE).
-type IndexReader struct {
+type indexReader struct {
 	wanted  map[string]bool
-	offers  *IndexOffers
+	offers  *indexOffers
 	limit   int64
 	total   int64
 	line    []byte
@@ -473,23 +473,23 @@ type IndexReader struct {
 	err     error
 }
 
-// NewIndexReader returns a reader that collects the offers of the packages in
+// newIndexReader returns a reader that collects the offers of the packages in
 // wanted into offers. limit is the most bytes it accepts; 0 means MaxIndexBytes.
-func NewIndexReader(wanted map[string]bool, offers *IndexOffers, limit int64) *IndexReader {
+func newIndexReader(wanted map[string]bool, offers *indexOffers, limit int64) *indexReader {
 	if limit <= 0 {
 		limit = MaxIndexBytes
 	}
-	return &IndexReader{wanted: wanted, offers: offers, limit: limit}
+	return &indexReader{wanted: wanted, offers: offers, limit: limit}
 }
 
 // Write implements io.Writer.
-func (r *IndexReader) Write(p []byte) (int, error) {
+func (r *indexReader) Write(p []byte) (int, error) {
 	if r.err != nil {
 		return 0, r.err
 	}
 	r.total += int64(len(p))
 	if r.total > r.limit {
-		r.err = ErrIndexTooLarge
+		r.err = errIndexTooLarge
 		return 0, r.err
 	}
 	n := len(p)
@@ -509,7 +509,7 @@ func (r *IndexReader) Write(p []byte) (int, error) {
 	return n, nil
 }
 
-func (r *IndexReader) appendLine(b []byte) {
+func (r *indexReader) appendLine(b []byte) {
 	if room := maxIndexLine - len(r.line); len(b) > room {
 		b = b[:max(room, 0)]
 		r.overrun = true
@@ -523,7 +523,7 @@ var (
 	keyArch    = []byte("Architecture:")
 )
 
-func (r *IndexReader) endLine() error {
+func (r *indexReader) endLine() error {
 	line, overrun := r.line, r.overrun
 	r.line, r.overrun = r.line[:0], false
 	if len(line) == 0 && !overrun {
@@ -568,7 +568,7 @@ func (r *IndexReader) endLine() error {
 	return nil
 }
 
-func (r *IndexReader) endStanza() error {
+func (r *indexReader) endStanza() error {
 	s := r.stanza
 	r.stanza.pkg, r.stanza.version, r.stanza.arch = "", "", ""
 	r.stanza.fields, r.stanza.have = 0, [3]bool{}
@@ -590,7 +590,7 @@ func (r *IndexReader) endStanza() error {
 
 // Finish ends the last line and stanza and returns the first fault. A list
 // without any package stanza is a fault: it proves nothing.
-func (r *IndexReader) Finish() error {
+func (r *indexReader) Finish() error {
 	if r.err != nil {
 		return r.err
 	}
@@ -612,7 +612,7 @@ func (r *IndexReader) Finish() error {
 }
 
 // Stanzas is the number of package stanzas seen.
-func (r *IndexReader) Stanzas() int { return r.stanzas }
+func (r *indexReader) Stanzas() int { return r.stanzas }
 
 // LeftOut names an installed package for which an index offers a higher version
 // and that the action did not install.
@@ -645,12 +645,12 @@ func (s LeftOutSummary) Count() int { return len(s.Items) }
 // updates are available": nothing was left out and no list was dropped (SEC-017).
 func (s LeftOutSummary) NoneAvailableProven() bool { return len(s.Items) == 0 && !s.ListsDropped }
 
-// ComputeLeftOut counts every installed package for which a counted or a dropped
+// computeLeftOut counts every installed package for which a counted or a dropped
 // index offers a higher version than the installed one and which is not in T.
 // why holds the reason a package was taken out of T, from the held, kernel/GPU
 // and family rules; anything else counted is "other", and a package that only a
 // dropped index offers is "uncounted_list".
-func ComputeLeftOut(state *DpkgState, counted, dropped *IndexOffers, droppedAny bool, inT map[string]bool, why map[string]LeftOut, cmp func(a, b string) int) LeftOutSummary {
+func computeLeftOut(state *dpkgState, counted, dropped *indexOffers, droppedAny bool, inT map[string]bool, why map[string]LeftOut, cmp func(a, b string) int) LeftOutSummary {
 	sum := LeftOutSummary{ListsDropped: droppedAny}
 	seen := map[string]bool{}
 	for _, p := range state.Installed() {

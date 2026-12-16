@@ -2,5 +2,5 @@
 
 package maintenance
 
-// ReadDpkgJournal is only implemented on Linux.
-func ReadDpkgJournal() (bool, error) { return false, ErrUnsupported }
+// readDpkgJournal is only implemented on Linux.
+func readDpkgJournal() (bool, error) { return false, ErrUnsupported }

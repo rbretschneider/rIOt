@@ -23,7 +23,7 @@ func TestLock_PD_AC061_QA_OddLockFilesAndDirectoriesAreR16(t *testing.T) {
 		if err := syscall.Mkfifo(filepath.Join(root, aptLockRel[0]), 0640); err != nil {
 			t.Fatal(err)
 		}
-		_, err := AcquireAptLocks(context.Background(), testLockConfig(root, newClock()))
+		_, err := acquireAptLocks(context.Background(), testLockConfig(root, newClock()))
 		wantRefusal(t, err, PlanRefusePlanUnverified)
 	})
 	t.Run("lock file is a directory", func(t *testing.T) {
@@ -31,7 +31,7 @@ func TestLock_PD_AC061_QA_OddLockFilesAndDirectoriesAreR16(t *testing.T) {
 		if err := os.Mkdir(filepath.Join(root, aptLockRel[1]), 0755); err != nil {
 			t.Fatal(err)
 		}
-		_, err := AcquireAptLocks(context.Background(), testLockConfig(root, newClock()))
+		_, err := acquireAptLocks(context.Background(), testLockConfig(root, newClock()))
 		wantRefusal(t, err, PlanRefusePlanUnverified)
 	})
 	t.Run("lists directory is a link", func(t *testing.T) {
@@ -47,7 +47,7 @@ func TestLock_PD_AC061_QA_OddLockFilesAndDirectoriesAreR16(t *testing.T) {
 		if err := os.Symlink(target, lists); err != nil {
 			t.Fatal(err)
 		}
-		_, err := AcquireAptLocks(context.Background(), testLockConfig(root, newClock()))
+		_, err := acquireAptLocks(context.Background(), testLockConfig(root, newClock()))
 		wantRefusal(t, err, PlanRefusePlanUnverified)
 		if _, serr := os.Stat(filepath.Join(target, "lock")); serr == nil {
 			t.Errorf("[AC-061] a lock file was created through the link")
@@ -66,7 +66,7 @@ func TestLock_PD_AC061_QA_OddLockFilesAndDirectoriesAreR16(t *testing.T) {
 		if err := os.Symlink(target, dpkg); err != nil {
 			t.Fatal(err)
 		}
-		_, err := AcquireAptLocks(context.Background(), testLockConfig(root, newClock()))
+		_, err := acquireAptLocks(context.Background(), testLockConfig(root, newClock()))
 		wantRefusal(t, err, PlanRefusePlanUnverified)
 		if _, serr := os.Stat(filepath.Join(target, "lock-frontend")); serr == nil {
 			t.Errorf("[AC-061] a lock file was created through the link")
@@ -78,13 +78,13 @@ func TestLock_PD_AC061_QA_OddLockFilesAndDirectoriesAreR16(t *testing.T) {
 		if err := os.Mkdir(filepath.Join(root, aptLockRel[1]), 0755); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := AcquireAptLocks(context.Background(), testLockConfig(root, newClock())); err == nil {
+		if _, err := acquireAptLocks(context.Background(), testLockConfig(root, newClock())); err == nil {
 			t.Fatal("[AC-061] expected a refusal")
 		}
 		if err := os.Remove(filepath.Join(root, aptLockRel[1])); err != nil {
 			t.Fatal(err)
 		}
-		set, err := AcquireAptLocks(context.Background(), testLockConfig(root, newClock()))
+		set, err := acquireAptLocks(context.Background(), testLockConfig(root, newClock()))
 		if err != nil {
 			t.Fatalf("[AC-061] the first lock stayed held after the refusal: %v", err)
 		}
@@ -135,12 +135,12 @@ func TestLock_PD_AC061_QA_FullDiskIsR16AndHoldsNothing(t *testing.T) {
 		if n >= 10000 {
 			t.Fatalf("the file system at %s is not small enough to fill", base)
 		}
-		_, err = AcquireAptLocks(context.Background(), testLockConfig(root, newClock()))
+		_, err = acquireAptLocks(context.Background(), testLockConfig(root, newClock()))
 		wantRefusal(t, err, PlanRefusePlanUnverified)
 		if err = os.RemoveAll(filler); err != nil {
 			t.Fatal(err)
 		}
-		set, err := AcquireAptLocks(context.Background(), testLockConfig(root, newClock()))
+		set, err := acquireAptLocks(context.Background(), testLockConfig(root, newClock()))
 		if err != nil {
 			t.Fatalf("[AC-061] cache dirs %v: the locks were not free after the full disk ended: %v", withCacheDirs, err)
 		}
@@ -152,7 +152,7 @@ func TestLock_PD_AC061_QA_FullDiskIsR16AndHoldsNothing(t *testing.T) {
 }
 
 // Known defect S8-04 (medium), at the reader: a command that fails or times out
-// after it wrote one stanza leaves RunPlanCommand with err == nil and the sink's
+// after it wrote one stanza leaves runPlanCommand with err == nil and the sink's
 // Finish with nil, so nothing tells the caller that the list is partial. The test
 // asserts today's behaviour; when S8-04 is fixed it must be turned round.
 // Covers AC-033
@@ -162,9 +162,9 @@ func TestReader_PD_AC033_QA_KnownDefectS8_04_FailedCommandStillFinishesTheList(t
 		"exit 100":    "printf 'Package: other\\nVersion: 1\\nArchitecture: all\\n\\n'; exit 100",
 		"cut, exit 0": "printf 'Package: other\\nVersion: 1\\nArchitecture: all\\n\\n'; exit 0",
 	} {
-		reader := NewIndexReader(map[string]bool{"sec-a": true}, NewIndexOffers(), 0)
-		out, err := RunPlanCommand(context.Background(), allow, PlanCommandSpec{
-			Command: PlanCommand{Path: "/bin/sh", Args: []string{"-c", script}},
+		reader := newIndexReader(map[string]bool{"sec-a": true}, newIndexOffers(), 0)
+		out, err := runPlanCommand(context.Background(), allow, planCommandSpec{
+			Command: planCommand{Path: "/bin/sh", Args: []string{"-c", script}},
 			Limits:  CommandLimits{Timeout: 10e9, Grace: 2e9},
 			Sink:    reader,
 		})

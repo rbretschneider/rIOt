@@ -237,16 +237,16 @@ type simLine struct {
 	newArch   string
 }
 
-// SimSummary is apt's classic summary line.
-type SimSummary struct {
+// simSummary is apt's classic summary line.
+type simSummary struct {
 	Upgraded, NewlyInstalled, ToRemove, NotUpgraded int
 }
 
-// SimPlan is a parsed `apt-get -s` output. It carries only text that passed the
+// simPlan is a parsed `apt-get -s` output. It carries only text that passed the
 // grammar.
-type SimPlan struct {
+type simPlan struct {
 	lines   []simLine
-	summary *SimSummary
+	summary *simSummary
 	// keptBack is the block "The following packages have been kept back:". It is
 	// only usable together with a summary whose "not upgraded" count equals its
 	// length (AD-013).
@@ -255,19 +255,19 @@ type SimPlan struct {
 	keptBackOK   bool
 }
 
-// ParseFullPlan parses the simulation F of `apt-get -s dist-upgrade`. Unmet
+// parseFullPlan parses the simulation F of `apt-get -s dist-upgrade`. Unmet
 // dependencies are R14, every other fault R16.
-func ParseFullPlan(out PlanOutput) (*SimPlan, error) {
+func parseFullPlan(out PlanOutput) (*simPlan, error) {
 	return parseSimulation(out, PlanRefuseStateBroken)
 }
 
-// ParseProofPlan parses the simulation P of the chosen names. There an unmet
+// parseProofPlan parses the simulation P of the chosen names. There an unmet
 // dependency means that the chosen set needs something else (R11).
-func ParseProofPlan(out PlanOutput) (*SimPlan, error) {
+func parseProofPlan(out PlanOutput) (*simPlan, error) {
 	return parseSimulation(out, PlanRefuseNeedsOthers)
 }
 
-func parseSimulation(out PlanOutput, unmetCode string) (*SimPlan, error) {
+func parseSimulation(out PlanOutput, unmetCode string) (*simPlan, error) {
 	if out.Unusable() {
 		return nil, refuse(PlanRefusePlanUnverified, "the simulation was cut, timed out or was interrupted")
 	}
@@ -280,7 +280,7 @@ func parseSimulation(out PlanOutput, unmetCode string) (*SimPlan, error) {
 		}
 		return nil, refuse(PlanRefusePlanUnverified, "the simulation exited with code %d", out.ExitCode)
 	}
-	plan := &SimPlan{}
+	plan := &simPlan{}
 	seen := map[string]bool{}
 	confs := []simLine{}
 	summaries := 0
@@ -402,8 +402,8 @@ func isNotFullyInstalledLine(line string) bool {
 // parseSummaryLine reads "N upgraded, M newly installed, K to remove and J not
 // upgraded." and nothing else (a host setting can change the wording; then the
 // proof is simply not available).
-func parseSummaryLine(line string) (SimSummary, bool) {
-	var s SimSummary
+func parseSummaryLine(line string) (simSummary, bool) {
+	var s simSummary
 	var ok bool
 	var rest string
 	if s.Upgraded, rest, ok = cutNumber(line); !ok || !strings.HasPrefix(rest, " upgraded, ") {
@@ -586,44 +586,44 @@ func clip(s string) string {
 	return strings.ToValidUTF8(s, "?")
 }
 
-// CurrencyProof says whether an installed package that F does not change is at
+// currencyProof says whether an installed package that F does not change is at
 // its newest version (ADD AD-013).
-type CurrencyProof int
+type currencyProof int
 
 const (
-	// ProofUnknown means apt's text did not prove anything. It only ever refuses.
-	ProofUnknown CurrencyProof = iota
-	// ProofCurrent means nothing newer exists for the package.
-	ProofCurrent
-	// ProofKeptBack means apt kept the package back.
-	ProofKeptBack
+	// proofUnknown means apt's text did not prove anything. It only ever refuses.
+	proofUnknown currencyProof = iota
+	// proofCurrent means nothing newer exists for the package.
+	proofCurrent
+	// proofKeptBack means apt kept the package back.
+	proofKeptBack
 )
 
 // Proof returns what the simulation says about an installed instance that it
 // does not change. native is the native architecture. The text is used only to
 // prove that a package is current or kept back, never that something is
-// missing (ADD 12.4 rule 22): a host setting that removes it gives ProofUnknown.
-func (p *SimPlan) Proof(name, arch, native string) CurrencyProof {
+// missing (ADD 12.4 rule 22): a host setting that removes it gives proofUnknown.
+func (p *simPlan) Proof(name, arch, native string) currencyProof {
 	if p == nil || p.summary == nil {
-		return ProofUnknown
+		return proofUnknown
 	}
 	if p.summary.NotUpgraded == 0 {
 		if p.keptBack != nil && len(p.keptBack) != 0 {
-			return ProofUnknown
+			return proofUnknown
 		}
-		return ProofCurrent
+		return proofCurrent
 	}
 	if !p.keptBackOK {
-		return ProofUnknown
+		return proofUnknown
 	}
 	tok := name
 	if arch != native && arch != "all" {
 		tok = name + ":" + arch
 	}
 	if p.keptBack[tok] {
-		return ProofKeptBack
+		return proofKeptBack
 	}
-	return ProofCurrent
+	return proofCurrent
 }
 
 // ChangeKind classifies a resolved plan line.
@@ -659,7 +659,7 @@ type PlanChange struct {
 // architecture is allowed only to or from "all" (T14), and a new package must
 // not already be installed. Anything else is R16. A line that moves to an equal
 // version is R16 as well.
-func (p *SimPlan) Resolve(state *DpkgState, cmp func(a, b string) int) ([]PlanChange, error) {
+func (p *simPlan) Resolve(state *dpkgState, cmp func(a, b string) int) ([]PlanChange, error) {
 	out := make([]PlanChange, 0, len(p.lines))
 	for _, l := range p.lines {
 		if l.remove {
@@ -701,9 +701,9 @@ func (p *SimPlan) Resolve(state *DpkgState, cmp func(a, b string) int) ([]PlanCh
 	return out, nil
 }
 
-// CheckFullPlan refuses a full plan that removes or downgrades anything: Patch
+// checkFullPlan refuses a full plan that removes or downgrades anything: Patch
 // everything would then change nothing at this moment (R12).
-func CheckFullPlan(changes []PlanChange) error {
+func checkFullPlan(changes []PlanChange) error {
 	var names []string
 	for _, c := range changes {
 		if c.Kind == ChangeRemove || c.Kind == ChangeDowngrade {
@@ -716,8 +716,8 @@ func CheckFullPlan(changes []PlanChange) error {
 	return nil
 }
 
-// TokensOf returns the tokens of changes, as apt printed them, in order.
-func TokensOf(changes []PlanChange) []string {
+// tokensOf returns the tokens of changes, as apt printed them, in order.
+func tokensOf(changes []PlanChange) []string {
 	out := make([]string, len(changes))
 	for i, c := range changes {
 		out[i] = c.Token
@@ -725,20 +725,20 @@ func TokensOf(changes []PlanChange) []string {
 	return out
 }
 
-// Target is T: the upgrades of F that an action allows, and what was left out.
-type Target struct {
+// planTarget is T: the upgrades of F that an action allows, and what was left out.
+type planTarget struct {
 	Changes []PlanChange
 	LeftOut LeftOutSummary
 }
 
 // Tokens are the arguments of the install command, in plan order.
-func (t *Target) Tokens() []string { return TokensOf(t.Changes) }
+func (t *planTarget) Tokens() []string { return tokensOf(t.Changes) }
 
 // Empty reports that nothing is to be installed.
-func (t *Target) Empty() bool { return len(t.Changes) == 0 }
+func (t *planTarget) Empty() bool { return len(t.Changes) == 0 }
 
 // Names are the distinct package names of T.
-func (t *Target) Names() map[string]bool {
+func (t *planTarget) Names() map[string]bool {
 	out := map[string]bool{}
 	for _, c := range t.Changes {
 		out[c.Name] = true
@@ -746,13 +746,13 @@ func (t *Target) Names() map[string]bool {
 	return out
 }
 
-// TargetInput is what the rules that build T read. Class is
+// targetInput is what the rules that build T read. Class is
 // collectors.ClassifyPackage and Compare is collectors.CompareDebVersion; both
 // are injected because maintenance must not import collectors.
-type TargetInput struct {
-	State *DpkgState
+type targetInput struct {
+	State *dpkgState
 	// Plan is F, Changes its resolved lines.
-	Plan    *SimPlan
+	Plan    *simPlan
 	Changes []PlanChange
 	Class   func(name string) string
 	Compare func(a, b string) int
@@ -760,23 +760,23 @@ type TargetInput struct {
 	Limit int
 }
 
-func (in TargetInput) limit() int {
+func (in targetInput) limit() int {
 	if in.Limit <= 0 || in.Limit > MaxPlanTokens {
 		return MaxPlanTokens
 	}
 	return in.Limit
 }
 
-func (in TargetInput) familyInput(set *FamilySet, inT map[string]bool) FamilyInput {
-	return FamilyInput{State: in.State, Plan: in.Plan, Changes: in.Changes, InT: inT, Class: in.Class, Set: set}
+func (in targetInput) familyInput(set *familySet, inT map[string]bool) familyEval {
+	return familyEval{State: in.State, Plan: in.Plan, Changes: in.Changes, InT: inT, Class: in.Class, Set: set}
 }
 
-// CheckSelectionEarly makes the refusals that need nothing but the state query
+// checkSelectionEarly makes the refusals that need nothing but the state query
 // (AD-005): the grammar and the count of the names (R8), a name that is not
 // installed (R9), a held or kernel/GPU package (R10) and a package of a kernel
 // family (R17). The first kind that applies refuses, naming every name of that
 // kind. It runs before the refresh and again under the locks.
-func CheckSelectionEarly(state *DpkgState, class func(string) string, names []string) error {
+func checkSelectionEarly(state *dpkgState, class func(string) string, names []string) error {
 	if len(names) == 0 || len(names) > MaxSelectedNames {
 		return refuse(PlanRefuseInvalidSelection, "a selection holds 1 to %d names", MaxSelectedNames)
 	}
@@ -812,11 +812,11 @@ func CheckSelectionEarly(state *DpkgState, class func(string) string, names []st
 	return nil
 }
 
-// SelectedTarget builds T for Patch selected under the locks (AD-002, AD-013):
+// selectedTarget builds T for Patch selected under the locks (AD-002, AD-013):
 // every ticked name covers all its instances in F; a name that is no upgrade in F
 // is R9; and a family of which a part is ticked must be complete, else R17.
-func SelectedTarget(in TargetInput, names []string) (*Target, error) {
-	if err := CheckSelectionEarly(in.State, in.Class, names); err != nil {
+func selectedTarget(in targetInput, names []string) (*planTarget, error) {
+	if err := checkSelectionEarly(in.State, in.Class, names); err != nil {
 		return nil, err
 	}
 	ticked := map[string]bool{}
@@ -841,7 +841,7 @@ func SelectedTarget(in TargetInput, names []string) (*Target, error) {
 		return nil, &Refusal{Code: PlanRefuseNotUpgradable, Names: sortedUnique(notUpgradable), Detail: "not upgradable right now",
 			Groups: []RefusalGroup{{GroupNotUpgrade, sortedUnique(notUpgradable)}}}
 	}
-	set := NewFamilySet(in.State, in.Changes)
+	set := newFamilySet(in.State, in.Changes)
 	families := map[string]Family{}
 	for _, c := range t0 {
 		if f, ok := set.Of(c.Name); ok {
@@ -849,7 +849,7 @@ func SelectedTarget(in TargetInput, names []string) (*Target, error) {
 		}
 	}
 	for _, key := range sortedKeys(families) {
-		rep := EvaluateFamily(in.familyInput(set, ticked), families[key])
+		rep := evaluateFamily(in.familyInput(set, ticked), families[key])
 		if !rep.Complete() {
 			var all []string
 			for _, g := range rep.Groups() {
@@ -862,7 +862,7 @@ func SelectedTarget(in TargetInput, names []string) (*Target, error) {
 	if len(t0) > in.limit() {
 		return nil, refuse(PlanRefusePlanUnverified, "the selection needs %d packages, the limit is %d", len(t0), in.limit())
 	}
-	return &Target{Changes: t0}, nil
+	return &planTarget{Changes: t0}, nil
 }
 
 func sortedKeys[V any](m map[string]V) []string {
@@ -874,22 +874,22 @@ func sortedKeys[V any](m map[string]V) []string {
 	return out
 }
 
-// SecurityInput adds the security indexes to TargetInput. Counted holds the
+// securityInput adds the security indexes to targetInput. Counted holds the
 // offers of the indexes that count, Dropped those of the indexes that matched
 // the archive but did not; Selection says which is which.
-type SecurityInput struct {
-	TargetInput
-	Selection        IndexSelection
-	Counted, Dropped *IndexOffers
+type securityInput struct {
+	targetInput
+	Selection        indexSelection
+	Counted, Dropped *indexOffers
 }
 
-// SecurityTarget builds T for Security only (AD-002, AD-003, AD-013): the
+// securityTarget builds T for Security only (AD-002, AD-003, AD-013): the
 // upgrades of F that a counted index offers with exactly that name, version and
 // architecture, minus held and kernel/GPU packages, minus every kernel family
 // and every incomplete family, which are left out and named. A security update
 // that Patch everything would not install is never in T, because F is the upper
 // limit.
-func SecurityTarget(in SecurityInput) (*Target, error) {
+func securityTarget(in securityInput) (*planTarget, error) {
 	why := map[string]LeftOut{}
 	for _, p := range in.State.Installed() {
 		switch {
@@ -907,7 +907,7 @@ func SecurityTarget(in SecurityInput) (*Target, error) {
 			}
 		}
 	}
-	set := NewFamilySet(in.State, in.Changes)
+	set := newFamilySet(in.State, in.Changes)
 	inT := map[string]bool{}
 	families := map[string]Family{}
 	for _, c := range cand {
@@ -922,7 +922,7 @@ func SecurityTarget(in SecurityInput) (*Target, error) {
 		var detail string
 		if fam.Kernel {
 			detail = fam.Label + " packages are only upgraded by Patch everything"
-		} else if rep := EvaluateFamily(in.familyInput(set, inT), fam); !rep.Complete() {
+		} else if rep := evaluateFamily(in.familyInput(set, inT), fam); !rep.Complete() {
 			detail = fam.Label + ": " + describeBlockers(rep)
 		} else {
 			continue
@@ -948,14 +948,14 @@ func SecurityTarget(in SecurityInput) (*Target, error) {
 	}
 	dropped := in.Dropped
 	if dropped == nil {
-		dropped = NewIndexOffers()
+		dropped = newIndexOffers()
 	}
-	left := ComputeLeftOut(in.State, in.Counted, dropped, len(in.Selection.Dropped) > 0, finalT, why, in.Compare)
-	return &Target{Changes: chosen, LeftOut: left}, nil
+	left := computeLeftOut(in.State, in.Counted, dropped, len(in.Selection.Dropped) > 0, finalT, why, in.Compare)
+	return &planTarget{Changes: chosen, LeftOut: left}, nil
 }
 
 // describeBlockers names what holds a family back, held members first.
-func describeBlockers(rep FamilyReport) string {
+func describeBlockers(rep familyReport) string {
 	var parts []string
 	for _, g := range rep.Groups() {
 		switch g.Reason {
@@ -972,9 +972,9 @@ func describeBlockers(rep FamilyReport) string {
 	return strings.Join(parts, "; ")
 }
 
-// CompareProof compares the second simulation P with T (AD-002). P must equal T
+// compareProof compares the second simulation P with T (AD-002). P must equal T
 // exactly in name, architecture, old and new version.
-func CompareProof(t *Target, p []PlanChange) error {
+func compareProof(t *planTarget, p []PlanChange) error {
 	var removals, extras, wrong []string
 	want := map[string]PlanChange{}
 	for _, c := range t.Changes {
@@ -1028,12 +1028,12 @@ func changeKey(c PlanChange) string {
 	return "up " + c.Name + ":" + c.Arch
 }
 
-// VerifyInstalled compares the installed packages before and after the install
+// verifyInstalled compares the installed packages before and after the install
 // for all packages. The difference must equal T exactly: every change of T made
 // (an architecture change to or from "all" replaces the instance), no other
 // package changed, no hold changed, and nothing is half installed. It returns
 // the names that differ; an empty list is success.
-func VerifyInstalled(before, after *DpkgState, t *Target) []string {
+func verifyInstalled(before, after *dpkgState, t *planTarget) []string {
 	type slot struct {
 		version string
 		held    bool

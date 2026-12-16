@@ -37,7 +37,7 @@ func qaCloexec(t *testing.T, f *os.File) bool {
 // Covers AC-061
 func TestLock_PD_AC061_QA_DescriptorsAreCloseOnExec(t *testing.T) {
 	root := lockRoot(t)
-	set, err := AcquireAptLocks(context.Background(), testLockConfig(root, newClock()))
+	set, err := acquireAptLocks(context.Background(), testLockConfig(root, newClock()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func TestLock_PD_AC061_QA_ExistingCacheDirMustBeRootOwnedAndClosed(t *testing.T)
 		if err := os.Chmod(filepath.Join(root, "var/cache/apt/archives"), 0777); err != nil {
 			t.Fatal(err)
 		}
-		_, err := AcquireAptLocks(context.Background(), testLockConfig(root, newClock()))
+		_, err := acquireAptLocks(context.Background(), testLockConfig(root, newClock()))
 		wantRefusal(t, err, PlanRefusePlanUnverified)
 	})
 	t.Run("owned by another user", func(t *testing.T) {
@@ -89,7 +89,7 @@ func TestLock_PD_AC061_QA_ExistingCacheDirMustBeRootOwnedAndClosed(t *testing.T)
 		if err := os.Chown(filepath.Join(root, "var/cache/apt/archives"), 12345, 12345); err != nil {
 			t.Skipf("cannot chown: %v", err)
 		}
-		_, err := AcquireAptLocks(context.Background(), testLockConfig(root, newClock()))
+		_, err := acquireAptLocks(context.Background(), testLockConfig(root, newClock()))
 		wantRefusal(t, err, PlanRefusePlanUnverified)
 	})
 	t.Run("apt directory writable by group", func(t *testing.T) {
@@ -100,7 +100,7 @@ func TestLock_PD_AC061_QA_ExistingCacheDirMustBeRootOwnedAndClosed(t *testing.T)
 		if err := os.Chmod(filepath.Join(root, "var/cache/apt"), 0775); err != nil {
 			t.Fatal(err)
 		}
-		_, err := AcquireAptLocks(context.Background(), testLockConfig(root, newClock()))
+		_, err := acquireAptLocks(context.Background(), testLockConfig(root, newClock()))
 		wantRefusal(t, err, PlanRefusePlanUnverified)
 	})
 }
@@ -108,8 +108,8 @@ func TestLock_PD_AC061_QA_ExistingCacheDirMustBeRootOwnedAndClosed(t *testing.T)
 // The production wait is 120 seconds with a one second poll (ADD AD-004).
 // Covers AC-061
 func TestLock_PD_AC061_QA_ProductionWaitIsTheDesignedOne(t *testing.T) {
-	cfg := DefaultAptLockConfig()
-	if cfg.Wait != 120*time.Second || cfg.Poll != time.Second || AptLockWait != 120*time.Second || AptLockPoll != time.Second || cfg.Root != "/" {
+	cfg := defaultAptLockConfig()
+	if cfg.Wait != 120*time.Second || cfg.Poll != time.Second || aptLockWait != 120*time.Second || aptLockPoll != time.Second || cfg.Root != "/" {
 		t.Errorf("[AC-061] default lock config %+v, want 120 s wait, 1 s poll, root /", cfg)
 	}
 }
@@ -121,7 +121,7 @@ func TestReader_PD_AC050_QA_CapsAreExactAndDefaultsAreTheDesignedOnes(t *testing
 	allow := func(string, []string) bool { return true }
 	run := func(script string, lim CommandLimits) PlanOutput {
 		lim.Timeout, lim.Grace = 20*time.Second, 2*time.Second
-		out, err := RunPlanCommand(context.Background(), allow, PlanCommandSpec{Command: PlanCommand{Path: "/bin/sh", Args: []string{"-c", script}}, Limits: lim})
+		out, err := runPlanCommand(context.Background(), allow, planCommandSpec{Command: planCommand{Path: "/bin/sh", Args: []string{"-c", script}}, Limits: lim})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -225,7 +225,7 @@ func TestDpkgJournal_PD_AC076_QA_ProductionPathIsDpkgsOwn(t *testing.T) {
 	if err != nil {
 		t.Skipf("no dpkg journal directory on this system: %v", err)
 	}
-	nonEmpty, rerr := ReadDpkgJournal()
+	nonEmpty, rerr := readDpkgJournal()
 	if rerr != nil {
 		t.Fatalf("[AC-076] the production journal could not be read: %v", rerr)
 	}

@@ -90,7 +90,7 @@ func TestFamilies_PD_AC063_QA_DKMSFamiliesByStem(t *testing.T) {
 		qaRow("ab-dkms", "amd64", "1", "install"))
 	_, changes := qaPlan(t, state, qaInst("foo-bar-dkms", "1", "2", "amd64")+qaConf("foo-bar-dkms", "2", "amd64")+
 		"Inst qux-dkms (1 Debian:stable [all])\nConf qux-dkms (1 Debian:stable [all])\n")
-	set := NewFamilySet(state, changes)
+	set := newFamilySet(state, changes)
 	for name, stem := range map[string]string{
 		"foo-dkms": "foo", "foo": "foo", "foo-utils": "foo", "libfoo1": "foo",
 		"foo-bar-utils": "foo-bar", "foo-bar": "foo-bar", "libfoo-bar2": "foo-bar",
@@ -125,7 +125,7 @@ func TestFamilies_PD_AC063_QA_DKMSModulesAreSeparateFamilies(t *testing.T) {
 	plan, changes := qaPlan(t, state, qaInst("foo-utils", "1", "2", "amd64")+qaInst("bar-utils", "1", "2", "amd64")+
 		qaConf("foo-utils", "2", "amd64")+qaConf("bar-utils", "2", "amd64")+
 		"2 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n")
-	tg, err := SelectedTarget(TargetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare}, []string{"foo-utils"})
+	tg, err := selectedTarget(targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare}, []string{"foo-utils"})
 	if err != nil || len(tg.Changes) != 1 {
 		t.Errorf("[AC-063] foo-utils: %v %+v, want it approved: bar is another family", err, tg)
 	}
@@ -145,13 +145,13 @@ func TestSecurityTarget_PD_AC044_QA_KernelGPUAndHeldAreLeftOut(t *testing.T) {
 		text += qaInst(n, "1", "2", "amd64") + qaConf(n, "2", "amd64")
 	}
 	plan, changes := qaPlan(t, state, text+"4 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n")
-	counted := NewIndexOffers()
+	counted := newIndexOffers()
 	for _, n := range []string{"linux-image-6.1-amd64", "nvidia-driver", "held-x", "curl"} {
 		if err := counted.add(n, "amd64", "2"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	tg, err := SecurityTarget(SecurityInput{TargetInput: TargetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare}, Counted: counted})
+	tg, err := securityTarget(securityInput{targetInput: targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare}, Counted: counted})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +175,7 @@ func TestSecurityTarget_PD_AC044_QA_KernelGPUAndHeldAreLeftOut(t *testing.T) {
 
 // Covers AC-045
 func TestTarget_PD_AC045_QA_PackageLimitsAreExact(t *testing.T) {
-	build := func(n int) (*DpkgState, *SimPlan, []PlanChange, []string) {
+	build := func(n int) (*dpkgState, *simPlan, []PlanChange, []string) {
 		var rows, text []string
 		var names []string
 		for i := 0; i < n; i++ {
@@ -190,13 +190,13 @@ func TestTarget_PD_AC045_QA_PackageLimitsAreExact(t *testing.T) {
 	}
 	// Patch selected: Limit counts packages of T.
 	state, plan, changes, names := build(3)
-	in := TargetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare}
+	in := targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare}
 	in.Limit = 3
-	if _, err := SelectedTarget(in, names); err != nil {
+	if _, err := selectedTarget(in, names); err != nil {
 		t.Errorf("[AC-045] a selection of exactly the limit: %v", err)
 	}
 	in.Limit = 2
-	_, err := SelectedTarget(in, names)
+	_, err := selectedTarget(in, names)
 	wantRefusal(t, err, PlanRefusePlanUnverified)
 	// Security only: the default limit is MaxPlanTokens, and a larger Limit does not raise it.
 	for _, tcase := range []struct {
@@ -204,12 +204,12 @@ func TestTarget_PD_AC045_QA_PackageLimitsAreExact(t *testing.T) {
 		ok       bool
 	}{{MaxPlanTokens, 0, true}, {MaxPlanTokens + 1, 0, false}, {MaxPlanTokens + 1, 100000, false}, {10, 9, false}, {10, 10, true}} {
 		state, plan, changes, names := build(tcase.n)
-		counted := NewIndexOffers()
+		counted := newIndexOffers()
 		for _, n := range names {
 			_ = counted.add(n, "amd64", "2")
 		}
-		_, err := SecurityTarget(SecurityInput{
-			TargetInput: TargetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare, Limit: tcase.limit},
+		_, err := securityTarget(securityInput{
+			targetInput: targetInput{State: state, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare, Limit: tcase.limit},
 			Counted:     counted})
 		if tcase.ok && err != nil {
 			t.Errorf("[AC-045] %d packages, limit %d: %v", tcase.n, tcase.limit, err)
@@ -230,10 +230,10 @@ func TestSelection_PD_AC044_QA_NameCountLimitIsExact(t *testing.T) {
 		rows = append(rows, qaRow(n, "amd64", "1", "install"))
 	}
 	state := qaState(t, rows...)
-	if err := CheckSelectionEarly(state, testClass, names[:MaxSelectedNames]); err != nil {
+	if err := checkSelectionEarly(state, testClass, names[:MaxSelectedNames]); err != nil {
 		t.Errorf("[AC-044] %d names: %v", MaxSelectedNames, err)
 	}
-	wantRefusal(t, CheckSelectionEarly(state, testClass, names), PlanRefuseInvalidSelection)
+	wantRefusal(t, checkSelectionEarly(state, testClass, names), PlanRefuseInvalidSelection)
 	if MaxSelectedNames != 100 || MaxPlanTokens != 500 {
 		t.Errorf("[AC-044] limits changed: names %d, tokens %d, FRD section 7 says 100 and 500", MaxSelectedNames, MaxPlanTokens)
 	}
@@ -248,19 +248,19 @@ func TestSimulation_PD_AC050_QA_SizeLimitsAreExact(t *testing.T) {
 	if l := line(maxPlanLine); len(l) != 4096 {
 		t.Fatalf("test line is %d bytes", len(l))
 	}
-	if _, err := ParseProofPlan(PlanOutput{Stdout: line(maxPlanLine) + "\n"}); err != nil {
+	if _, err := parseProofPlan(PlanOutput{Stdout: line(maxPlanLine) + "\n"}); err != nil {
 		t.Errorf("[AC-050] a plan line of exactly %d bytes: %v", maxPlanLine, err)
 	}
-	_, err := ParseProofPlan(PlanOutput{Stdout: line(maxPlanLine+1) + "\n"})
+	_, err := parseProofPlan(PlanOutput{Stdout: line(maxPlanLine+1) + "\n"})
 	wantRefusal(t, err, PlanRefusePlanUnverified)
 
 	// Trailing groups: exactly 1024 bytes pass, 1025 do not.
 	trail := func(n int) string { return " [" + strings.Repeat("y", n-3) + "]" }
 	base := "Inst foo [1.0] (2.0 Debian:stable [amd64])"
-	if _, err := ParseProofPlan(PlanOutput{Stdout: base + trail(maxTrailBytes) + "\n"}); err != nil {
+	if _, err := parseProofPlan(PlanOutput{Stdout: base + trail(maxTrailBytes) + "\n"}); err != nil {
 		t.Errorf("[AC-050] trailing text of exactly %d bytes: %v", maxTrailBytes, err)
 	}
-	_, err = ParseProofPlan(PlanOutput{Stdout: base + trail(maxTrailBytes+1) + "\n"})
+	_, err = parseProofPlan(PlanOutput{Stdout: base + trail(maxTrailBytes+1) + "\n"})
 	wantRefusal(t, err, PlanRefusePlanUnverified)
 
 	// Number of lines.
@@ -271,10 +271,10 @@ func TestSimulation_PD_AC050_QA_SizeLimitsAreExact(t *testing.T) {
 		}
 		return b.String()
 	}
-	if _, err := ParseProofPlan(PlanOutput{Stdout: many(MaxPlanChanges)}); err != nil {
+	if _, err := parseProofPlan(PlanOutput{Stdout: many(MaxPlanChanges)}); err != nil {
 		t.Errorf("[AC-050] %d plan lines: %v", MaxPlanChanges, err)
 	}
-	_, err = ParseProofPlan(PlanOutput{Stdout: many(MaxPlanChanges + 1)})
+	_, err = parseProofPlan(PlanOutput{Stdout: many(MaxPlanChanges + 1)})
 	wantRefusal(t, err, PlanRefusePlanUnverified)
 
 	// Output size: ignored filler lines up to exactly the limit.
@@ -290,18 +290,18 @@ func TestSimulation_PD_AC050_QA_SizeLimitsAreExact(t *testing.T) {
 	if s := filler(MaxSimulationBytes); len(s) != MaxSimulationBytes {
 		t.Fatalf("filler is %d bytes", len(s))
 	}
-	if _, err := ParseProofPlan(PlanOutput{Stdout: filler(MaxSimulationBytes)}); err != nil {
+	if _, err := parseProofPlan(PlanOutput{Stdout: filler(MaxSimulationBytes)}); err != nil {
 		t.Errorf("[AC-050] output of exactly %d bytes: %v", MaxSimulationBytes, err)
 	}
-	_, err = ParseProofPlan(PlanOutput{Stdout: filler(MaxSimulationBytes + 1)})
+	_, err = parseProofPlan(PlanOutput{Stdout: filler(MaxSimulationBytes + 1)})
 	wantRefusal(t, err, PlanRefusePlanUnverified)
 
 	// Digits of a summary count: 7 are read, 8 are not a summary.
-	p, _ := ParseFullPlan(PlanOutput{Stdout: "0 upgraded, 0 newly installed, 0 to remove and 9999999 not upgraded.\n"})
+	p, _ := parseFullPlan(PlanOutput{Stdout: "0 upgraded, 0 newly installed, 0 to remove and 9999999 not upgraded.\n"})
 	if p.summary == nil {
 		t.Errorf("[AC-050] a 7-digit count is not read")
 	}
-	p, _ = ParseFullPlan(PlanOutput{Stdout: "0 upgraded, 0 newly installed, 0 to remove and 10000000 not upgraded.\n"})
+	p, _ = parseFullPlan(PlanOutput{Stdout: "0 upgraded, 0 newly installed, 0 to remove and 10000000 not upgraded.\n"})
 	if p.summary != nil {
 		t.Errorf("[AC-050] an 8-digit count was read")
 	}
@@ -310,37 +310,37 @@ func TestSimulation_PD_AC050_QA_SizeLimitsAreExact(t *testing.T) {
 // Covers AC-050
 func TestSimulation_PD_AC050_QA_ParsingDetailsThatDecideProof(t *testing.T) {
 	// Two kept-back blocks make the proof unknown.
-	p, _ := ParseFullPlan(PlanOutput{Stdout: "The following packages have been kept back:\n  a-pkg\nThe following packages have been kept back:\n  a-pkg\n0 upgraded, 0 newly installed, 0 to remove and 1 not upgraded.\n"})
-	if got := p.Proof("zz-pkg", "amd64", qaNative); got != ProofUnknown {
-		t.Errorf("[AC-075] proof after two kept-back blocks = %v, want ProofUnknown", got)
+	p, _ := parseFullPlan(PlanOutput{Stdout: "The following packages have been kept back:\n  a-pkg\nThe following packages have been kept back:\n  a-pkg\n0 upgraded, 0 newly installed, 0 to remove and 1 not upgraded.\n"})
+	if got := p.Proof("zz-pkg", "amd64", qaNative); got != proofUnknown {
+		t.Errorf("[AC-075] proof after two kept-back blocks = %v, want proofUnknown", got)
 	}
 	// A summary with a list larger than the count.
-	p, _ = ParseFullPlan(PlanOutput{Stdout: "The following packages have been kept back:\n  a-pkg b-pkg\n0 upgraded, 0 newly installed, 0 to remove and 2 not upgraded.\n"})
-	if got := p.Proof("a-pkg", "amd64", qaNative); got != ProofKeptBack {
+	p, _ = parseFullPlan(PlanOutput{Stdout: "The following packages have been kept back:\n  a-pkg b-pkg\n0 upgraded, 0 newly installed, 0 to remove and 2 not upgraded.\n"})
+	if got := p.Proof("a-pkg", "amd64", qaNative); got != proofKeptBack {
 		t.Errorf("[AC-075] kept-back member = %v", got)
 	}
 	// A configure line that names another version than its Inst line.
-	_, err := ParseProofPlan(PlanOutput{Stdout: "Inst foo [1.0] (2.0 Debian:stable [amd64])\nConf foo (3.0 Debian:stable [amd64])\n"})
+	_, err := parseProofPlan(PlanOutput{Stdout: "Inst foo [1.0] (2.0 Debian:stable [amd64])\nConf foo (3.0 Debian:stable [amd64])\n"})
 	wantRefusal(t, err, PlanRefusePlanUnverified)
 	// A configure line for a removal.
-	_, err = ParseProofPlan(PlanOutput{Stdout: "Remv foo [1.0]\nConf foo (2.0 Debian:stable [amd64])\n"})
+	_, err = parseProofPlan(PlanOutput{Stdout: "Remv foo [1.0]\nConf foo (2.0 Debian:stable [amd64])\n"})
 	wantRefusal(t, err, PlanRefusePlanUnverified)
 	// Purge lines and configure lines with an old version.
-	_, err = ParseProofPlan(PlanOutput{Stdout: "Purg foo [1.0]\n"})
+	_, err = parseProofPlan(PlanOutput{Stdout: "Purg foo [1.0]\n"})
 	wantRefusal(t, err, PlanRefusePlanUnverified)
-	_, err = ParseProofPlan(PlanOutput{Stdout: "Inst foo [1.0] (2.0 Debian:stable [amd64])\nConf foo [1.0] (2.0 Debian:stable [amd64])\n"})
+	_, err = parseProofPlan(PlanOutput{Stdout: "Inst foo [1.0] (2.0 Debian:stable [amd64])\nConf foo [1.0] (2.0 Debian:stable [amd64])\n"})
 	wantRefusal(t, err, PlanRefusePlanUnverified)
 	// Text after a removal token that is not a bracket.
-	_, err = ParseProofPlan(PlanOutput{Stdout: "Remv foo [1.0] garbage\n"})
+	_, err = parseProofPlan(PlanOutput{Stdout: "Remv foo [1.0] garbage\n"})
 	wantRefusal(t, err, PlanRefusePlanUnverified)
-	_, err = ParseProofPlan(PlanOutput{Stdout: "Remv foo garbage\n"})
+	_, err = parseProofPlan(PlanOutput{Stdout: "Remv foo garbage\n"})
 	wantRefusal(t, err, PlanRefusePlanUnverified)
 	// stderr cut does not matter to the parser of a successful stdout, but a cut stdout does.
-	_, err = ParseProofPlan(PlanOutput{Stdout: "Inst foo [1.0] (2.0 Debian:stable [amd64])\n", StdoutCut: true})
+	_, err = parseProofPlan(PlanOutput{Stdout: "Inst foo [1.0] (2.0 Debian:stable [amd64])\n", StdoutCut: true})
 	wantRefusal(t, err, PlanRefusePlanUnverified)
-	_, err = ParseProofPlan(PlanOutput{Stdout: "Inst foo [1.0] (2.0 Debian:stable [amd64])\n", TimedOut: true})
+	_, err = parseProofPlan(PlanOutput{Stdout: "Inst foo [1.0] (2.0 Debian:stable [amd64])\n", TimedOut: true})
 	wantRefusal(t, err, PlanRefusePlanUnverified)
-	_, err = ParseProofPlan(PlanOutput{Stdout: "Inst foo [1.0] (2.0 Debian:stable [amd64])\n", Interrupted: true})
+	_, err = parseProofPlan(PlanOutput{Stdout: "Inst foo [1.0] (2.0 Debian:stable [amd64])\n", Interrupted: true})
 	wantRefusal(t, err, PlanRefusePlanUnverified)
 	if (PlanOutput{StderrCut: true}).Succeeded() {
 		t.Errorf("[AC-050] a command with a cut stderr counts as succeeded")
@@ -350,14 +350,14 @@ func TestSimulation_PD_AC050_QA_ParsingDetailsThatDecideProof(t *testing.T) {
 	}
 	// Unmet dependencies of both spellings, and the other refusal codes of F and P.
 	for _, e := range []string{"E: Unmet dependencies. Try 'apt --fix-broken install'.\n", "Error: Unmet dependencies. Try 'apt --fix-broken install'.\n"} {
-		_, err = ParseFullPlan(PlanOutput{ExitCode: 100, Stderr: "x\n" + e})
+		_, err = parseFullPlan(PlanOutput{ExitCode: 100, Stderr: "x\n" + e})
 		wantRefusal(t, err, PlanRefuseStateBroken)
-		_, err = ParseProofPlan(PlanOutput{ExitCode: 100, Stderr: e})
+		_, err = parseProofPlan(PlanOutput{ExitCode: 100, Stderr: e})
 		wantRefusal(t, err, PlanRefuseNeedsOthers)
 	}
-	_, err = ParseFullPlan(PlanOutput{ExitCode: 100, Stderr: "E: something else\n"})
+	_, err = parseFullPlan(PlanOutput{ExitCode: 100, Stderr: "E: something else\n"})
 	wantRefusal(t, err, PlanRefusePlanUnverified)
-	_, err = ParseFullPlan(PlanOutput{Stdout: "1 not fully installed or removed.\n"})
+	_, err = parseFullPlan(PlanOutput{Stdout: "1 not fully installed or removed.\n"})
 	wantRefusal(t, err, PlanRefuseStateBroken)
 }
 
@@ -370,13 +370,13 @@ func TestState_PD_AC050_QA_StateReaderLimitsAreExact(t *testing.T) {
 		}
 		return b.String()
 	}
-	if _, err := ParseDpkgQuery(PlanOutput{Stdout: rows(MaxInstalledPackages)}, qaNative); err != nil {
+	if _, err := parseDpkgQuery(PlanOutput{Stdout: rows(MaxInstalledPackages)}, qaNative); err != nil {
 		t.Errorf("[AC-050] %d installed packages: %v", MaxInstalledPackages, err)
 	}
-	_, err := ParseDpkgQuery(PlanOutput{Stdout: rows(MaxInstalledPackages + 1)}, qaNative)
+	_, err := parseDpkgQuery(PlanOutput{Stdout: rows(MaxInstalledPackages + 1)}, qaNative)
 	wantRefusal(t, err, PlanRefusePlanUnverified)
 	big := strings.Repeat("p0\tamd64\t1\tinstall\tnot-installed\n", MaxDpkgQueryBytes/30+1)
-	_, err = ParseDpkgQuery(PlanOutput{Stdout: big[:MaxDpkgQueryBytes+1]}, qaNative)
+	_, err = parseDpkgQuery(PlanOutput{Stdout: big[:MaxDpkgQueryBytes+1]}, qaNative)
 	wantRefusal(t, err, PlanRefusePlanUnverified)
 	for name, out := range map[string]PlanOutput{
 		"a row cut in the middle": {Stdout: "foo\tamd64\t1\tinstall\tinstalled"},
@@ -389,23 +389,23 @@ func TestState_PD_AC050_QA_StateReaderLimitsAreExact(t *testing.T) {
 		"unreadable name":         {Stdout: "Foo\tamd64\t1\tinstall\thalf-installed\n"},
 		"twice":                   {Stdout: "foo\tamd64\t1\tinstall\tinstalled\nfoo\tamd64\t2\tinstall\tinstalled\n"},
 	} {
-		if _, err := ParseDpkgQuery(out, qaNative); err == nil {
+		if _, err := parseDpkgQuery(out, qaNative); err == nil {
 			t.Errorf("[AC-050] %s: no refusal", name)
 		}
 	}
 	// A package that dpkg wants removed but still has installed is unfinished.
-	st, err := ParseDpkgQuery(PlanOutput{Stdout: "foo\tamd64\t1\tdeinstall\tinstalled\n"}, qaNative)
+	st, err := parseDpkgQuery(PlanOutput{Stdout: "foo\tamd64\t1\tdeinstall\tinstalled\n"}, qaNative)
 	if err != nil || len(st.Unfinished()) != 1 || st.Has("foo") {
 		t.Errorf("[AC-076] deinstall/installed: %v %v", err, st)
 	}
 	// Native architecture reading.
-	if _, err := ParseNativeArch(PlanOutput{Stdout: strings.Repeat("a", 65)}); err == nil {
+	if _, err := parseNativeArch(PlanOutput{Stdout: strings.Repeat("a", 65)}); err == nil {
 		t.Errorf("[AC-050] a 65-byte architecture was read")
 	}
-	if _, err := ParseNativeArch(PlanOutput{Stdout: "AMD64\n"}); err == nil {
+	if _, err := parseNativeArch(PlanOutput{Stdout: "AMD64\n"}); err == nil {
 		t.Errorf("[AC-050] an invalid architecture was read")
 	}
-	if _, err := ParseNativeArch(PlanOutput{Stdout: "amd64\n", ExitCode: 1}); err == nil {
+	if _, err := parseNativeArch(PlanOutput{Stdout: "amd64\n", ExitCode: 1}); err == nil {
 		t.Errorf("[AC-050] the architecture of a failed command was read")
 	}
 	// A token with several instances installed has no instance.
@@ -439,20 +439,20 @@ func TestState_PD_AC050_QA_StateReaderLimitsAreExact(t *testing.T) {
 		"exit":   {ExitCode: 1},
 		"stderr": {StderrCut: true},
 	} {
-		if r := StateRefusal(good, a); r == nil || r.Code != PlanRefuseStateBroken {
+		if r := stateRefusal(good, a); r == nil || r.Code != PlanRefuseStateBroken {
 			t.Errorf("[AC-076] audit %s: %v", name, r)
 		}
 	}
-	if r := StateRefusal(good, PlanOutput{}); r != nil {
+	if r := stateRefusal(good, PlanOutput{}); r != nil {
 		t.Errorf("[AC-076] a clean state refused: %v", r)
 	}
-	if r := JournalRefusal(true, nil); r == nil || r.Code != PlanRefuseStateBroken {
+	if r := journalRefusal(true, nil); r == nil || r.Code != PlanRefuseStateBroken {
 		t.Errorf("[AC-076] non-empty journal: %v", r)
 	}
-	if r := JournalRefusal(false, fmt.Errorf("x")); r == nil || r.Code != PlanRefuseStateBroken {
+	if r := journalRefusal(false, fmt.Errorf("x")); r == nil || r.Code != PlanRefuseStateBroken {
 		t.Errorf("[AC-076] unreadable journal: %v", r)
 	}
-	if r := JournalRefusal(false, nil); r != nil {
+	if r := journalRefusal(false, nil); r != nil {
 		t.Errorf("[AC-076] empty journal refused: %v", r)
 	}
 }
@@ -466,20 +466,20 @@ func TestExtendedStates_PD_C22_QA_LimitsAndMarksAreExact(t *testing.T) {
 		}
 		return b.String()
 	}
-	if _, err := ParseExtendedStates(entries(MaxExtendedStatesEntries), qaNative); err != nil {
+	if _, err := parseExtendedStates(entries(MaxExtendedStatesEntries), qaNative); err != nil {
 		t.Errorf("[C22] %d entries: %v", MaxExtendedStatesEntries, err)
 	}
-	if _, err := ParseExtendedStates(entries(MaxExtendedStatesEntries+1), qaNative); err == nil {
+	if _, err := parseExtendedStates(entries(MaxExtendedStatesEntries+1), qaNative); err == nil {
 		t.Errorf("[C22] %d entries were accepted", MaxExtendedStatesEntries+1)
 	}
 	pad := func(total int) string {
 		e := "Package: aa\nArchitecture: amd64\nAuto-Installed: 1\nDescription: "
 		return e + strings.Repeat("d", total-len(e)-1) + "\n"
 	}
-	if _, err := ParseExtendedStates(pad(MaxExtendedStatesBytes), qaNative); err != nil {
+	if _, err := parseExtendedStates(pad(MaxExtendedStatesBytes), qaNative); err != nil {
 		t.Errorf("[C22] a file of exactly %d bytes: %v", MaxExtendedStatesBytes, err)
 	}
-	if _, err := ParseExtendedStates(pad(MaxExtendedStatesBytes+1), qaNative); err == nil {
+	if _, err := parseExtendedStates(pad(MaxExtendedStatesBytes+1), qaNative); err == nil {
 		t.Errorf("[C22] a file of %d bytes was accepted", MaxExtendedStatesBytes+1)
 	}
 	for name, text := range map[string]string{
@@ -494,29 +494,29 @@ func TestExtendedStates_PD_C22_QA_LimitsAndMarksAreExact(t *testing.T) {
 		"bad name":         "Package: A1\nArchitecture: amd64\nAuto-Installed: 1\n\n",
 		"the same twice":   "Package: a1\nArchitecture: amd64\nAuto-Installed: 1\n\nPackage: a1\nArchitecture: amd64\nAuto-Installed: 0\n\n",
 	} {
-		if _, err := ParseExtendedStates(text, qaNative); err == nil {
+		if _, err := parseExtendedStates(text, qaNative); err == nil {
 			t.Errorf("[C22] %s: no refusal", name)
 		}
 	}
 	// Marks: only an automatic package that became manual is put back.
-	before, _ := ParseExtendedStates("Package: auto-a\nArchitecture: amd64\nAuto-Installed: 1\n\nPackage: man-b\nArchitecture: amd64\nAuto-Installed: 0\n\n", qaNative)
-	after, _ := ParseExtendedStates("Package: auto-a\nArchitecture: amd64\nAuto-Installed: 0\n\nPackage: man-b\nArchitecture: amd64\nAuto-Installed: 0\n\n", qaNative)
+	before, _ := parseExtendedStates("Package: auto-a\nArchitecture: amd64\nAuto-Installed: 1\n\nPackage: man-b\nArchitecture: amd64\nAuto-Installed: 0\n\n", qaNative)
+	after, _ := parseExtendedStates("Package: auto-a\nArchitecture: amd64\nAuto-Installed: 0\n\nPackage: man-b\nArchitecture: amd64\nAuto-Installed: 0\n\n", qaNative)
 	st := qaState(t, qaRow("auto-a", "amd64", "1", "install"), qaRow("man-b", "amd64", "1", "install"))
 	plan, changes := qaPlan(t, st, qaInst("auto-a", "1", "2", "amd64")+qaInst("man-b", "1", "2", "amd64")+"2 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n")
-	tg, err := SelectedTarget(TargetInput{State: st, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare}, []string{"auto-a", "man-b"})
+	tg, err := selectedTarget(targetInput{State: st, Plan: plan, Changes: changes, Class: testClass, Compare: testCompare}, []string{"auto-a", "man-b"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := MarksToRestore(before, after, tg); len(got) != 1 || got[0] != "auto-a" {
+	if got := marksToRestore(before, after, tg); len(got) != 1 || got[0] != "auto-a" {
 		t.Errorf("[C22] marks to restore = %v, want [auto-a]", got)
 	}
-	if got := MarksToRestore(after, after, tg); len(got) != 0 {
+	if got := marksToRestore(after, after, tg); len(got) != 0 {
 		t.Errorf("[C22] a package that was manual before is put back as automatic: %v", got)
 	}
-	if got := MarksToRestore(before, before, tg); len(got) != 0 {
+	if got := marksToRestore(before, before, tg); len(got) != 0 {
 		t.Errorf("[C22] a mark that was not lost is restored: %v", got)
 	}
-	if d := MarkDifferences(before, after, st.Installed()); len(d) != 1 || d[0] != "auto-a" {
+	if d := markDifferences(before, after, st.Installed()); len(d) != 1 || d[0] != "auto-a" {
 		t.Errorf("[C22] differences = %v", d)
 	}
 }
@@ -528,25 +528,25 @@ func TestIndex_PD_AC033_QA_SizeLimitsAndLabelsAreExact(t *testing.T) {
 		s := "ID=debian\nVERSION_CODENAME=bookworm\n# "
 		return s + strings.Repeat("c", total-len(s)-1) + "\n"
 	}
-	if _, err := ParseOSRelease(osr(MaxOSReleaseBytes)); err != nil {
+	if _, err := parseOSRelease(osr(MaxOSReleaseBytes)); err != nil {
 		t.Errorf("[AC-033] os-release of exactly %d bytes: %v", MaxOSReleaseBytes, err)
 	}
-	if _, err := ParseOSRelease(osr(MaxOSReleaseBytes + 1)); err == nil {
+	if _, err := parseOSRelease(osr(MaxOSReleaseBytes + 1)); err == nil {
 		t.Errorf("[AC-033] os-release over the limit was read")
 	}
-	if _, err := ParseOSRelease("ID=" + strings.Repeat("a", 64) + "\n"); err != nil {
+	if _, err := parseOSRelease("ID=" + strings.Repeat("a", 64) + "\n"); err != nil {
 		t.Errorf("[AC-033] 64-character ID: %v", err)
 	}
-	if _, err := ParseOSRelease("ID=" + strings.Repeat("a", 65) + "\n"); err == nil {
+	if _, err := parseOSRelease("ID=" + strings.Repeat("a", 65) + "\n"); err == nil {
 		t.Errorf("[AC-033] 65-character ID was read")
 	}
-	if o, err := ParseOSRelease("ID=\"debian\"\nVERSION_CODENAME='bookworm'\n"); err != nil || o.ID != "debian" || o.Codename != "bookworm" {
+	if o, err := parseOSRelease("ID=\"debian\"\nVERSION_CODENAME='bookworm'\n"); err != nil || o.ID != "debian" || o.Codename != "bookworm" {
 		t.Errorf("[AC-033] quoted values: %+v %v", o, err)
 	}
-	if _, err := ParseOSRelease("ID=\"debian\nVERSION_CODENAME=x\n"); err == nil {
+	if _, err := parseOSRelease("ID=\"debian\nVERSION_CODENAME=x\n"); err == nil {
 		t.Errorf("[AC-033] an unbalanced quote was read")
 	}
-	if _, err := ParseOSRelease("ID=Debian\n"); err == nil {
+	if _, err := parseOSRelease("ID=Debian\n"); err == nil {
 		t.Errorf("[AC-033] an upper-case ID was read")
 	}
 
@@ -558,11 +558,11 @@ func TestIndex_PD_AC033_QA_SizeLimitsAndLabelsAreExact(t *testing.T) {
 	for i := 0; i < MaxIndexTargets; i++ {
 		many.WriteString(stanza(i))
 	}
-	if _, err := ParseIndexTargets(PlanOutput{Stdout: many.String()}); err != nil {
+	if _, err := parseIndexTargets(PlanOutput{Stdout: many.String()}); err != nil {
 		t.Errorf("[AC-033] %d stanzas: %v", MaxIndexTargets, err)
 	}
 	many.WriteString(stanza(MaxIndexTargets))
-	if _, err := ParseIndexTargets(PlanOutput{Stdout: many.String()}); err == nil {
+	if _, err := parseIndexTargets(PlanOutput{Stdout: many.String()}); err == nil {
 		t.Errorf("[AC-033] %d stanzas were read", MaxIndexTargets+1)
 	}
 	it := func(total int) string {
@@ -580,54 +580,54 @@ func TestIndex_PD_AC033_QA_SizeLimitsAndLabelsAreExact(t *testing.T) {
 	if s := it(MaxIndexTargetsBytes); len(s) != MaxIndexTargetsBytes {
 		t.Fatalf("index targets text is %d bytes", len(s))
 	}
-	if _, err := ParseIndexTargets(PlanOutput{Stdout: it(MaxIndexTargetsBytes)}); err != nil {
+	if _, err := parseIndexTargets(PlanOutput{Stdout: it(MaxIndexTargetsBytes)}); err != nil {
 		t.Errorf("[AC-033] indextargets of exactly %d bytes: %v", MaxIndexTargetsBytes, err)
 	}
-	if _, err := ParseIndexTargets(PlanOutput{Stdout: it(MaxIndexTargetsBytes + 1)}); err == nil {
+	if _, err := parseIndexTargets(PlanOutput{Stdout: it(MaxIndexTargetsBytes + 1)}); err == nil {
 		t.Errorf("[AC-033] indextargets over the limit were read")
 	}
 	longLine := func(n int) string {
 		return "Filename: /var/lib/apt/lists/a_Packages\nSite: " + strings.Repeat("s", n-6) + "\n"
 	}
-	if _, err := ParseIndexTargets(PlanOutput{Stdout: longLine(maxIndexLine)}); err != nil {
+	if _, err := parseIndexTargets(PlanOutput{Stdout: longLine(maxIndexLine)}); err != nil {
 		t.Errorf("[AC-033] a line of %d bytes: %v", maxIndexLine, err)
 	}
-	if _, err := ParseIndexTargets(PlanOutput{Stdout: longLine(maxIndexLine + 1)}); err == nil {
+	if _, err := parseIndexTargets(PlanOutput{Stdout: longLine(maxIndexLine + 1)}); err == nil {
 		t.Errorf("[AC-033] a line of %d bytes was read", maxIndexLine+1)
 	}
-	if _, err := ParseIndexTargets(PlanOutput{Stdout: "Filename: /var/lib/apt/lists/a_Packages\n", ExitCode: 100}); err == nil {
+	if _, err := parseIndexTargets(PlanOutput{Stdout: "Filename: /var/lib/apt/lists/a_Packages\n", ExitCode: 100}); err == nil {
 		t.Errorf("[AC-033] indextargets of a failed command were read")
 	}
-	if _, err := ParseIndexTargets(PlanOutput{Stdout: "Origin: x\n\n"}); err == nil {
+	if _, err := parseIndexTargets(PlanOutput{Stdout: "Origin: x\n\n"}); err == nil {
 		t.Errorf("[AC-033] a stanza without a file name was read")
 	}
-	if _, err := ParseIndexTargets(PlanOutput{Stdout: "Filename: /a\nFilename: /b\n"}); err == nil {
+	if _, err := parseIndexTargets(PlanOutput{Stdout: "Filename: /a\nFilename: /b\n"}); err == nil {
 		t.Errorf("[AC-033] a repeated key was read")
 	}
-	if _, err := ParseIndexTargets(PlanOutput{Stdout: "Filename: /a\nnot a field\n"}); err == nil {
+	if _, err := parseIndexTargets(PlanOutput{Stdout: "Filename: /a\nnot a field\n"}); err == nil {
 		t.Errorf("[AC-033] a line without a field was read")
 	}
-	if _, err := ParseIndexTargets(PlanOutput{Stdout: "Filename: /a\n Odd Key: x\n"}); err == nil {
+	if _, err := parseIndexTargets(PlanOutput{Stdout: "Filename: /a\n Odd Key: x\n"}); err == nil {
 		t.Errorf("[AC-033] a key with a space was read")
 	}
 
 	// list files: a name of 255 characters, no dot at the start, no slash.
 	long := func(n int) string { return "/var/lib/apt/lists/" + strings.Repeat("a", n) }
-	if !ValidListFile(long(255)) || ValidListFile(long(256)) {
+	if !validListFile(long(255)) || validListFile(long(256)) {
 		t.Errorf("[AC-033] list file name length edge")
 	}
 	for _, bad := range []string{"/var/lib/apt/lists/", "/var/lib/apt/lists/a/b", "/var/lib/apt/lists/.hidden", "/var/lib/apt/lists/lock", "/var/lib/apt/lists/partial",
 		"/var/lib/apt/lists/auxfiles", "/var/lib/apt/lists/a b", "/var/lib/apt/lists/a\n", "/etc/passwd", "/var/lib/apt/listsx/a", "var/lib/apt/lists/a", "/var/lib/apt/lists/../a"} {
-		if ValidListFile(bad) {
+		if validListFile(bad) {
 			t.Errorf("[AC-033] %q is a valid list file", bad)
 		}
 	}
-	if !ValidListFile("/var/lib/apt/lists/deb.debian.org_debian-security_dists_bookworm-security_main_binary-amd64_Packages.lz4") {
+	if !validListFile("/var/lib/apt/lists/deb.debian.org_debian-security_dists_bookworm-security_main_binary-amd64_Packages.lz4") {
 		t.Errorf("[AC-033] a genuine list name is refused")
 	}
 
 	// Keyrings of the closed list.
-	row, _ := ArchiveRowFor(OSRelease{ID: "debian", Codename: "bookworm"})
+	row, _ := archiveRowFor(osRelease{ID: "debian", Codename: "bookworm"})
 	for v, want := range map[string]bool{
 		"/usr/share/keyrings/debian-archive-keyring.gpg": true, "/usr/share/keyrings/debian-archive-keyring.pgp": true,
 		"/usr/share/keyrings/debian-archive-keyring.asc": true, "/usr/share/keyrings/debian-archive-bookworm-security-automatic.gpg": true,
@@ -640,7 +640,7 @@ func TestIndex_PD_AC033_QA_SizeLimitsAndLabelsAreExact(t *testing.T) {
 			t.Errorf("[AC-033] debian keyring %q = %v, want %v", v, !want, want)
 		}
 	}
-	urow, _ := ArchiveRowFor(OSRelease{ID: "ubuntu", Codename: "jammy"})
+	urow, _ := archiveRowFor(osRelease{ID: "ubuntu", Codename: "jammy"})
 	for v, want := range map[string]bool{
 		"/usr/share/keyrings/ubuntu-archive-keyring.gpg": true, "/usr/share/keyrings/ubuntu-archive-keyring.gpg.bak": false,
 		"/usr/share/keyrings/ubuntu-archive-keyring.pgp": false, "/usr/share/keyrings/debian-archive-keyring.gpg": false,
@@ -650,7 +650,7 @@ func TestIndex_PD_AC033_QA_SizeLimitsAndLabelsAreExact(t *testing.T) {
 		}
 	}
 	// The Ubuntu row matches by suite, whatever the codename field says; the Debian row by codename.
-	ut := IndexTarget{Origin: "Ubuntu", Label: "Ubuntu", Suite: "jammy-security", Codename: "jammy", CreatedBy: "Packages"}
+	ut := indexTarget{Origin: "Ubuntu", Label: "Ubuntu", Suite: "jammy-security", Codename: "jammy", CreatedBy: "Packages"}
 	if !urow.matches(ut) {
 		t.Errorf("[AC-033] ubuntu security stanza does not match")
 	}
@@ -678,24 +678,24 @@ func TestIndex_PD_AC033_QA_SizeLimitsAndLabelsAreExact(t *testing.T) {
 		"":                                         "another source",
 		"bad host/":                                "another source",
 	} {
-		if got := SourceLabel(site); got != want {
-			t.Errorf("[AC-034] SourceLabel(%q) = %q, want %q", site, got, want)
+		if got := sourceLabel(site); got != want {
+			t.Errorf("[AC-034] sourceLabel(%q) = %q, want %q", site, got, want)
 		}
 	}
-	var ts []IndexTarget
+	var ts []indexTarget
 	for _, h := range []string{"a.example", "b.example", "c.example", "d.example", "e.example", "e.example", "a.example"} {
-		ts = append(ts, IndexTarget{Site: "https://" + h + "/"})
+		ts = append(ts, indexTarget{Site: "https://" + h + "/"})
 	}
-	if got := FormatSources(ts); got != "a.example, b.example, c.example, d.example, e.example" {
-		t.Errorf("[AC-034] FormatSources = %q", got)
+	if got := formatSources(ts); got != "a.example, b.example, c.example, d.example, e.example" {
+		t.Errorf("[AC-034] formatSources = %q", got)
 	}
-	ts = append(ts, IndexTarget{Site: "f.example"}, IndexTarget{Site: "g.example"})
-	if got := FormatSources(ts); got != "a.example, b.example, c.example, d.example, e.example and 2 more" {
-		t.Errorf("[AC-034] FormatSources = %q", got)
+	ts = append(ts, indexTarget{Site: "f.example"}, indexTarget{Site: "g.example"})
+	if got := formatSources(ts); got != "a.example, b.example, c.example, d.example, e.example and 2 more" {
+		t.Errorf("[AC-034] formatSources = %q", got)
 	}
 
 	// The key sentence.
-	sel := IndexSelection{CountedWithoutKey: true}
+	sel := indexSelection{CountedWithoutKey: true}
 	if got := sel.KeySentence("2.6.2", testCompare); got != KeyTextNotKnown {
 		t.Errorf("[AC-033] sentence on apt 2.6.2 = %q", got)
 	}
@@ -709,17 +709,17 @@ func TestIndex_PD_AC033_QA_SizeLimitsAndLabelsAreExact(t *testing.T) {
 	if got := sel.KeySentence("2.6.2", testCompare); got != KeyTextNotNamed {
 		t.Errorf("[AC-033] sentence when some stanza names a key = %q", got)
 	}
-	if got := (IndexSelection{}).KeySentence("2.6.2", testCompare); got != "" {
+	if got := (indexSelection{}).KeySentence("2.6.2", testCompare); got != "" {
 		t.Errorf("[AC-033] a sentence although every counted index names a key: %q", got)
 	}
 
 	// Archive rows: the match needs every field the row names.
-	drow, _ := ArchiveRowFor(OSRelease{ID: "debian", Codename: "bookworm"})
-	dt := IndexTarget{Origin: "Debian", Label: "Debian-Security", Codename: "bookworm-security", CreatedBy: "Packages"}
-	for name, f := range map[string]func(*IndexTarget){
-		"created by": func(x *IndexTarget) { x.CreatedBy = "Contents" },
-		"origin":     func(x *IndexTarget) { x.Origin = "Other" },
-		"label":      func(x *IndexTarget) { x.Label = "Other" },
+	drow, _ := archiveRowFor(osRelease{ID: "debian", Codename: "bookworm"})
+	dt := indexTarget{Origin: "Debian", Label: "Debian-Security", Codename: "bookworm-security", CreatedBy: "Packages"}
+	for name, f := range map[string]func(*indexTarget){
+		"created by": func(x *indexTarget) { x.CreatedBy = "Contents" },
+		"origin":     func(x *indexTarget) { x.Origin = "Other" },
+		"label":      func(x *indexTarget) { x.Label = "Other" },
 	} {
 		x := dt
 		f(&x)
@@ -732,11 +732,11 @@ func TestIndex_PD_AC033_QA_SizeLimitsAndLabelsAreExact(t *testing.T) {
 // Covers AC-033
 func TestIndexReader_PD_AC033_QA_ReaderLimitsAreExact(t *testing.T) {
 	stanza := "Package: foo\nVersion: 2\nArchitecture: amd64\n\n"
-	r := NewIndexReader(map[string]bool{"foo": true}, NewIndexOffers(), int64(len(stanza)))
+	r := newIndexReader(map[string]bool{"foo": true}, newIndexOffers(), int64(len(stanza)))
 	if _, err := r.Write([]byte(stanza)); err != nil {
 		t.Errorf("[AC-033] a list of exactly the limit: %v", err)
 	}
-	r = NewIndexReader(map[string]bool{"foo": true}, NewIndexOffers(), int64(len(stanza)-1))
+	r = newIndexReader(map[string]bool{"foo": true}, newIndexOffers(), int64(len(stanza)-1))
 	if _, err := r.Write([]byte(stanza)); err == nil {
 		t.Errorf("[AC-033] a list over the limit was read")
 	}
@@ -744,49 +744,49 @@ func TestIndexReader_PD_AC033_QA_ReaderLimitsAreExact(t *testing.T) {
 	pkg := func(n int) string {
 		return "Package: foo" + strings.Repeat("o", n-12) + "\nVersion: 2\nArchitecture: amd64\n\n"
 	}
-	r = NewIndexReader(map[string]bool{"zz": true}, NewIndexOffers(), 0)
+	r = newIndexReader(map[string]bool{"zz": true}, newIndexOffers(), 0)
 	r.Write([]byte(pkg(maxIndexLine)))
 	if err := r.Finish(); err != nil {
 		t.Errorf("[AC-033] a Package line of exactly %d bytes: %v", maxIndexLine, err)
 	}
-	r = NewIndexReader(map[string]bool{"zz": true}, NewIndexOffers(), 0)
+	r = newIndexReader(map[string]bool{"zz": true}, newIndexOffers(), 0)
 	_, werr := r.Write([]byte(pkg(maxIndexLine + 1)))
 	if werr == nil && r.Finish() == nil {
 		t.Errorf("[AC-033] a Package line of %d bytes was read", maxIndexLine+1)
 	}
 	// A long line of a field we do not read is fine; so is a continuation line.
-	r = NewIndexReader(map[string]bool{"foo": true}, NewIndexOffers(), 0)
+	r = newIndexReader(map[string]bool{"foo": true}, newIndexOffers(), 0)
 	r.Write([]byte("Package: foo\nDescription: " + strings.Repeat("d", 6000) + "\n more text\n\tmore\nVersion: 2\nArchitecture: amd64\n\n"))
 	if err := r.Finish(); err != nil {
 		t.Errorf("[AC-033] a long description: %v", err)
 	}
 	// The last stanza without a closing blank line still counts.
-	offers := NewIndexOffers()
-	r = NewIndexReader(map[string]bool{"foo": true}, offers, 0)
+	offers := newIndexOffers()
+	r = newIndexReader(map[string]bool{"foo": true}, offers, 0)
 	r.Write([]byte("Package: foo\nVersion: 2\nArchitecture: amd64"))
 	if err := r.Finish(); err != nil || !offers.Has("foo", "amd64", "2") {
 		t.Errorf("[AC-033] last stanza without line end: %v %v", err, offers.byName)
 	}
 	// Only wanted names are kept, a wanted name needs the grammar.
-	offers = NewIndexReader(map[string]bool{"foo": true}, NewIndexOffers(), 0).offers
-	r = NewIndexReader(map[string]bool{"foo": true}, offers, 0)
+	offers = newIndexReader(map[string]bool{"foo": true}, newIndexOffers(), 0).offers
+	r = newIndexReader(map[string]bool{"foo": true}, offers, 0)
 	r.Write([]byte("Package: other\nVersion: 2\nArchitecture: amd64\n\nPackage: foo\nVersion: 2\nArchitecture: amd64\n\n"))
 	if err := r.Finish(); err != nil || len(offers.byName) != 1 {
 		t.Errorf("[AC-033] kept %v, %v", offers.byName, err)
 	}
-	r = NewIndexReader(map[string]bool{"foo": true}, NewIndexOffers(), 0)
+	r = newIndexReader(map[string]bool{"foo": true}, newIndexOffers(), 0)
 	r.Write([]byte("Package: foo\nVersion: 2 3\nArchitecture: amd64\n\n"))
 	if err := r.Finish(); err == nil {
 		t.Errorf("[AC-033] an installed package with a bad version in the list was read")
 	}
 	// After a fault every later write fails.
-	r = NewIndexReader(map[string]bool{"foo": true}, NewIndexOffers(), 0)
+	r = newIndexReader(map[string]bool{"foo": true}, newIndexOffers(), 0)
 	r.Write([]byte("garbage\n"))
 	if _, err := r.Write([]byte("Package: foo\n")); err == nil {
 		t.Errorf("[AC-033] a write after a fault succeeded")
 	}
 	// Higher offers: same or all architecture, or an all instance against any build.
-	o := NewIndexOffers()
+	o := newIndexOffers()
 	_ = o.add("pp", "all", "3")
 	_ = o.add("qq", "i386", "3")
 	if !o.OffersHigher("pp", "amd64", "2", testCompare) || o.OffersHigher("pp", "amd64", "3", testCompare) {
@@ -795,13 +795,13 @@ func TestIndexReader_PD_AC033_QA_ReaderLimitsAreExact(t *testing.T) {
 	if o.OffersHigher("qq", "amd64", "2", testCompare) || !o.OffersHigher("qq", "all", "2", testCompare) {
 		t.Errorf("[AC-034] an i386 build offered for an amd64 instance counts")
 	}
-	// ComputeLeftOut: one package counts once, reasons, and the proof sentence.
+	// computeLeftOut: one package counts once, reasons, and the proof sentence.
 	st := qaState(t, qaRow("pp", "amd64", "2", "install"), qaRow("pp", "i386", "2", "install"), qaRow("qq", "amd64", "2", "install"), qaRow("rr", "amd64", "2", "install"))
-	counted, dropped := NewIndexOffers(), NewIndexOffers()
+	counted, dropped := newIndexOffers(), newIndexOffers()
 	_ = counted.add("pp", "all", "3")
 	_ = counted.add("rr", "amd64", "3")
 	_ = dropped.add("qq", "amd64", "3")
-	sum := ComputeLeftOut(st, counted, dropped, true, map[string]bool{"rr": true}, map[string]LeftOut{"pp": {Name: "pp", Reason: LeftOutHeld}}, testCompare)
+	sum := computeLeftOut(st, counted, dropped, true, map[string]bool{"rr": true}, map[string]LeftOut{"pp": {Name: "pp", Reason: LeftOutHeld}}, testCompare)
 	if len(sum.Items) != 2 || sum.Items[0].Name != "pp" || sum.Items[0].Reason != LeftOutHeld || sum.Items[1].Name != "qq" || sum.Items[1].Reason != LeftOutUncounted {
 		t.Errorf("[AC-034] left out = %+v", sum.Items)
 	}
@@ -811,7 +811,7 @@ func TestIndexReader_PD_AC033_QA_ReaderLimitsAreExact(t *testing.T) {
 	if (LeftOutSummary{ListsDropped: true}).NoneAvailableProven() || !(LeftOutSummary{}).NoneAvailableProven() {
 		t.Errorf("[AC-034] the proof of none depends on the dropped lists")
 	}
-	sum = ComputeLeftOut(st, counted, dropped, false, map[string]bool{"rr": true, "pp": true, "qq": true}, nil, testCompare)
+	sum = computeLeftOut(st, counted, dropped, false, map[string]bool{"rr": true, "pp": true, "qq": true}, nil, testCompare)
 	if sum.Count() != 0 {
 		t.Errorf("[AC-034] packages in T were counted as left out: %+v", sum.Items)
 	}

@@ -6,9 +6,9 @@ import (
 	"testing"
 )
 
-func debianRow(t *testing.T, codename string) ArchiveRow {
+func debianRow(t *testing.T, codename string) archiveRow {
 	t.Helper()
-	row, ok := ArchiveRowFor(OSRelease{ID: "debian", Codename: codename})
+	row, ok := archiveRowFor(osRelease{ID: "debian", Codename: codename})
 	if !ok {
 		t.Fatalf("no archive row for debian %s", codename)
 	}
@@ -16,35 +16,35 @@ func debianRow(t *testing.T, codename string) ArchiveRow {
 }
 
 func TestOSRelease_PD_AC033_Parse(t *testing.T) {
-	o, err := ParseOSRelease("PRETTY_NAME=\"x y\"\nID=debian\nVERSION_CODENAME=trixie\n")
+	o, err := parseOSRelease("PRETTY_NAME=\"x y\"\nID=debian\nVERSION_CODENAME=trixie\n")
 	if err != nil || o.ID != "debian" || o.Codename != "trixie" {
 		t.Fatalf("[AC-033] os-release = %+v, %v", o, err)
 	}
-	o, err = ParseOSRelease("ID=\"ubuntu\"\nVERSION_CODENAME='noble'\n")
+	o, err = parseOSRelease("ID=\"ubuntu\"\nVERSION_CODENAME='noble'\n")
 	if err != nil || o.ID != "ubuntu" || o.Codename != "noble" {
 		t.Fatalf("[AC-033] quoted os-release = %+v, %v", o, err)
 	}
 	for _, bad := range []string{"ID=Debian\n", "ID=de bian\n", "ID=\n", "VERSION_CODENAME=tri;xie\n", "ID=debian\x00\n", strings.Repeat("#", MaxOSReleaseBytes+1)} {
-		_, err := ParseOSRelease(bad)
+		_, err := parseOSRelease(bad)
 		wantRefusal(t, err, PlanRefuseSecurityUnknown)
 	}
 }
 
 func TestArchive_PD_AC033_ClosedTable(t *testing.T) {
 	cases := []struct {
-		o    OSRelease
+		o    osRelease
 		ok   bool
-		want ArchiveRow
+		want archiveRow
 	}{
-		{OSRelease{"debian", "trixie"}, true, ArchiveRow{Origin: "Debian", Label: "Debian-Security", Codename: "trixie-security"}},
-		{OSRelease{"ubuntu", "noble"}, true, ArchiveRow{Origin: "Ubuntu", Label: "Ubuntu", Suite: "noble-security"}},
-		{OSRelease{"raspbian", "bookworm"}, false, ArchiveRow{}},
-		{OSRelease{"debian", ""}, false, ArchiveRow{}},
-		{OSRelease{"", "bookworm"}, false, ArchiveRow{}},
-		{OSRelease{"linuxmint", "wilma"}, false, ArchiveRow{}},
+		{osRelease{"debian", "trixie"}, true, archiveRow{Origin: "Debian", Label: "Debian-Security", Codename: "trixie-security"}},
+		{osRelease{"ubuntu", "noble"}, true, archiveRow{Origin: "Ubuntu", Label: "Ubuntu", Suite: "noble-security"}},
+		{osRelease{"raspbian", "bookworm"}, false, archiveRow{}},
+		{osRelease{"debian", ""}, false, archiveRow{}},
+		{osRelease{"", "bookworm"}, false, archiveRow{}},
+		{osRelease{"linuxmint", "wilma"}, false, archiveRow{}},
 	}
 	for _, tc := range cases {
-		row, ok := ArchiveRowFor(tc.o)
+		row, ok := archiveRowFor(tc.o)
 		if ok != tc.ok {
 			t.Errorf("[AC-033] %+v: ok = %v, want %v", tc.o, ok, tc.ok)
 			continue
@@ -57,14 +57,14 @@ func TestArchive_PD_AC033_ClosedTable(t *testing.T) {
 
 func TestIndexTargets_PD_AC033_RecordedOutput(t *testing.T) {
 	for _, rel := range plainReleases {
-		targets, err := ParseIndexTargets(recorded(t, rel, "indextargets"))
+		targets, err := parseIndexTargets(recorded(t, rel, "indextargets"))
 		if err != nil {
 			t.Fatalf("[AC-033] %s: %v", rel, err)
 		}
 		if len(targets) != 2 {
 			t.Fatalf("[AC-033] %s: %d targets, want 2", rel, len(targets))
 		}
-		sel, err := SelectSecurityIndexes(debianRow(t, rel), targets)
+		sel, err := selectSecurityIndexes(debianRow(t, rel), targets)
 		if err != nil {
 			t.Fatalf("[AC-033] %s: %v", rel, err)
 		}
@@ -95,7 +95,7 @@ func TestIndexTargets_PD_AC033_RefusedOutput(t *testing.T) {
 		"timed out":        {Stdout: ok, TimedOut: true},
 	}
 	for name, out := range bad {
-		if _, err := ParseIndexTargets(out); err == nil {
+		if _, err := parseIndexTargets(out); err == nil {
 			t.Errorf("[AC-033] %s must refuse", name)
 		} else {
 			wantRefusal(t, err, PlanRefuseSecurityUnknown)
@@ -106,27 +106,27 @@ func TestIndexTargets_PD_AC033_RefusedOutput(t *testing.T) {
 func TestKeyRule_PD_AC033_SignedBy(t *testing.T) {
 	row := debianRow(t, "trixie")
 	const own = "/usr/share/keyrings/debian-archive-keyring.gpg"
-	mk := func(file, signed string, has bool) IndexTarget {
-		return IndexTarget{Origin: "Debian", Label: "Debian-Security", Codename: "trixie-security", CreatedBy: "Packages",
+	mk := func(file, signed string, has bool) indexTarget {
+		return indexTarget{Origin: "Debian", Label: "Debian-Security", Codename: "trixie-security", CreatedBy: "Packages",
 			Filename: "/var/lib/apt/lists/" + file, SignedBy: signed, HasSignedBy: has}
 	}
 	cases := []struct {
 		name               string
-		targets            []IndexTarget
+		targets            []indexTarget
 		counted, dropped   int
 		withoutKey, anyKey bool
 	}{
-		{"proven key counts", []IndexTarget{mk("a", own, true)}, 1, 0, false, true},
-		{"foreign key is dropped", []IndexTarget{mk("a", "/etc/apt/keyrings/evil.gpg", true), mk("b", own, true)}, 1, 1, false, true},
-		{"only a foreign key", []IndexTarget{mk("a", "/etc/apt/keyrings/evil.gpg", true)}, 0, 1, false, true},
-		{"no key and no proof counts", []IndexTarget{mk("a", "", false)}, 1, 0, true, false},
-		{"no key beside a proven one is dropped", []IndexTarget{mk("a", "", false), mk("b", own, true)}, 1, 1, false, true},
-		{"empty key is a key that is not ours", []IndexTarget{mk("a", "", true)}, 0, 1, false, true},
-		{"two keys named is not ours", []IndexTarget{mk("a", own+" /etc/apt/keyrings/x.gpg", true)}, 0, 1, false, true},
+		{"proven key counts", []indexTarget{mk("a", own, true)}, 1, 0, false, true},
+		{"foreign key is dropped", []indexTarget{mk("a", "/etc/apt/keyrings/evil.gpg", true), mk("b", own, true)}, 1, 1, false, true},
+		{"only a foreign key", []indexTarget{mk("a", "/etc/apt/keyrings/evil.gpg", true)}, 0, 1, false, true},
+		{"no key and no proof counts", []indexTarget{mk("a", "", false)}, 1, 0, true, false},
+		{"no key beside a proven one is dropped", []indexTarget{mk("a", "", false), mk("b", own, true)}, 1, 1, false, true},
+		{"empty key is a key that is not ours", []indexTarget{mk("a", "", true)}, 0, 1, false, true},
+		{"two keys named is not ours", []indexTarget{mk("a", own+" /etc/apt/keyrings/x.gpg", true)}, 0, 1, false, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			sel, err := SelectSecurityIndexes(row, tc.targets)
+			sel, err := selectSecurityIndexes(row, tc.targets)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -139,27 +139,27 @@ func TestKeyRule_PD_AC033_SignedBy(t *testing.T) {
 
 func TestKeyRule_PD_AC033_NoMatchingArchiveIsR13(t *testing.T) {
 	row := debianRow(t, "trixie")
-	_, err := SelectSecurityIndexes(row, []IndexTarget{{Origin: "Debian", Label: "Debian", Codename: "trixie", CreatedBy: "Packages", Filename: "/var/lib/apt/lists/x"}})
+	_, err := selectSecurityIndexes(row, []indexTarget{{Origin: "Debian", Label: "Debian", Codename: "trixie", CreatedBy: "Packages", Filename: "/var/lib/apt/lists/x"}})
 	wantRefusal(t, err, PlanRefuseSecurityUnknown)
-	_, err = SelectSecurityIndexes(row, nil)
+	_, err = selectSecurityIndexes(row, nil)
 	wantRefusal(t, err, PlanRefuseSecurityUnknown)
-	_, err = SelectSecurityIndexes(row, []IndexTarget{{Origin: "Debian", Label: "Debian-Security", Codename: "trixie-security", CreatedBy: "Packages", Filename: "/etc/passwd"}})
+	_, err = selectSecurityIndexes(row, []indexTarget{{Origin: "Debian", Label: "Debian-Security", Codename: "trixie-security", CreatedBy: "Packages", Filename: "/etc/passwd"}})
 	wantRefusal(t, err, PlanRefuseSecurityUnknown)
 }
 
 func TestKeyRule_PD_AC033_KeySentence(t *testing.T) {
 	apt2, apt3 := "2.6.2", "3.0.4"
-	sel := IndexSelection{CountedWithoutKey: true}
+	sel := indexSelection{CountedWithoutKey: true}
 	if got := sel.KeySentence(apt2, testCompare); got != KeyTextNotKnown {
 		t.Errorf("[AC-033] apt 2 sentence = %q", got)
 	}
 	if got := sel.KeySentence(apt3, testCompare); got != KeyTextNotNamed {
 		t.Errorf("[AC-033] apt 3 sentence = %q", got)
 	}
-	if got := (IndexSelection{CountedWithoutKey: true, AnyKeyReported: true}).KeySentence(apt2, testCompare); got != KeyTextNotNamed {
+	if got := (indexSelection{CountedWithoutKey: true, AnyKeyReported: true}).KeySentence(apt2, testCompare); got != KeyTextNotNamed {
 		t.Errorf("[AC-033] sentence when another stanza reports a key = %q", got)
 	}
-	if got := (IndexSelection{}).KeySentence(apt2, testCompare); got != "" {
+	if got := (indexSelection{}).KeySentence(apt2, testCompare); got != "" {
 		t.Errorf("[AC-033] every counted index has a key, sentence = %q, want empty", got)
 	}
 }
@@ -170,25 +170,25 @@ func TestListFile_PD_AC033_OnlyDirectChildren(t *testing.T) {
 		"/var/lib/apt/lists/../../etc/passwd", "/var/lib/apt/lists/a/b", "/etc/passwd", "var/lib/apt/lists/x", "/var/lib/apt/lists/.hidden",
 		"/var/lib/apt/lists/a b", "/var/lib/apt/lists/a\nb", "/var/lib/apt/lists/" + strings.Repeat("x", 256), "/var/lib/apt/lists//x"}
 	for _, p := range good {
-		if !ValidListFile(p) {
+		if !validListFile(p) {
 			t.Errorf("[AC-033] %q must pass", p)
 		}
 	}
 	for _, p := range bad {
-		if ValidListFile(p) {
+		if validListFile(p) {
 			t.Errorf("[AC-033] %q must fail", p)
 		}
 	}
 }
 
-func readOffers(t *testing.T, rel, file string, wanted ...string) *IndexOffers {
+func readOffers(t *testing.T, rel, file string, wanted ...string) *indexOffers {
 	t.Helper()
 	w := map[string]bool{}
 	for _, n := range wanted {
 		w[n] = true
 	}
-	offers := NewIndexOffers()
-	r := NewIndexReader(w, offers, 0)
+	offers := newIndexOffers()
+	r := newIndexReader(w, offers, 0)
 	if _, err := r.Write([]byte(mustRecording(t, rel, file))); err != nil {
 		t.Fatalf("%s/%s: %v", rel, file, err)
 	}
@@ -217,8 +217,8 @@ func TestIndexReader_PD_AC033_RecordedPackagesList(t *testing.T) {
 func TestIndexReader_PD_AC033_ChunkedWritesGiveTheSameAnswer(t *testing.T) {
 	text := mustRecording(t, "trixie", "packages_sec.stdout")
 	for _, size := range []int{1, 2, 7, 64, len(text)} {
-		offers := NewIndexOffers()
-		r := NewIndexReader(map[string]bool{"sec-a": true}, offers, 0)
+		offers := newIndexOffers()
+		r := newIndexReader(map[string]bool{"sec-a": true}, offers, 0)
 		for i := 0; i < len(text); i += size {
 			end := min(i+size, len(text))
 			if _, err := r.Write([]byte(text[i:end])); err != nil {
@@ -243,7 +243,7 @@ func TestIndexReader_PD_AC033_HostileListsRefuse(t *testing.T) {
 		"overlong field":               "Package: sec-a\nVersion: " + strings.Repeat("1", maxIndexLine) + "\nArchitecture: all\n\n",
 	}
 	for name, text := range cases {
-		r := NewIndexReader(map[string]bool{"sec-a": true}, NewIndexOffers(), 0)
+		r := newIndexReader(map[string]bool{"sec-a": true}, newIndexOffers(), 0)
 		_, err := r.Write([]byte(text))
 		if err == nil {
 			err = r.Finish()
@@ -253,17 +253,17 @@ func TestIndexReader_PD_AC033_HostileListsRefuse(t *testing.T) {
 		}
 	}
 	// A stanza of a package that is not installed is not looked at beyond its fields.
-	r := NewIndexReader(map[string]bool{"sec-a": true}, NewIndexOffers(), 0)
+	r := newIndexReader(map[string]bool{"sec-a": true}, newIndexOffers(), 0)
 	if _, err := r.Write([]byte("Package: Weird_Name\nVersion: x y\nArchitecture: all\n\n" + good)); err != nil || r.Finish() != nil {
 		t.Errorf("[AC-033] a stanza of an unrelated package with odd values must be skipped, err %v", err)
 	}
 }
 
 func TestIndexReader_PD_AC033_LimitStopsTheRead(t *testing.T) {
-	r := NewIndexReader(map[string]bool{}, NewIndexOffers(), 64)
+	r := newIndexReader(map[string]bool{}, newIndexOffers(), 64)
 	_, err := r.Write([]byte(strings.Repeat("Package: aaaa\nVersion: 1\nArchitecture: all\n\n", 4)))
-	if !errors.Is(err, ErrIndexTooLarge) {
-		t.Fatalf("[AC-033] err = %v, want ErrIndexTooLarge", err)
+	if !errors.Is(err, errIndexTooLarge) {
+		t.Fatalf("[AC-033] err = %v, want errIndexTooLarge", err)
 	}
 	if _, err = r.Write([]byte("x")); err == nil {
 		t.Error("[AC-033] a reader that failed must keep failing")
@@ -271,7 +271,7 @@ func TestIndexReader_PD_AC033_LimitStopsTheRead(t *testing.T) {
 }
 
 func TestOffers_PD_AC034_OfferPerPackageIsBounded(t *testing.T) {
-	o := NewIndexOffers()
+	o := newIndexOffers()
 	var err error
 	for i := 0; i <= maxOffersPerPackage; i++ {
 		err = o.add("aa", "all", strings.Repeat("1", 1)+strings.Repeat(".1", i))
@@ -283,14 +283,14 @@ func TestOffers_PD_AC034_OfferPerPackageIsBounded(t *testing.T) {
 
 func TestLeftOut_PD_AC034_CountsAndReasons(t *testing.T) {
 	state := stateFrom(t, "amd64", "in-t\tall\t1\tinstall\tinstalled\nheldp\tall\t1\thold\tinstalled\nfam\tall\t1\tinstall\tinstalled\nother\tall\t1\tinstall\tinstalled\nonlydrop\tall\t1\tinstall\tinstalled\ncurrent\tall\t5\tinstall\tinstalled\n")
-	counted, dropped := NewIndexOffers(), NewIndexOffers()
+	counted, dropped := newIndexOffers(), newIndexOffers()
 	for _, n := range []string{"in-t", "heldp", "fam", "other"} {
 		_ = counted.add(n, "all", "2")
 	}
 	_ = counted.add("current", "all", "5")
 	_ = dropped.add("onlydrop", "all", "2")
 	why := map[string]LeftOut{"heldp": {Name: "heldp", Reason: LeftOutHeld}, "fam": {Name: "fam", Reason: LeftOutFamily, Detail: "x"}}
-	sum := ComputeLeftOut(state, counted, dropped, true, map[string]bool{"in-t": true}, why, testCompare)
+	sum := computeLeftOut(state, counted, dropped, true, map[string]bool{"in-t": true}, why, testCompare)
 	got := map[string]string{}
 	for _, it := range sum.Items {
 		got[it.Name] = it.Reason
@@ -316,17 +316,17 @@ func TestLeftOut_PD_AC034_CountsAndReasons(t *testing.T) {
 
 func TestLeftOut_PD_AC034_NoneAvailableNeedsProof(t *testing.T) {
 	state := stateFrom(t, "amd64", "a-pkg\tall\t1\tinstall\tinstalled\n")
-	empty := NewIndexOffers()
-	if s := ComputeLeftOut(state, empty, empty, false, nil, nil, testCompare); !s.NoneAvailableProven() {
+	empty := newIndexOffers()
+	if s := computeLeftOut(state, empty, empty, false, nil, nil, testCompare); !s.NoneAvailableProven() {
 		t.Error("[AC-034] nothing offered, nothing dropped: none available is proven")
 	}
-	if s := ComputeLeftOut(state, empty, empty, true, nil, nil, testCompare); s.NoneAvailableProven() {
+	if s := computeLeftOut(state, empty, empty, true, nil, nil, testCompare); s.NoneAvailableProven() {
 		t.Error("[AC-034] a dropped list means that none available is not proven")
 	}
 }
 
 func TestOffers_PD_AC034_HigherVersionAcrossAll(t *testing.T) {
-	o := NewIndexOffers()
+	o := newIndexOffers()
 	_ = o.add("p-one", "all", "2")
 	_ = o.add("p-two", "i386", "2")
 	cases := []struct {
@@ -346,7 +346,7 @@ func TestOffers_PD_AC034_HigherVersionAcrossAll(t *testing.T) {
 func TestSources_PD_AC034_Labels(t *testing.T) {
 	cases := map[string]string{"https://security.debian.org/debian-security": "security.debian.org", "http://deb.debian.org/debian": "deb.debian.org", "file:/srv/main": "file:/srv/main"}
 	for site, want := range cases {
-		got := SourceLabel(site)
+		got := sourceLabel(site)
 		if got != want && got == "" {
 			t.Errorf("[AC-034] label of %q is empty", site)
 		}
@@ -354,10 +354,10 @@ func TestSources_PD_AC034_Labels(t *testing.T) {
 			t.Errorf("[AC-034] label of %q is %d bytes", site, len(got))
 		}
 	}
-	if got := SourceLabel("evil\x1b[31m.example/"); strings.ContainsAny(got, "\x1b\n") {
+	if got := sourceLabel("evil\x1b[31m.example/"); strings.ContainsAny(got, "\x1b\n") {
 		t.Errorf("[AC-034] label %q holds a control character", got)
 	}
-	if got := SourceLabel(strings.Repeat("a", 1000)); len(got) > MaxSourceLabelBytes {
+	if got := sourceLabel(strings.Repeat("a", 1000)); len(got) > MaxSourceLabelBytes {
 		t.Errorf("[AC-034] long label is %d bytes", len(got))
 	}
 }
@@ -366,17 +366,17 @@ func FuzzIndexTargets_PD_AC033(f *testing.F) {
 	f.Add(mustRecordingF("trixie", "indextargets.stdout"))
 	f.Add("Filename: /var/lib/apt/lists/x\nSigned-By: /a\n\n")
 	f.Fuzz(func(t *testing.T, text string) {
-		targets, err := ParseIndexTargets(PlanOutput{Stdout: text})
+		targets, err := parseIndexTargets(PlanOutput{Stdout: text})
 		if err != nil {
 			return
 		}
 		row := debianRow(t, "trixie")
-		sel, err := SelectSecurityIndexes(row, targets)
+		sel, err := selectSecurityIndexes(row, targets)
 		if err != nil {
 			return
 		}
-		for _, tg := range append(append([]IndexTarget{}, sel.Counted...), sel.Dropped...) {
-			if !ValidListFile(tg.Filename) {
+		for _, tg := range append(append([]indexTarget{}, sel.Counted...), sel.Dropped...) {
+			if !validListFile(tg.Filename) {
 				t.Fatalf("[AC-033] selected file %q lies outside the lists directory", tg.Filename)
 			}
 		}
@@ -390,8 +390,8 @@ func FuzzIndexReader_PD_AC033(f *testing.F) {
 		if chunk < 1 {
 			chunk = 1
 		}
-		offers := NewIndexOffers()
-		r := NewIndexReader(map[string]bool{"sec-a": true, "aa": true}, offers, 1<<16)
+		offers := newIndexOffers()
+		r := newIndexReader(map[string]bool{"sec-a": true, "aa": true}, offers, 1<<16)
 		for i := 0; i < len(text); i += chunk {
 			if _, err := r.Write([]byte(text[i:min(i+chunk, len(text))])); err != nil {
 				return
@@ -413,7 +413,7 @@ func FuzzIndexReader_PD_AC033(f *testing.F) {
 func FuzzOSRelease_PD_AC033(f *testing.F) {
 	f.Add("ID=debian\nVERSION_CODENAME=trixie\n")
 	f.Fuzz(func(t *testing.T, text string) {
-		o, err := ParseOSRelease(text)
+		o, err := parseOSRelease(text)
 		if err != nil {
 			return
 		}
