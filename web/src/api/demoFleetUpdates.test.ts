@@ -74,3 +74,24 @@ describe('[PATCH-DASH-001 AC-059] the demo shows every host state', () => {
     expect(Date.now() - Date.parse(fresh.updates_at!)).toBeLessThan(60 * 60 * 1000)
   })
 })
+
+describe('[PATCH-DASH-001 AC-026] the demo shows Check now in each state', () => {
+  const checks = () => demoData.getFleetUpdates()!.hosts.map(h => h.actions.check)
+
+  it('offers Check now on a host, refuses it too soon, with patching off, on a non-apt host and offline', () => {
+    const codes = new Set(checks().map(c => (c.available ? 'available' : c.code)))
+    for (const wanted of ['available', 'refused_check_too_soon', 'refused_patching_off', 'refused_not_apt', 'refused_offline']) {
+      expect(codes.has(wanted), wanted).toBe(true)
+    }
+  })
+
+  it('gives every refusal a message, never only a code', () => {
+    for (const c of checks().filter(c => !c.available)) expect(c.message, c.code).toBeTruthy()
+  })
+
+  it('finishes a demo Check now without a network call', async () => {
+    const command = await demoClient.api.sendCommand('dev', 'os_check_updates', {})
+    expect(command.action).toBe('os_check_updates')
+    expect(command.status).toBe('succeeded')
+  })
+})

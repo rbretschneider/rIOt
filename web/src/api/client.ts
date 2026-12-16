@@ -212,7 +212,8 @@ export const api = {
     if (!res.ok) {
       const err = await res.json().catch(() => ({ error: `HTTP ${res.status}` }))
       throwIfCommandConflict(res.status, err)
-      throw new ApiError(res.status, err.error || `HTTP ${res.status}`)
+      const retryAfter = Number(res.headers?.get?.('Retry-After'))
+      throw new ApiError(res.status, err.error || `HTTP ${res.status}`, typeof err.code === 'string' ? err.code : undefined, Number.isFinite(retryAfter) && retryAfter > 0 ? { retry_after_s: retryAfter } : undefined)
     }
     return res.json()
   },
@@ -508,7 +509,8 @@ export const api = {
     }
     if (!res.ok) {
       const err = await res.json().catch(() => ({ error: `HTTP ${res.status}` }))
-      throw new ApiError(res.status, err.error || `HTTP ${res.status}`)
+      const retryAfter = Number(res.headers?.get?.('Retry-After'))
+      throw new ApiError(res.status, err.error || `HTTP ${res.status}`, typeof err.code === 'string' ? err.code : undefined, Number.isFinite(retryAfter) && retryAfter > 0 ? { retry_after_s: retryAfter } : undefined)
     }
     return res.text()
   },

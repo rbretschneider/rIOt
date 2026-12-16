@@ -33,6 +33,7 @@ export type CommandStatus = (typeof COMMAND_STATUSES)[number]
 // Every action dispatched by internal/agent/commands.go.
 export const COMMAND_ACTIONS = [
   'os_update',
+  'os_check_updates',
   'agent_update',
   'agent_uninstall',
   'reboot',
@@ -143,6 +144,7 @@ export const LABELS: {
   },
   commandAction: {
     os_update: 'OS update',
+    os_check_updates: 'Check now',
     agent_update: 'Agent update',
     agent_uninstall: 'Agent uninstall',
     reboot: 'Reboot',
