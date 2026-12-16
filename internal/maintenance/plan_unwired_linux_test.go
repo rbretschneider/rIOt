@@ -4,7 +4,7 @@ package maintenance
 
 import "testing"
 
-func TestUnwired_PD_AC070_OldCommandCheckRefusesEveryNewCommand(t *testing.T) {
+func TestUnwired_PD_S8_OldCommandCheckRefusesEveryNewCommand(t *testing.T) {
 	plan := PlanArgv{Tokens: []string{"aa", "bb:i386"}, ListFiles: []string{"/var/lib/apt/lists/x_Packages.lz4"}, MarkTokens: []string{"aa"}}
 	inst, _ := InstallCommand(plan.Tokens)
 	proof, _ := ProofCommand(plan.Tokens)
@@ -17,13 +17,13 @@ func TestUnwired_PD_AC070_OldCommandCheckRefusesEveryNewCommand(t *testing.T) {
 	for _, c := range []PlanCommand{inst, proof, dl, mark, cat, StrictRefreshCommand(), FullPlanCommand(), IndexTargetsCommand(),
 		StateQueryCommand(), NativeArchCommand(), CheckCommand()} {
 		if CommandAllowed(c.Path, c.Args) {
-			t.Errorf("[AC-070] the existing command check accepts the new command %s %v", c.Path, c.Args)
+			t.Errorf("[S8] the existing command check accepts the new command %s %v", c.Path, c.Args)
 		}
 		if HoldCommandAllowed(c.Path, c.Args) {
-			t.Errorf("[AC-070] the existing hold command check accepts the new command %s %v", c.Path, c.Args)
+			t.Errorf("[S8] the existing hold command check accepts the new command %s %v", c.Path, c.Args)
 		}
 	}
 	if !CommandAllowed(shared.Path, shared.Args) {
-		t.Errorf("[AC-070] the existing check must keep allowing dpkg --audit")
+		t.Errorf("[S8] the existing check must keep allowing dpkg --audit")
 	}
 }

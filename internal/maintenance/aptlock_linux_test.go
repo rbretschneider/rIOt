@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -634,4 +635,77 @@ func TestReader_PD_C22_ExtendedStatesMissingFileMeansNoMarks(t *testing.T) {
 	if _, err = readAutoMarksAt(p, "amd64"); err == nil {
 		t.Error("[X6] a file that others can write must refuse")
 	}
+}
+
+// The helper process of the next test. It takes the locks, hands them to a
+// child that sleeps, tells its parent, and then waits to be killed.
+func TestLockHelperProcess_PD_AC061(t *testing.T) {
+	root := os.Getenv("RIOT_LOCK_HELPER_ROOT")
+	if root == "" {
+		t.Skip("only runs as the helper of TestLock_PD_AC061_ChildKeepsTheLockWhenTheParentIsKilled")
+	}
+	set, err := AcquireAptLocks(context.Background(), AptLockConfig{Root: root, Wait: 3 * time.Second, Poll: 100 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := set.ChildFiles()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// RunPlanCommand blocks until the child ends; the parent kills this process
+	// first. The child is a sleep that outlives it.
+	go func() {
+		_, _ = RunPlanCommand(context.Background(), func(string, []string) bool { return true }, PlanCommandSpec{
+			Command: PlanCommand{Path: "/bin/sleep", Args: []string{"4"}},
+			Limits:  CommandLimits{Timeout: time.Minute, Grace: time.Second},
+			Files:   files,
+		})
+	}()
+	time.Sleep(500 * time.Millisecond)
+	if err := os.WriteFile(filepath.Join(root, "ready"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Minute)
+}
+
+func TestLock_PD_AC061_ChildKeepsTheLockWhenTheParentIsKilled(t *testing.T) {
+	root := lockRoot(t)
+	cmd := exec.Command(os.Args[0], "-test.run=^TestLockHelperProcess_PD_AC061$")
+	cmd.Env = append(os.Environ(), "RIOT_LOCK_HELPER_ROOT="+root)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	reaped := false
+	defer func() {
+		if !reaped {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+	}()
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		if _, err := os.Stat(filepath.Join(root, "ready")); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("[AC-061] the helper process did not start its child in time")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = cmd.Wait()
+	reaped = true
+	cfg := AptLockConfig{Root: root, Wait: 500 * time.Millisecond, Poll: 100 * time.Millisecond}
+	if _, err := AcquireAptLocks(context.Background(), cfg); RefusalCode(err) != PlanRefuseBusy {
+		t.Errorf("[AC-061][M2] the parent was killed, its child still runs, and the locks are gone: %v", err)
+	}
+	// The child ends after 4 seconds; then the locks are free again.
+	cfg.Wait = 10 * time.Second
+	set, err := AcquireAptLocks(context.Background(), cfg)
+	if err != nil {
+		t.Fatalf("[AC-061] the locks must be free once the child has ended: %v", err)
+	}
+	set.Close()
 }

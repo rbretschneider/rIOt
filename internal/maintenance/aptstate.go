@@ -198,11 +198,13 @@ func (s *DpkgState) ResolveToken(token string) (InstalledPackage, bool) {
 // journal test is JournalRefusal. A failed audit command is R14 too: the state
 // could not be shown to be sound.
 func StateRefusal(state *DpkgState, audit PlanOutput) *Refusal {
-	if !audit.Succeeded() || audit.StderrCut || strings.TrimSpace(audit.Stdout) != "" {
-		return refuse(PlanRefuseStateBroken, "dpkg --audit reports a problem or could not be read")
-	}
+	// Unfinished packages are named first: that is the more useful answer, and
+	// `dpkg --audit` lists the same packages in prose.
 	if names := state.Unfinished(); len(names) > 0 {
 		return refuseNames(PlanRefuseStateBroken, "packages are not fully installed", names)
+	}
+	if !audit.Succeeded() || audit.StderrCut || strings.TrimSpace(audit.Stdout) != "" {
+		return refuse(PlanRefuseStateBroken, "dpkg --audit reports a problem or could not be read")
 	}
 	return nil
 }

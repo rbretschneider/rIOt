@@ -86,7 +86,7 @@ func goFilesOf(t *testing.T, dir string) []string {
 	return out
 }
 
-func TestUnwired_PD_AC070_NothingThatExistedBeforeUsesTheLibrary(t *testing.T) {
+func TestUnwired_PD_S8_NothingThatExistedBeforeUsesTheLibrary(t *testing.T) {
 	lib := libraryNames(t)
 	isLibraryFile := map[string]bool{}
 	for _, f := range planLibraryFiles {
@@ -149,18 +149,18 @@ func TestUnwired_PD_AC070_NothingThatExistedBeforeUsesTheLibrary(t *testing.T) {
 	}
 	sort.Strings(offenders)
 	if len(offenders) > 0 {
-		t.Errorf("[AC-070] slice 8 must wire nothing; code that existed before refers to the library:\n%s", strings.Join(offenders, "\n"))
+		t.Errorf("[S8] slice 8 must wire nothing; code that existed before refers to the library:\n%s", strings.Join(offenders, "\n"))
 	}
 }
 
-func TestUnwired_PD_AC070_RequestVersionsAndModesAreUnchanged(t *testing.T) {
+func TestUnwired_PD_S8_RequestVersionsAndModesAreUnchanged(t *testing.T) {
 	if ProtocolVersion != 1 || RequestVersionExtra != 2 {
-		t.Fatalf("[AC-070] versions are %d and %d, want 1 and 2", ProtocolVersion, RequestVersionExtra)
+		t.Fatalf("[S8] versions are %d and %d, want 1 and 2", ProtocolVersion, RequestVersionExtra)
 	}
 	id := uuid.NewString()
 	for _, version := range []int{0, 3, 4, 5, 6, -1} {
 		if err := ValidateRequest(Request{Version: version, CommandID: id, Mode: "full"}); err == nil {
-			t.Errorf("[AC-070] request version %d must still be refused", version)
+			t.Errorf("[S8] request version %d must still be refused", version)
 		}
 	}
 	for _, mode := range []string{"check", "security_only", "selected", "refresh", "patch_selected", "", "FULL"} {
@@ -170,16 +170,16 @@ func TestUnwired_PD_AC070_RequestVersionsAndModesAreUnchanged(t *testing.T) {
 				r.ExtraUpdaters = []string{"dietpi"}
 			}
 			if err := ValidateRequest(r); err == nil {
-				t.Errorf("[AC-070] mode %q (version %d) must still be refused", mode, version)
+				t.Errorf("[S8] mode %q (version %d) must still be refused", mode, version)
 			}
 		}
 	}
 	for _, mode := range []string{"full", "security", "repair"} {
 		if err := ValidateRequest(Request{Version: 1, CommandID: id, Mode: mode}); err != nil {
-			t.Errorf("[AC-070] mode %q of version 1 must still be accepted: %v", mode, err)
+			t.Errorf("[S8] mode %q of version 1 must still be accepted: %v", mode, err)
 		}
 	}
 	if _, err := ParseRequest([]byte(`{"version":3,"command_id":"` + id + `","mode":"check","include_reboot_class":false}`)); err == nil {
-		t.Error("[AC-070] a version 3 check request must be refused")
+		t.Error("[S8] a version 3 check request must be refused")
 	}
 }

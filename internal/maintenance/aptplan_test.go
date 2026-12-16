@@ -85,11 +85,9 @@ func TestSimulation_PD_AC050_RecordedFullPlan(t *testing.T) {
 	for _, rel := range plainReleases {
 		t.Run(rel, func(t *testing.T) {
 			state := recordedState(t, rel, "dpkgquery.stdout")
-			plan, changes := resolvedF(t, rel, "F_clean", state)
+			_, changes := resolvedF(t, rel, "F_clean", state)
 			wantTokens := []string{"gone-pkg", "arch-chg", "auto-f", "both-d", "newdep", "dep-user", "held-e", "ms", "ms:i386",
 				"plain-b", "rm-old", "sec-a", "zfs-dkms", "zfsutils-linux"}
-			// auto-f, held-e, zfs-dkms and zfsutils-linux are in the recording but not in the trimmed state.
-			_ = plan
 			if len(changes) != len(wantTokens) {
 				t.Fatalf("[AC-050] %d changes, want %d: %v", len(changes), len(wantTokens), names(changes))
 			}
