@@ -42,7 +42,7 @@ No file outside ADD section 4 was modified, apart from the test files, testdata 
 | Package lock or root | None. `apt list` and `dpkg --get-selections` are read-only; the helper probe is `riot-maintenance --capabilities`, which needs no root |
 | Added commands per 10 minutes | One `--capabilities` exec (5 s limit, 256-byte output limit) per host, only when the helper or its policy files change or the ten-minute cache expires |
 | Added size per host (measured) | 200 realistic pending packages: 20,278 bytes before, 32,704 after, **62.1 bytes more per package, 12,426 bytes more per report**. ADD estimate: about 90 per package |
-| Bound at the limits | 1,000 rows of four 128-character strings: at most 700 KB (ASCII, about 650 per row, as in the ADD). Worst possible text, 128 characters that JSON writes in six bytes (`<`): below 3.3 MB, which is below the agent's 6 MiB body guard. Held lists: 262,200 bytes for 1,000 names of 128 characters in one list; the ADD's 256 KB is the same figure without JSON quotes and commas. Stored for 30 days like the rest of the report |
+| Bound at the limits | 1,000 rows of four 128-character strings: at most 700 KB (ASCII, about 650 per row, as in the ADD). Worst possible text, 128 characters that JSON writes in six bytes (`<`): below 3.3 MB for the rows and 4.7 MB with both held lists full (measured by QA), which is below the agent's 6 MiB body guard. Held lists: 262,200 bytes for 1,000 names of 128 characters in one list; the ADD's 256 KB is the same figure without JSON quotes and commas. Stored for 30 days like the rest of the report |
 | Retries | None |
 
 ## Test Summary

@@ -216,7 +216,7 @@ func TestApplyListsFreshness_PD_AC004_QA_FutureStampAndMissingTree(t *testing.T)
 }
 
 // Covers AC-003
-func TestCollectDNF_PD_AC003_QA_PartialOutputOfAFailedCheckIsNotReported(t *testing.T) {
+func TestCollectDNF_PD_AC003_QA_PartialOutputOfAFailedCheckIsKeptWithTheFlag(t *testing.T) {
 	const listing = "bash.x86_64   5.2.26-1.fc40   updates\ncurl.x86_64   8.9.1-1.fc40   updates-security\n"
 	build := func(check, sec fakeReply) *models.UpdateInfo {
 		fake := newFakeCommands(t, map[string]fakeReply{rpmCmd: {stdout: "bash\ncurl\n"}, dnfCheckCmd: check, dnfSecCmd: sec})
@@ -227,23 +227,32 @@ func TestCollectDNF_PD_AC003_QA_PartialOutputOfAFailedCheckIsNotReported(t *test
 		return info
 	}
 
-	t.Run("[AC-003] exit 1 with usable rows reports no rows and no counts, only check_failed", func(t *testing.T) {
+	t.Run("[AC-003] exit 1 with usable rows keeps the rows and counts and sets check_failed", func(t *testing.T) {
 		info := build(fakeReply{stdout: listing, code: 1}, fakeReply{stdout: "curl.x86_64 8.9.1-1.fc40 updates-security\n", code: 1})
 		assert.True(t, info.CheckFailed)
-		assert.Equal(t, 0, info.PendingUpdates, "behaviour change: the old code parsed this partial output")
-		assert.Equal(t, 0, info.PendingSecurityCount, "behaviour change: the old code counted 1 here")
-		assert.Empty(t, info.Updates)
+		assert.Nil(t, info.LastCheckTime, "a failed check has no check time")
+		assert.Equal(t, 2, info.PendingUpdates)
+		assert.Equal(t, 1, info.PendingSecurityCount)
+		assert.Len(t, info.Updates, 2)
 	})
 
-	t.Run("[AC-003] a good check with a failed security query keeps the total, loses the security count", func(t *testing.T) {
+	t.Run("[AC-003] error text of a failed check is never a package", func(t *testing.T) {
+		noise := "Error: something\nError: Failed to\nFailed to synchronize\nhttps://mirror.example/repo 404 gone\nCurl.error 28 x y\n"
+		info := build(fakeReply{stdout: noise + listing, code: 1}, fakeReply{stdout: noise, code: 1})
+		assert.True(t, info.CheckFailed)
+		require.Len(t, info.Updates, 2)
+		assert.Equal(t, "bash", info.Updates[0].Name)
+		assert.Equal(t, 0, info.PendingSecurityCount)
+	})
+
+	t.Run("[AC-003] a failed security query proves yes for what it printed and no for nothing", func(t *testing.T) {
 		info := build(fakeReply{stdout: listing, code: 100}, fakeReply{stdout: "curl.x86_64 8.9.1-1.fc40 updates-security\n", code: 1})
 		assert.True(t, info.CheckFailed)
 		assert.Equal(t, 2, info.PendingUpdates)
-		assert.Equal(t, 0, info.PendingSecurityCount)
-		for _, row := range info.Updates {
-			assert.Empty(t, row.Security)
-			assert.False(t, row.IsSecurity)
-		}
+		assert.Equal(t, 1, info.PendingSecurityCount)
+		require.Len(t, info.Updates, 2)
+		assert.Empty(t, info.Updates[0].Security, "not known, never \"no\"")
+		assert.Equal(t, models.SecurityYes, info.Updates[1].Security)
 	})
 }
 
