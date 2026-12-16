@@ -37,6 +37,10 @@ func (*LinuxHost) Run(ctx context.Context, cmd HostCommand) (PlanOutput, error) 
 		_ = closeFiles(cmd.Files())
 		return PlanOutput{}, errors.New("the host runs only commands of a section")
 	}
+	if cmd.Locked() && len(cmd.Files()) != lockDescriptors {
+		_ = closeFiles(cmd.Files())
+		return PlanOutput{}, errors.New("a locked command needs its three lock descriptors")
+	}
 	return runPlanCommand(ctx, func(string, []string) bool { return true }, planCommandSpec{
 		Command: planCommand{Path: cmd.Path(), Args: cmd.Args()}, Limits: cmd.Limits(), Files: cmd.Files(), Sink: cmd.Sink(),
 	})
@@ -55,6 +59,18 @@ func (*LinuxHost) ReadText(file HostFile) (string, error) {
 
 // DpkgJournalNonEmpty reads dpkg's journal directory.
 func (*LinuxHost) DpkgJournalNonEmpty() (bool, error) { return readDpkgJournal() }
+
+// PackageLockBusy probes the dpkg frontend lock: it takes the lock for an instant
+// and closes it again. Another holder makes it busy. A lock file that cannot be
+// opened safely is an error, not "free".
+func (*LinuxHost) PackageLockBusy() (bool, error) {
+	f, err := openLockFile("/" + aptLockRel[0])
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	return lockOFD(f)
+}
 
 // PinFacts looks for a preferences file or any entry in preferences.d. It does not
 // read their content: any entry is taken as a pin, which only makes answers more
@@ -85,19 +101,7 @@ func (*LinuxHost) PinFacts() (PinFacts, error) {
 
 // ConfigFingerprint is the fingerprint of the apt source and preference files,
 // plus the state of /etc/apt/preferences, which the scan does not list.
-func (*LinuxHost) ConfigFingerprint() (string, error) {
-	entries, err := AptSourceEntries("/", aptFingerprintBudget)
-	if err != nil {
-		return "", err
-	}
-	fp := AptSourcesFingerprint(entries)
-	if st, err := os.Lstat("/etc/apt/preferences"); err == nil {
-		fp += "preferences|" + st.ModTime().Format(time.RFC3339Nano) + "\n"
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return "", err
-	}
-	return fp, nil
-}
+func (*LinuxHost) ConfigFingerprint() (string, error) { return configFingerprintAt("/") }
 
 // Now is the wall clock.
 func (*LinuxHost) Now() time.Time { return time.Now() }

@@ -394,10 +394,15 @@ func sourceLabel(site string) string {
 			break
 		}
 	}
+	// apt reports the site with a path (http://deb.debian.org/debian-security):
+	// only the authority is named. The path is cut first, so a "@" in it cannot
+	// pass for the user part (S8-20).
+	if slash := strings.IndexByte(host, '/'); slash >= 0 {
+		host = host[:slash]
+	}
 	if at := strings.LastIndexByte(host, '@'); at >= 0 {
 		host = host[at+1:]
 	}
-	host = strings.TrimSuffix(host, "/")
 	name, port, hasPort := strings.Cut(host, ":")
 	if name == "" || len(host) > MaxSourceLabelBytes || !hostLabel(name) || (hasPort && !digits(port)) {
 		return another
@@ -740,6 +745,10 @@ type LeftOutSummary struct {
 	Items []LeftOut
 	// ListsDropped is true when an index matched the archive but did not count.
 	ListsDropped bool
+	// made is set only by computeLeftOut, so only the result of a security target
+	// can prove "none". A zero value, a summary of a selected target and the summary
+	// of a nil target prove nothing (S8-13).
+	made bool
 }
 
 // Count is the number of left-out packages.
@@ -747,7 +756,7 @@ func (s LeftOutSummary) Count() int { return len(s.Items) }
 
 // NoneAvailableProven is the one case in which a result may say "No security
 // updates are available": nothing was left out and no list was dropped (SEC-017).
-func (s LeftOutSummary) NoneAvailableProven() bool { return len(s.Items) == 0 && !s.ListsDropped }
+func (s LeftOutSummary) NoneAvailableProven() bool { return s.made && len(s.Items) == 0 && !s.ListsDropped }
 
 // computeLeftOut counts every installed package for which a counted or a dropped
 // index offers a higher version than the installed one and which is not in T.
@@ -755,7 +764,7 @@ func (s LeftOutSummary) NoneAvailableProven() bool { return len(s.Items) == 0 &&
 // and family rules; anything else counted is "other", and a package that only a
 // dropped index offers is "uncounted_list".
 func computeLeftOut(state *dpkgState, counted, dropped *indexOffers, droppedAny bool, inT map[string]bool, why map[string]LeftOut, cmp func(a, b string) int) LeftOutSummary {
-	sum := LeftOutSummary{ListsDropped: droppedAny}
+	sum := LeftOutSummary{ListsDropped: droppedAny, made: true}
 	seen := map[string]bool{}
 	for _, p := range state.Installed() {
 		if inT[p.Name+":"+p.Arch] || seen[p.Name] {

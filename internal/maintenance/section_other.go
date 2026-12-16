@@ -30,6 +30,9 @@ func (*LinuxHost) ReadText(HostFile) (string, error) { return "", ErrUnsupported
 // DpkgJournalNonEmpty is only implemented on Linux.
 func (*LinuxHost) DpkgJournalNonEmpty() (bool, error) { return false, ErrUnsupported }
 
+// PackageLockBusy is not available off Linux.
+func (*LinuxHost) PackageLockBusy() (bool, error) { return false, ErrUnsupported }
+
 // PinFacts is only implemented on Linux.
 func (*LinuxHost) PinFacts() (PinFacts, error) { return PinFacts{}, ErrUnsupported }
 

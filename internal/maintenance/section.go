@@ -39,6 +39,7 @@ const (
 	limitProof     = 2 * time.Minute
 	limitCheck     = 90 * time.Second
 	limitMarks     = 75 * time.Second
+	limitRefresh   = 5 * time.Minute
 	installReserve = 15 * time.Minute
 )
 
@@ -82,7 +83,16 @@ type HostCommand struct {
 	sink   io.Writer
 	files  []*os.File
 	sealed bool
+	locked bool
 }
+
+// lockDescriptors is the number of lock descriptors a locked command carries: one
+// for each of the three package locks.
+const lockDescriptors = 3
+
+// Locked is true for a command that must run with the three lock descriptors.
+// A host refuses a locked command that does not carry them (S8-14).
+func (c HostCommand) Locked() bool { return c.locked }
 
 // Path is the program.
 func (c HostCommand) Path() string { return c.path }
@@ -111,6 +121,10 @@ type Host interface {
 	Run(ctx context.Context, cmd HostCommand) (PlanOutput, error)
 	ReadText(file HostFile) (string, error)
 	DpkgJournalNonEmpty() (bool, error)
+	// PackageLockBusy says whether another program holds the dpkg frontend lock
+	// right now. The early check uses it: while it is busy, the state of the
+	// packages is not judged (R14 is left to the locked step).
+	PackageLockBusy() (bool, error)
 	PinFacts() (PinFacts, error)
 	ConfigFingerprint() (string, error)
 	Now() time.Time
@@ -226,7 +240,8 @@ type InstallAttempt struct {
 	target *Target
 	// Output is what the command printed and how it ended.
 	Output PlanOutput
-	// Started is false when the command could not start.
+	// Started is false when the command could not be started; Verify never proves
+	// an install that did not start or did not succeed (S8-17).
 	Started bool
 }
 
@@ -309,12 +324,33 @@ func (s *Section) dispatch(ctx context.Context, cmd planCommand, limits CommandL
 		if files, err = s.locks.ChildFiles(); err != nil {
 			return PlanOutput{}, refuse(PlanRefusePlanUnverified, "the lock descriptors cannot be duplicated: %v", err)
 		}
+		if len(files) != lockDescriptors {
+			_ = closeFiles(files)
+			return PlanOutput{}, refuse(PlanRefusePlanUnverified, "a locked command needs %d lock descriptors, the locks gave %d", lockDescriptors, len(files))
+		}
 	}
-	return s.host.Run(ctx, HostCommand{path: cmd.Path, args: append([]string(nil), cmd.Args...), limits: limits, sink: sink, files: files, sealed: true})
+	return s.host.Run(ctx, HostCommand{path: cmd.Path, args: append([]string(nil), cmd.Args...), limits: limits, sink: sink, files: files, sealed: true, locked: locked})
 }
 
 func quick(timeout time.Duration) CommandLimits {
 	return CommandLimits{Timeout: timeout, Grace: planGraceQuick}
+}
+
+// within caps the limits of one command by what is left of its step. Every step
+// has one deadline, whatever the number of its commands (S8-18); a zero end means
+// the step has no deadline of its own.
+func (s *Section) within(end time.Time, limits CommandLimits) (CommandLimits, error) {
+	if end.IsZero() {
+		return limits, nil
+	}
+	left := end.Sub(s.host.Now())
+	if left <= 0 {
+		return limits, refuse(PlanRefusePlanUnverified, "the step has no time left for another command")
+	}
+	if left < limits.Timeout {
+		limits.Timeout = left
+	}
+	return limits, nil
 }
 
 // ranOK turns a command that could not run to an end into R16.
@@ -329,14 +365,18 @@ func ranOK(out PlanOutput, err error) (PlanOutput, error) {
 }
 
 // readStateOutputs runs the three read-only state commands and parses them.
-func (s *Section) readStateOutputs(ctx context.Context, locked bool) (native string, state *dpkgState, audit PlanOutput, err error) {
+func (s *Section) readStateOutputs(ctx context.Context, locked bool, end time.Time) (native string, state *dpkgState, audit PlanOutput, err error) {
 	run := func(cmd planCommand) (PlanOutput, error) {
+		limits, lerr := s.within(end, quick(limitState))
+		if lerr != nil {
+			return PlanOutput{}, lerr
+		}
 		var out PlanOutput
 		var rerr error
 		if locked {
-			out, rerr = s.run(ctx, cmd, quick(limitState), nil)
+			out, rerr = s.run(ctx, cmd, limits, nil)
 		} else {
-			out, rerr = s.dispatch(ctx, cmd, quick(limitState), nil, false)
+			out, rerr = s.dispatch(ctx, cmd, limits, nil, false)
 		}
 		return ranOK(out, rerr)
 	}
@@ -371,12 +411,27 @@ func EarlyCheck(ctx context.Context, host Host, cfg SectionConfig, names []strin
 		return err
 	}
 	s := &Section{cfg: cfg, host: host}
-	_, state, audit, err := s.readStateOutputs(ctx, false)
+	// The journal is read first (AD-005). While another program holds the package
+	// lock, an interrupted or unfinished state is its business: R14 is left to the
+	// locked step, which waits for the lock (S8-15).
+	busy, berr := host.PackageLockBusy()
+	if berr != nil {
+		return refuse(PlanRefusePlanUnverified, "the package lock cannot be probed: %v", berr)
+	}
+	nonEmpty, jerr := host.DpkgJournalNonEmpty()
+	if !busy {
+		if err := journalRefusal(nonEmpty, jerr); err != nil {
+			return err
+		}
+	}
+	_, state, audit, err := s.readStateOutputs(ctx, false, time.Time{})
 	if err != nil {
 		return err
 	}
-	if err := stateRefusal(state, audit); err != nil {
-		return err
+	if !busy {
+		if err := stateRefusal(state, audit); err != nil {
+			return err
+		}
 	}
 	if len(names) > 0 {
 		return checkSelectionEarly(state, cfg.Classify, names)
@@ -384,12 +439,18 @@ func EarlyCheck(ctx context.Context, host Host, cfg SectionConfig, names []strin
 	return nil
 }
 
-// ReadState reads the state under the locks, in this order: apt-config dump,
-// the dpkg journal, native architecture, dpkg-query, unfinished packages,
-// dpkg --audit, the marks and the fingerprint of the apt configuration (R14, R16).
+// ReadState reads the state under the locks, in this order: the fingerprint of
+// the apt configuration, apt-config dump, the dpkg journal, native architecture,
+// dpkg-query, unfinished packages, dpkg --audit and the marks (R14, R16).
 func (s *Section) ReadState(ctx context.Context) (*CheckedState, error) {
 	if err := s.own(s); err != nil {
 		return nil, err
+	}
+	// The fingerprint comes first, so a change of the configuration between it and
+	// the directory check cannot go unseen (S8-16).
+	fp, err := s.host.ConfigFingerprint()
+	if err != nil {
+		return nil, refuse(PlanRefusePlanUnverified, "the apt configuration cannot be fingerprinted: %v", err)
 	}
 	out, err := ranOK(s.run(ctx, aptConfigCommand(), quick(limitState), nil))
 	if err != nil {
@@ -403,7 +464,7 @@ func (s *Section) ReadState(ctx context.Context) (*CheckedState, error) {
 	if err := journalRefusal(nonEmpty, jerr); err != nil {
 		return nil, err
 	}
-	native, state, audit, err := s.readStateOutputs(ctx, true)
+	native, state, audit, err := s.readStateOutputs(ctx, true, time.Time{})
 	if err != nil {
 		return nil, err
 	}
@@ -421,10 +482,6 @@ func (s *Section) ReadState(ctx context.Context) (*CheckedState, error) {
 	pins, err := s.host.PinFacts()
 	if err != nil {
 		pins = PinFacts{}
-	}
-	fp, err := s.host.ConfigFingerprint()
-	if err != nil {
-		return nil, refuse(PlanRefusePlanUnverified, "the apt configuration cannot be fingerprinted: %v", err)
 	}
 	s.checked = &CheckedState{sec: s, native: native, state: state, marks: marks, config: facts, pins: pins, fingerprint: fp}
 	return s.checked, nil
@@ -646,7 +703,7 @@ func (t *Target) Changes() []PlanChange {
 
 // LeftOut is what Security only left out.
 func (t *Target) LeftOut() LeftOutSummary {
-	if t == nil || t.target == nil {
+	if t == nil || t.target == nil || !t.security {
 		return LeftOutSummary{}
 	}
 	return t.target.LeftOut
@@ -779,7 +836,7 @@ func (s *Section) Install(ctx context.Context, d *DownloadedTarget) (*InstallAtt
 	s.installed = true
 	s.argv.Installed = true
 	out, rerr := s.run(ctx, cmd, CommandLimits{Timeout: left, Grace: planGraceInstall}, nil)
-	attempt := &InstallAttempt{sec: s, target: d.target, Output: out, Started: true}
+	attempt := &InstallAttempt{sec: s, target: d.target, Output: out, Started: rerr == nil}
 	if rerr != nil {
 		attempt.Output.Interrupted = true
 	}
@@ -796,12 +853,17 @@ func (s *Section) Verify(ctx context.Context, a *InstallAttempt) (*VerifiedInsta
 	if err := s.own(a.sec); err != nil {
 		return nil, err
 	}
-	_, after, audit, err := s.readStateOutputs(ctx, true)
+	// Steps 12 to 15 have a budget of their own (AD-004): 15 seconds for the
+	// comparison and 90 seconds for apt's check, each as one deadline.
+	_, after, audit, err := s.readStateOutputs(ctx, true, s.host.Now().Add(limitState))
 	if err != nil {
 		return nil, err
 	}
 	var diff []string
 	var detail []string
+	if !a.Started || !a.Output.Succeeded() {
+		detail = append(detail, "the install command did not succeed")
+	}
 	if names := verifyInstalled(a.target.fp.cs.state, after, a.target.target); len(names) > 0 {
 		diff = append(diff, names...)
 		detail = append(detail, "packages differ")
@@ -816,7 +878,7 @@ func (s *Section) Verify(ctx context.Context, a *InstallAttempt) (*VerifiedInsta
 	if jerr != nil || nonEmpty {
 		detail = append(detail, "dpkg's journal is not empty")
 	}
-	chk, cerr := ranOK(s.run(ctx, checkCommand(), CommandLimits{Timeout: limitCheck, Grace: planGraceQuick}, nil))
+	chk, cerr := ranOK(s.run(ctx, checkCommand(), quick(limitCheck), nil))
 	if cerr != nil || !chk.Succeeded() || chk.StdoutCut || chk.StderrCut {
 		detail = append(detail, "apt-get check failed")
 	}
@@ -837,6 +899,7 @@ func (s *Section) RestoreMarks(ctx context.Context, a *InstallAttempt) ([]string
 		return nil, err
 	}
 	cs := a.target.fp.cs
+	end := s.host.Now().Add(limitMarks)
 	read := func() (*autoMarks, error) {
 		text, err := s.host.ReadText(HostExtendedStates)
 		if err != nil {
@@ -855,14 +918,18 @@ func (s *Section) RestoreMarks(ctx context.Context, a *InstallAttempt) ([]string
 		if cerr != nil {
 			return nil, refuse(PlanRefusePlanUnverified, "the tokens of the marks are not usable")
 		}
-		if _, rerr := ranOK(s.run(ctx, cmd, CommandLimits{Timeout: limitMarks, Grace: planGraceQuick}, nil)); rerr != nil {
+		limits, lerr := s.within(end, quick(limitMarks))
+		if lerr != nil {
+			return sortedUnique(namesOfTokens(tokens)), lerr
+		}
+		if _, rerr := ranOK(s.run(ctx, cmd, limits, nil)); rerr != nil {
 			return sortedUnique(namesOfTokens(tokens)), rerr
 		}
 		if after, err = read(); err != nil {
 			return nil, err
 		}
 	}
-	_, state, _, err := s.readStateOutputs(ctx, true)
+	_, state, _, err := s.readStateOutputs(ctx, true, end)
 	if err != nil {
 		return nil, err
 	}
@@ -876,4 +943,70 @@ func namesOfTokens(tokens []string) []string {
 		out = append(out, n)
 	}
 	return out
+}
+
+// configFingerprintAt is the fingerprint of everything that changes what apt does
+// and that a run does not change itself: the source and preference files, the
+// preferences file, apt.conf and every entry of apt.conf.d (S8-16). A change of
+// any of them during a run is R16.
+func configFingerprintAt(root string) (string, error) {
+	scan := &aptScan{root: root, remaining: aptFingerprintBudget}
+	if err := scan.addFile(aptSourcesListRel); err != nil {
+		return "", err
+	}
+	if err := scan.addDir(aptSourcesDirRel, isAptSourcesName); err != nil {
+		return "", err
+	}
+	if err := scan.addDir(aptPrefsDirRel, isAptPreferencesName); err != nil {
+		return "", err
+	}
+	if err := scan.addFile("etc/apt/preferences"); err != nil {
+		return "", err
+	}
+	if err := scan.addFile("etc/apt/apt.conf"); err != nil {
+		return "", err
+	}
+	if err := scan.addDir("etc/apt/apt.conf.d", func(string) bool { return true }); err != nil {
+		return "", err
+	}
+	return AptSourcesFingerprint(scan.entries), nil
+}
+
+// PlanRefuseRefreshFailed is R15, the strict refresh of the package lists failed.
+// Putting back the list times is the caller's part (slice 9).
+const PlanRefuseRefreshFailed = "refused_refresh_failed"
+
+// RefreshLists runs the strict refresh of the package lists, before the locks are
+// taken. The output is returned in every case in which the command ran; the error
+// is R15 when it did not end with exit 0, or R16 when it could not be run (S8-21).
+func RefreshLists(ctx context.Context, host Host, cfg SectionConfig) (PlanOutput, error) {
+	if host == nil {
+		return PlanOutput{}, refuse(PlanRefusePlanUnverified, "the section needs a host")
+	}
+	if err := cfg.validate(host.Now()); err != nil {
+		return PlanOutput{}, err
+	}
+	s := &Section{cfg: cfg, host: host}
+	cmd := StrictRefreshCommand()
+	if !planCommandAllowed(s.argv, cmd.Path, cmd.Args) {
+		return PlanOutput{}, refuse(PlanRefusePlanUnverified, "the command is outside the fixed plan")
+	}
+	out, err := ranOK(s.dispatch(ctx, cmd, CommandLimits{Timeout: limitRefresh, Grace: planGraceQuick}, nil, false))
+	if err != nil {
+		return out, err
+	}
+	if !out.Succeeded() {
+		return out, refuse(PlanRefuseRefreshFailed, "the refresh of the package lists did not succeed")
+	}
+	return out, nil
+}
+
+// KeySentence is the sentence that tells why a counted list has no named key, or
+// "" if every counted list has one. It is the text the result must show (S8-21).
+func (l *SecurityLists) KeySentence() string {
+	if l == nil || l.sec == nil || l.fp == nil {
+		return ""
+	}
+	apt, _ := l.fp.cs.state.Version("apt")
+	return l.selection.KeySentence(apt, l.sec.cfg.Compare)
 }

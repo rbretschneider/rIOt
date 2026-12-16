@@ -3,6 +3,7 @@ package maintenance
 import (
 	"context"
 	"errors"
+	"io"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -21,11 +22,16 @@ type fakeLocks struct {
 	t      *testing.T
 	closed bool
 	dups   int
+	short  bool // gives two descriptors instead of three
 }
 
 func (l *fakeLocks) ChildFiles() ([]*os.File, error) {
 	var out []*os.File
-	for i := 0; i < 3; i++ {
+	n := 3
+	if l.short {
+		n = 2
+	}
+	for i := 0; i < n; i++ {
 		f, err := os.CreateTemp(l.t.TempDir(), "lock")
 		if err != nil {
 			return nil, err
@@ -49,6 +55,9 @@ type scriptHost struct {
 	ran          []string
 	filesSeen    []int
 	journal      bool
+	lockBusy     bool
+	advance      bool // each command takes as long as its time limit
+	ranAtFirstFP int  // commands that had run when the fingerprint was first taken
 	texts        map[HostFile]string
 	pins         PinFacts
 	fingerprint  string
@@ -83,8 +92,15 @@ func (h *scriptHost) Run(_ context.Context, cmd HostCommand) (PlanOutput, error)
 	}
 	key := cmd.Path() + " " + strings.Join(cmd.Args(), " ")
 	h.ran = append(h.ran, key)
+	if h.advance {
+		h.now = h.now.Add(cmd.Limits().Timeout)
+	}
 	h.filesSeen = append(h.filesSeen, len(cmd.Files()))
 	if out, ok := h.replies[key]; ok {
+		if sink := cmd.Sink(); sink != nil {
+			_, _ = io.WriteString(sink, out.Stdout)
+			out.Stdout = ""
+		}
 		return out, nil
 	}
 	if h.fallback != nil {
@@ -98,9 +114,13 @@ func (h *scriptHost) Run(_ context.Context, cmd HostCommand) (PlanOutput, error)
 func (h *scriptHost) ReadText(f HostFile) (string, error) { return h.texts[f], nil }
 func (h *scriptHost) DpkgJournalNonEmpty() (bool, error)  { return h.journal, nil }
 func (h *scriptHost) PinFacts() (PinFacts, error)         { return h.pins, nil }
+func (h *scriptHost) PackageLockBusy() (bool, error)      { return h.lockBusy, nil }
 func (h *scriptHost) Now() time.Time                      { return h.now }
 func (h *scriptHost) ConfigFingerprint() (string, error) {
 	h.fpCalls++
+	if h.fpCalls == 1 {
+		h.ranAtFirstFP = len(h.ran)
+	}
 	if h.fingerprint2 != "" && h.fpCalls > 1 {
 		return h.fingerprint2, nil
 	}

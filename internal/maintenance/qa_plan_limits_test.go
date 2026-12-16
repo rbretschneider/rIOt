@@ -811,7 +811,7 @@ func TestIndexReader_PD_AC033_QA_ReaderLimitsAreExact(t *testing.T) {
 	if !sum.ListsDropped || sum.NoneAvailableProven() {
 		t.Errorf("[AC-034] a result with left-out packages claims none")
 	}
-	if (LeftOutSummary{ListsDropped: true}).NoneAvailableProven() || !(LeftOutSummary{}).NoneAvailableProven() {
+	if (LeftOutSummary{ListsDropped: true}).NoneAvailableProven() || (LeftOutSummary{}).NoneAvailableProven() {
 		t.Errorf("[AC-034] the proof of none depends on the dropped lists")
 	}
 	sum = computeLeftOut(st, counted, dropped, false, map[string]bool{"rr:amd64": true, "pp:amd64": true, "pp:i386": true, "qq:amd64": true}, nil, testCompare)
