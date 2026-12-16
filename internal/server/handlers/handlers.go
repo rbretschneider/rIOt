@@ -399,6 +399,9 @@ func (h *Handlers) RegisterDevice(w http.ResponseWriter, r *http.Request) {
 			existing.Arch = reg.Arch
 			existing.AgentVersion = reg.AgentVersion
 			existing.HardwareProfile = reg.HardwareProfile
+			// AGENT-UPDATE-001: every registration overwrites the reported capability,
+			// so an agent that stops reporting goes back to "not reported".
+			existing.SetSelfUpdate(reg.SelfUpdate)
 			existing.Status = models.DeviceStatusOnline
 			if reg.Tags != nil {
 				existing.Tags = reg.Tags
@@ -488,6 +491,7 @@ func (h *Handlers) RegisterDevice(w http.ResponseWriter, r *http.Request) {
 	if device.Tags == nil {
 		device.Tags = []string{}
 	}
+	device.SetSelfUpdate(reg.SelfUpdate)
 
 	if err := h.devices.Create(r.Context(), device); err != nil {
 		if errors.Is(err, db.ErrDeviceLimit) {

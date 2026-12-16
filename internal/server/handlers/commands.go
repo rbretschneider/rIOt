@@ -32,6 +32,15 @@ var validActions = map[string]bool{
 	"run_device_probe":     true,
 }
 
+const manualUpdateMessage = "This device cannot update its agent itself. Update it by hand with the install script of the new release."
+
+// manualUpdateRefusal is the 422 body for an agent_update on a manual device.
+type manualUpdateRefusal struct {
+	Error  string `json:"error"`
+	Code   string `json:"code"`
+	Reason string `json:"reason"`
+}
+
 // SendCommand handles POST /api/v1/devices/{id}/commands.
 func (h *Handlers) SendCommand(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 128<<10)
@@ -54,6 +63,18 @@ func (h *Handlers) SendCommand(w http.ResponseWriter, r *http.Request) {
 	if !validActions[req.Action] {
 		http.Error(w, `{"error":"invalid action"}`, http.StatusBadRequest)
 		return
+	}
+	// AGENT-UPDATE-001 (6.4): a device that cannot update itself gets no command,
+	// online or not. An unknown device falls through to the 404 of Dispatch.
+	if req.Action == models.ActionAgentUpdate {
+		if dev, err := h.devices.GetByID(r.Context(), deviceID); err == nil && dev != nil && dev.ManualUpdate {
+			writeJSON(w, http.StatusUnprocessableEntity, manualUpdateRefusal{
+				Error:  manualUpdateMessage,
+				Code:   "manual_update",
+				Reason: dev.ManualUpdateReason,
+			})
+			return
+		}
 	}
 	// PATCH-DASH-001 AD-008: struct decoding matches keys in any case and ignores
 	// unknown ones, so {"action":"os_update","mode":"security"} would be a full
