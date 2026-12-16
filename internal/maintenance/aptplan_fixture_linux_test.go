@@ -730,6 +730,8 @@ func TestApt_PD_AC061_CacheDirModeAndSandbox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The download is part of a confirmed target; the fixture stands in for that step.
+	r.argv.Confirmed = true
 	out := r.exec(mustCommand(t)(downloadCommand(tg.Tokens())), false)
 	if !out.Succeeded() && !strings.Contains(out.Stderr, "Trivial Only") {
 		t.Fatalf("[AC-061] the download failed (exit %d): %s", out.ExitCode, out.Stderr)
