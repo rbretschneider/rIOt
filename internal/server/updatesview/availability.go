@@ -89,7 +89,11 @@ func actionFor(in ActionInput, action string, now time.Time) Action {
 		if wait := in.LastCheckAt.Add(CheckInterval).Sub(now); wait > 0 {
 			seconds := int((wait + time.Second - 1) / time.Second)
 			minutes := (seconds + 59) / 60
-			refused := refuse(CodeCheckTooSoon, fmt.Sprintf("Checked recently. Try again in %d minutes.", minutes))
+			unit := "minutes"
+			if minutes == 1 {
+				unit = "minute"
+			}
+			refused := refuse(CodeCheckTooSoon, fmt.Sprintf("Checked recently. Try again in %d %s.", minutes, unit))
 			refused.RetryAfterS = seconds
 			return refused
 		}

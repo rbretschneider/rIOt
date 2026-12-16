@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"time"
 
@@ -404,10 +405,14 @@ func (r *TelemetryRepo) GetFleetUpdateInputs(ctx context.Context, deviceID strin
 		if len(report) > 0 {
 			var u models.UpdateInfo
 			if err := json.Unmarshal(report, &u); err != nil {
-				return nil, fmt.Errorf("decode updates of device %s: %w", in.DeviceID, err)
+				// One unreadable report must not hide every other host. This one
+				// then has no report, which reads as "can't tell", never as zero.
+				slog.Warn("fleet updates: stored report unreadable", "device_id", in.DeviceID, "error", err.Error())
+				in.UpdatesAt = nil
+			} else {
+				u.LimitReported()
+				in.Updates = &u
 			}
-			u.LimitReported()
-			in.Updates = &u
 		}
 		if len(outdated) > 0 {
 			if err := json.Unmarshal(outdated, &in.Containers.Outdated); err != nil {

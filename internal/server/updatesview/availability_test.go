@@ -85,7 +85,7 @@ func TestComputeActions_PD_AC039_CheckNowEveryTenMinutes(t *testing.T) {
 		retry     int
 		message   string
 	}{
-		{"at 9:59", 9*time.Minute + 59*time.Second, false, 1, "Checked recently. Try again in 1 minutes."},
+		{"at 9:59", 9*time.Minute + 59*time.Second, false, 1, "Checked recently. Try again in 1 minute."},
 		{"at 10:00", 10 * time.Minute, true, 0, ""},
 		{"at 0:00", 0, false, 600, "Checked recently. Try again in 10 minutes."},
 		{"at 4:01", 4*time.Minute + time.Second, false, 359, "Checked recently. Try again in 6 minutes."},

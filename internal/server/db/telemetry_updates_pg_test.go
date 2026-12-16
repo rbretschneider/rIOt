@@ -146,6 +146,30 @@ func TestFleetUpdateInputs_PD_AC012_TrimmedNewestSnapshotFallsBackToTheLastOneWi
 	assert.WithinDuration(t, time.Now().Add(-3*time.Hour), *got[0].UpdatesAt, 30*time.Second, "[AC-007] and its age is the age of the snapshot it came from")
 }
 
+func TestFleetUpdateInputs_PD_AC007_UnreadableReportHidesOnlyItsOwnHost(t *testing.T) {
+	e := newPGEnv(t, 0)
+	e.seedDevice("dev-bad")
+	e.seedDevice("dev-good")
+	e.seedSnapshot("dev-bad", time.Minute, map[string]interface{}{
+		"updates": map[string]interface{}{"package_manager": "apt", "pending_updates": "many"},
+	})
+	e.seedSnapshot("dev-good", time.Minute, updatesSection(1, 0, models.PendingUpdate{Name: "curl", NewVer: "2"}))
+
+	got, err := e.telemetryRepo().GetFleetUpdateInputs(context.Background(), "")
+
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	for _, in := range got {
+		if in.DeviceID == "dev-bad" {
+			assert.Nil(t, in.Updates, "an unreadable report is no report, never zero updates")
+			assert.Nil(t, in.UpdatesAt)
+			continue
+		}
+		require.NotNil(t, in.Updates)
+		assert.Equal(t, 1, in.Updates.PendingUpdates)
+	}
+}
+
 func TestFleetUpdateInputs_PD_AC012_LookbackIsBounded(t *testing.T) {
 	env := newPGEnv(t, 0)
 	env.seedDevice("dev-deep")

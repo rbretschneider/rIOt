@@ -429,9 +429,9 @@ Invented hosts, produced by `updatesview.Build` with a fixed clock (2026-12-15 1
 4. `os_check_updates` is a local literal in `command_repo.go` (slice 6 does not exist yet). Slice 6 should replace it with a model constant.
 5. Container `update_reason` is not projected (the contract has no field for it).
 6. Server-side `securityFirst` reorder before `models.UpdateInfo.LimitReported` (slice 3 function), so security rows survive the 1,000-row cut; plus extra count clamps and text cleaning beyond `LimitReported` (counts into [0, pending], `class` limited to kernel/gpu_driver, texts to 64 characters where short, at most 8 reboot reasons).
-7. A report without `updates_at` is treated as no report; a decode error of one host's stored report makes the whole request a 500 (no partial numbers).
+7. A report without `updates_at` is treated as no report; a stored report that cannot be decoded is logged and also counts as no report, so one host never hides the others (changed in review; at first it made the whole request a 500).
 8. Files outside ADD Section 4: new test file `internal/server/router_fleet_updates_test.go`, test-support fields in `internal/testutil/mocks.go`.
-9. "Checked recently. Try again in N minutes." follows the FRD literally, so "1 minutes" is possible.
+9. "Checked recently. Try again in N minutes." follows the FRD, with "1 minute" in the singular (changed in review).
 10. Family labels (`family`, `kernel_family`) are left out: slice 8. No migration (000037 not used), no new dependency. The worktree mixes LF and CRLF files; edits preserved each file's endings.
 
 ## Notes for QA
