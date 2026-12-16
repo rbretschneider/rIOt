@@ -46,7 +46,7 @@ $script:TaskName = 'rIOt agent'
 $script:LauncherAsset = 'riot-launcher-windows-amd64.exe'
 $script:AgentAsset = 'riot-agent-windows-amd64.exe'
 
-# The whole run ends within 15 minutes (NFR-006): downloads together 150 seconds,
+# The whole run normally ends within 15 minutes (NFR-006; a hung system tool can add a few minutes): downloads together 150 seconds,
 # the idle wait 2 minutes, the healthy wait 2 minutes, the trial wait 7 minutes
 # (longer than the 5 minute confirmation plus a rollback). Nothing is changed
 # unless the time left covers the waits after the change.
@@ -788,7 +788,7 @@ function Save-Backup {
 }
 
 # A running trial must not be cut off by a launcher upgrade (ADD section 7).
-# Waits up to 8 minutes for the launcher state to be idle; otherwise exit 1 and
+# Waits up to 2 minutes (IdleBudgetSeconds) for the launcher state to be idle; otherwise exit 1 and
 # nothing is changed.
 function Get-LauncherState {
     $f = Join-Path $script:StateDir 'launcher.json'

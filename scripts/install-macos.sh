@@ -54,7 +54,7 @@ LOG_DIR='/var/log/riot'
 OLD_AGENT='/usr/local/bin/riot-agent'
 TEMP_ROOT='/private/var/root'
 
-# The whole run ends within 15 minutes (NFR-006): downloads together 150 seconds,
+# The whole run normally ends within 15 minutes (NFR-006; a hung system tool can add a few minutes): downloads together 150 seconds,
 # the idle wait 2 minutes, the healthy wait 2 minutes, the trial wait 7 minutes
 # (longer than the 5 minute confirmation plus a rollback). Nothing is changed
 # unless the time left covers the waits after the change.
@@ -686,7 +686,7 @@ launcher_state() {
 }
 
 # wait_idle: a running trial must not be cut off by a launcher upgrade (ADD
-# section 7). Bounded to 8 minutes; then exit 1 with nothing changed.
+# section 7). Bounded to 2 minutes (IDLE_BUDGET_SECONDS); then exit 1 with nothing changed.
 wait_idle() {
     local i state
     if ! entry_loaded; then return 0; fi
