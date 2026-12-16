@@ -4,7 +4,7 @@
 - **Reviewer:** Security Researcher Agent
 - **Date:** 2026-12-15
 - **Reviewed:** `957f364..27da48f`
-- **Verdict:** **APPROVED WITH CONDITIONS**
+- **Verdict:** **APPROVED WITH CONDITIONS** (first round; the second round, on `c3d185d`, is section 9)
 
 No finding is CRITICAL or HIGH, because nothing in the helper calls this code yet. The slice may be merged.
 **No part of it may be wired in before S8-01 to S8-05 are closed.** Slice 9 keeps its own security review of the code.
@@ -318,3 +318,194 @@ C17 and C18 are **met for holds and for the journal**. The pin case is new and b
 **APPROVED WITH CONDITIONS.** The library has no effect at run time, and its core holds: request data selects, and apt
 and root decide. S8-02, S8-04 and S8-05 are a few lines each and are best fixed in this slice. S8-01 changes the
 interface, which is cheapest now, before slice 9 depends on it. S8-03 needs a decision by the architect.
+
+## 9. Second round
+
+- **Date:** 2026-12-16
+- **Reviewed:** commit `c3d185d`, folder `internal/maintenance` against `27da48f`, and the new step in `ci.yml`
+- **Verdict:** **APPROVED WITH CONDITIONS**
+
+All twelve findings are closed or superseded by a smaller one, and so are QA8-D1 and QA8-D2. No way to a download or
+install without the second simulation was found. There are ten new findings, all LOW.
+
+- **Merge:** only when the fixture step is green on both releases. At `c3d185d` it is red, because of three faults in tests, not in the library.
+- **Slice 9:** may start after the merge. S8-13 to S8-17 must be closed before its worker calls the library.
+
+### 9.1 What was run
+
+| Check | Result |
+|---|---|
+| `go test ./...` on Windows; `go vet` for amd64, arm64, arm and 386, with and without `aptfixture` | Pass, clean |
+| CI at `c3d185d`: race run as root on Linux | Pass |
+| CI at `c3d185d`: plan library fixtures | **Fail** on bookworm: `CacheDirModeAndSandbox`, `PinnedMemberSelected`, `MovedAptDirectoriesRefuse`. The loop then stopped, so trixie never ran |
+| The same fixtures in local containers, with those three tests corrected in a temporary copy | Bookworm (apt 2.6.2): 30 pass, 2 skip. Trixie (apt 3.0.4): 32 pass |
+| Attempts to get round the section, from another package | See 9.4 |
+| Own real-apt tests: embedded key, phased updates, journal, changed configuration, faulty look-alike list | See the findings |
+| Security only against the real Debian archives, with the DietPi setting and a hostile `/tmp/apt`, up to the installed and verified result | Pass on both releases. No event below `/tmp/apt`, content unchanged |
+
+The three test faults: one test downloads without setting `Confirmed`, one leaves a section open and so keeps the locks,
+and one expects output from `apt-config` with `RootDir=/chroot`, which ends with 100. The worktree already held
+uncommitted corrections for them during this review. Those are not part of the reviewed commit.
+
+### 9.2 Findings of the first round
+
+| ID | State | Evidence or remainder |
+|---|---|---|
+| S8-01 | Closed | Closed step types; both target builders test removals and unfinished packages. Small remainders: S8-13, S8-14, S8-17 |
+| S8-02 | Closed | The counts must equal the lines; contradictions refuse |
+| S8-03 | Closed | Pinned members are refused or left out in all three scenarios, on both releases |
+| S8-04 | Closed | A failed or cut list read is R13 |
+| S8-05 | Closed | Real embedded key on apt 3: the Debian list still counts and the other does not |
+| S8-06, S8-07, S8-08, S8-09, S8-10 | Closed | Go tests |
+| S8-11 | Closed | Moved directories refuse. Remainder: S8-16, a change *during* the run |
+| S8-12 | Closed | Go tests |
+| QA8-D1 | Closed | Any carriage return refuses |
+| QA8-D2 | Closed | Kernel families are removed first |
+
+### 9.3 Conditions
+
+"Met" for an A condition means it passed in this review's containers. CI must still show it.
+
+| # | State | Note |
+|---|---|---|
+| C28 | Met | Repeat for the slice 9 worker |
+| C29 | Met | |
+| C30 | Met, CI open | Passes on both releases after the correction of the test |
+| C31 | Met | |
+| C32 | Met by the reviewer's own test, CI open | The committed code has no embedded-key fixture. One was being written |
+| C33 | Met | |
+| C34 | Met, CI open | Hostile `/tmp/apt` and counter-test pass on both releases |
+
+### 9.4 Answers
+
+**Can a caller reach a download or install without the checks?** Not by accident. Run from a separate package and refused:
+
+- nil and empty values, an empty `Section`, and values of another section
+- a second `Prove`, a second `Install`, and a download after `Close` (all steps share that test)
+- installing through a copied or overwritten `Section`
+- tokens changed inside the `SavePlan` callback
+
+Two targets in one section are possible, but only one can be confirmed. On purpose it is possible: a caller with a `Host`
+of its own gets an install without locks (S8-14). Such a caller is code in the root helper and could start apt directly,
+so this is a guard against mistakes, not a boundary.
+
+**Is the pin rule sound?** Yes, for apt 2.6.2 and 3.0.4.
+
+- The three options switch off every tested pin. An empty `APT::Default-Release=` does not swallow the next argument.
+- Evidence 2 ("no pins") also holds for phased updates: apt names the deferred package, and the family is refused.
+- One assumption remains. If an apt version ignored the options, the plan without pins would equal F, and a pinned member would be "current". This was confirmed by feeding F to the rule. The implementer's statement that the rule does not depend on this is wrong. The fixture is therefore the proof, and must run for every release that the archive table accepts.
+- Ubuntu and Raspberry Pi OS are unproven.
+
+**Is the directory rule sound for the DietPi setting?** Yes. apt does not open, read or create anything below `/tmp/apt`
+during the refresh, list reads, both simulations, download, install, check and marks. The option
+`-o Dir::Cache=/var/cache/apt` is not needed. The committed fixture skips the list reads and uses `file:` sources only.
+This review covered both gaps once.
+
+**Does the eighth host block slice 9?** No, agreed. The C34 result matters here, because a host with the DietPi setting is
+*accepted* by the rule, not refused. Speed is the remaining unknown: a planning command that is too slow refuses, and the
+install keeps its reserve.
+
+**The CI step:** it is confined well (no network, read-only mount, disposable container) and fits the 15 minutes of the
+job. See S8-22.
+
+### 9.5 New findings
+
+All are **LOW**.
+
+#### S8-13: Empty values say "no security updates"
+
+- **Where:** `aptindex.go:750`, `section.go:648`
+- **Problem:** `NoneAvailableProven()` is true for an empty `LeftOutSummary`, a nil or empty `Target`, and a target of Patch selected. No list was read in any of these cases. Confirmed by test.
+- **Scenario:** The worker mishandles an error of `TargetSecurity`, and the owner of an unpatched host reads that nothing is available.
+- **Smallest fix:** Only a value made by `TargetSecurity` can answer true. `Target.security` exists and is unused.
+
+#### S8-14: A locked command can run without lock descriptors
+
+- **Where:** `section.go:302-313`, `section_linux.go:35-43`
+- **Problem:** The number of descriptors is never tested. A section whose host returned none installed normally in a test. `LinuxHost.Run` accepts every sealed command. The test that allows only one `Host` (`section_test.go:322`) reads only this package, so it would not see one in `planrun`.
+- **Scenario:** A wrapper host in slice 9, written for logging, loses the descriptors. If the helper is then killed, apt runs on without the locks, and a second run starts beside it.
+- **Smallest fix:** The section and `LinuxHost.Run` refuse a locked command without three open descriptors. The test scans the whole module.
+
+#### S8-15: The early check leaves out the journal
+
+- **Where:** `section.go:366`
+- **Problem:** AD-005 and section 5 of the ADD want the journal read first, and R14 left to the locked step while another program holds the package lock. `EarlyCheck` does neither. With a damaged journal it answered R16 instead of R14 in a test.
+- **Scenario:** An unattended upgrade is running. The owner is told that the package state is broken, and repairs a healthy host.
+- **Smallest fix:** Read the journal first, and skip R14 while the package lock is busy.
+
+#### S8-16: A changed apt configuration is not noticed during a run
+
+- **Where:** `section_linux.go:86`, `aptsources.go:60`, order in `section.go:398-428`
+- **Problem:** The fingerprint covers sources and preferences, but not `/etc/apt/apt.conf` and `apt.conf.d`. It is also taken after the directory check. In a test, `Dir::Cache::archives` was moved after `ReadState`. Download and install both went on.
+- **Scenario:** Configuration management writes an apt setting during the run. apt then works in a directory that the locks do not guard. Only root can do this.
+- **Smallest fix:** Cover both places in the fingerprint, and take it before `apt-config dump`.
+
+#### S8-17: A failed install can return a proof of success
+
+- **Where:** `section.go:782`, `section.go:792-826`
+- **Problem:** `Verify` ignores how the install command ended. After a command that never started, it returned a `VerifiedInstall` in a test, because the versions matched. `Started` is always true, against its comment.
+- **Scenario:** The install is stopped at its time limit while a trigger runs, and the record says `installed`.
+- **Smallest fix:** `Verify` gives no `VerifiedInstall` unless the command succeeded, and `Started` tells the truth.
+
+#### S8-18: The limits after the install exceed their budget
+
+- **Where:** `section.go:34`, `section.go:792`, `section.go:832`
+- **Problem:** The 15 seconds apply to each command, not to each step. `Verify` can take 2:15 and `RestoreMarks` 2:00, together 4:15. The ADD allows 3:15. With an install stopped at 30:00, the worst case is about 36:00 against the unit's 35:00.
+- **Scenario:** systemd kills the helper while it restores marks, and no result is written.
+- **Smallest fix:** One deadline for each step. The budget test counts every command.
+
+#### S8-19: A look-alike source can still switch off Security only
+
+- **Where:** `section.go:544`, `aptindex.go:700`
+- **Problem:** A fault in a *dropped* list ends the whole run. A third-party source with the names of the security archive, its own key, and no blank line at the end of its list gave R13 on apt 3.0.4.
+- **Scenario:** The operator of a configured third-party repository blocks Security only on that host. Patch everything still works. The real Debian lists end correctly.
+- **Smallest fix:** The architect accepts this in AD-003, or a fault in a dropped list only counts as "a list was dropped" and makes pins not known.
+
+#### S8-20: The security archive is called "another source"
+
+- **Where:** `aptindex.go:382`
+- **Problem:** apt reports `Site: http://deb.debian.org/debian-security`. `sourceLabel` accepts only a host without a path, so both real archives gave "another source". The tests use sites without a path.
+- **Scenario:** The owner cannot tell the Debian archive from a look-alike in the result. On apt 2.6 a look-alike counts as security, so the name is the only hint.
+- **Smallest fix:** Cut the path after the host, and test with a recorded real site.
+
+#### S8-21: Slice 9 cannot reach what it must show
+
+- **Where:** `aptindex.go:370`, `planargv.go:127`
+- **Problem:** `KeySentence` sits on a private type. `StrictRefreshCommand` is exported, but nothing exported can run it, so slice 9 would build a runner of its own.
+- **Scenario:** The warning that apt 2.6 reports no keys is left out. A look-alike list without a reported key then counts as security with no notice; this was seen on bookworm.
+- **Smallest fix:** `SecurityLists` gives the key sentence, and the library offers the refresh as a step.
+
+#### S8-22: The CI step can hide a release
+
+- **Where:** `ci.yml:150`
+- **Problem:** The first failing image stops the loop. Skipped tests count as passed, and the binary skips itself when its guards fail.
+- **Scenario:** The guard changes, all fixtures skip, and the proof for C30 and C34 is gone while CI stays green.
+- **Smallest fix:** Run both images always, and fail on any skip that is not one of the two expected ones on bookworm.
+
+### 9.6 Duties of slice 9
+
+The section now takes over duties 1 to 6, 8 to 10 and 12 of section 4. These remain:
+
+1. Close S8-13 to S8-17 first. Close S8-18, S8-20 and S8-21 within the slice.
+2. Use `NewLinuxHost()` only, with no wrapper and no `Host` of its own. A test asserts it for the whole module.
+3. Call `Close` on every path, and only after the marks are restored.
+4. Stop at the first error of any step. Never read a value that came with an error.
+5. Write `installed` only with a `VerifiedInstall` **and** a command that succeeded.
+6. Say "No security updates are available" only for a target of `TargetSecurity` that is empty and proven.
+7. Pass the package limit of 110 and the end time from `planbudget.go`. The budget test counts every command, including the steps after the install.
+8. Inject the real `ClassifyPackage` and `CompareDebVersion`, and test that they are the ones used.
+9. Run the strict refresh before the locks, and stop when it fails.
+10. Report a missing archive row as R13.
+11. Show the key sentence and the sources, above all on apt 2.6.
+12. Limit left-out names in the record to 100, and their length.
+13. Say in the result that rebuilt Raspberry Pi packages can hide a security update. Describe held and pinned members in the docs.
+14. Run the C30 and C34 fixtures through the worker, including the list reads. Add a fixture for each release before the archive table accepts it.
+15. Have the code of the slice reviewed for security.
+
+### 9.7 Still not proven
+
+- A green CI run. This review used its own corrected copy of three tests.
+- The corrections that were uncommitted in the worktree. They were seen only in part.
+- Ubuntu and Raspberry Pi OS with real apt. Real Proxmox, ZFS and GPU hosts. The eighth host.
+- Pins other than the three scenarios, for example by origin or with a negative priority.
+- Real apt on ARM. Only vet was run for ARM in this round.
