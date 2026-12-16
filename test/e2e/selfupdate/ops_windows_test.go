@@ -114,6 +114,13 @@ func entryDefinition() string {
 	return out
 }
 
+// riotCommandLines lists the riot processes with their arguments, for the log.
+func riotCommandLines() string {
+	cmd := `Get-CimInstance Win32_Process -Filter "Name LIKE 'riot-%'" | ForEach-Object { '{0} {1}' -f $_.ProcessId, $_.CommandLine }`
+	out, _ := runCmd(30*time.Second, "", powershell, "-NoProfile", "-NonInteractive", "-Command", cmd)
+	return out
+}
+
 func procPIDs(name string) []int {
 	out, _ := runCmd(30*time.Second, "", tasklist, "/FI", "IMAGENAME eq "+name+".exe", "/FO", "CSV", "/NH")
 	var pids []int

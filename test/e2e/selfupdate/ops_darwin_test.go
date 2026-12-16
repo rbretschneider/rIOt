@@ -101,6 +101,12 @@ func entryDefinition() string {
 	return out
 }
 
+// riotCommandLines lists the riot processes with their arguments, for the log.
+func riotCommandLines() string {
+	out, _ := runCmd(20*time.Second, "", "/usr/bin/pgrep", "-fl", "riot-(launcher|agent)")
+	return out
+}
+
 func procPIDs(name string) []int {
 	out, _ := runCmd(20*time.Second, "", "/usr/bin/pgrep", "-x", name)
 	var pids []int

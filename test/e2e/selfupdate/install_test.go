@@ -191,9 +191,7 @@ func phaseInstall(t *testing.T) {
 				}
 			}
 		}
-		if len(launcherPIDs()) != 1 || len(agentPIDs()) != 1 {
-			t.Errorf("exactly one launcher and one agent must run; launcher=%v agent=%v", launcherPIDs(), agentPIDs())
-		}
+		exactlyOneOfEach(t)
 		if out, code := asRoot(2*time.Minute, lay.launcher, "check"); code != 0 {
 			t.Errorf("AC-030/AC-031: riot-launcher check exit %d\n%s", code, out)
 		}
@@ -234,9 +232,7 @@ func phaseInstall(t *testing.T) {
 		if got := fileSHA(t, lay.config); got != cfgHash {
 			t.Errorf("the configuration changed during the upgrade")
 		}
-		if len(launcherPIDs()) != 1 || len(agentPIDs()) != 1 {
-			t.Errorf("exactly one launcher and one agent must run; launcher=%v agent=%v", launcherPIDs(), agentPIDs())
-		}
+		exactlyOneOfEach(t)
 	})
 
 	// Review item 1: once the start entry is stopped and the new launcher is in

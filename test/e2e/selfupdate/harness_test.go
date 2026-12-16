@@ -214,6 +214,26 @@ func failedVersion() string {
 func agentPIDs() []int    { return procPIDs("riot-agent") }
 func launcherPIDs() []int { return procPIDs("riot-launcher") }
 
+// exactlyOneOfEach requires one launcher and one agent, and that the agent is
+// the one the launcher started. A killed install script leaves its helper
+// `riot-launcher wait` behind, which ends about a second after the agent is
+// confirmed, so a short wait is allowed. Every other process is a failure.
+func exactlyOneOfEach(t *testing.T) {
+	t.Helper()
+	one := func() bool { return len(launcherPIDs()) == 1 && len(agentPIDs()) == 1 }
+	if !one() {
+		step(t, "more or fewer than one launcher and one agent; processes now:\n%s", riotCommandLines())
+		if !waitFor(t, "exactly one launcher and one agent", 30*time.Second, one) {
+			t.Errorf("exactly one launcher and one agent must run; launcher=%v agent=%v\n%s", launcherPIDs(), agentPIDs(), riotCommandLines())
+			return
+		}
+	}
+	running, _ := launcherState()["running"].(map[string]interface{})
+	if pid, _ := running["pid"].(float64); int(pid) != firstPID(agentPIDs()) {
+		t.Errorf("the running agent %v is not the one the launcher started (%v)", agentPIDs(), running["pid"])
+	}
+}
+
 func firstPID(pids []int) int {
 	if len(pids) == 0 {
 		return 0
