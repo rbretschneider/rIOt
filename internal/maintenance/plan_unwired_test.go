@@ -184,3 +184,107 @@ func TestUnwired_PD_S8_RequestVersionsAndModesAreUnchanged(t *testing.T) {
 		t.Error("[S8] a version 3 check request must be refused")
 	}
 }
+
+// libraryDeclared returns every name declared at the top level of the given
+// files: functions (not methods), types, constants and variables, exported or not.
+func libraryDeclared(t *testing.T, files []string) map[string]string {
+	t.Helper()
+	names := map[string]string{}
+	fset := token.NewFileSet()
+	for _, file := range files {
+		f, err := parser.ParseFile(fset, file, nil, 0)
+		if err != nil {
+			t.Fatalf("parse %s: %v", file, err)
+		}
+		for _, decl := range f.Decls {
+			switch d := decl.(type) {
+			case *ast.FuncDecl:
+				if d.Recv == nil && d.Name.Name != "init" && d.Name.Name != "_" {
+					names[d.Name.Name] = file
+				}
+			case *ast.GenDecl:
+				for _, spec := range d.Specs {
+					switch s := spec.(type) {
+					case *ast.TypeSpec:
+						names[s.Name.Name] = file
+					case *ast.ValueSpec:
+						for _, n := range s.Names {
+							if n.Name != "_" {
+								names[n.Name] = file
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	return names
+}
+
+// The exported-name scan above cannot see code that existed before using one of
+// the library's private helpers by name. This scan can: a name that only the
+// library declares (no other file of the package declares it) must not appear as
+// a reference to a package-level name in any other file. A name that a local
+// declaration of the file resolves is not a reference; a selector's field name
+// and the key of a composite literal are not either.
+func TestUnwired_PD_S8_NothingThatExistedBeforeUsesAPrivateLibraryName(t *testing.T) {
+	lib := libraryDeclared(t, planLibraryFiles)
+	var others []string
+	isLibraryFile := map[string]bool{}
+	for _, f := range planLibraryFiles {
+		isLibraryFile[f] = true
+	}
+	for _, path := range goFilesOf(t, ".") {
+		if !isLibraryFile[filepath.Base(path)] && filepath.Dir(path) == "." {
+			others = append(others, path)
+		}
+	}
+	elsewhere := libraryDeclared(t, others)
+	unique := map[string]string{}
+	for name, file := range lib {
+		if _, clash := elsewhere[name]; !clash {
+			unique[name] = file
+		}
+	}
+	if len(unique) < 100 {
+		t.Fatalf("only %d names are declared by the library alone; the scan is not reading them", len(unique))
+	}
+	fset := token.NewFileSet()
+	var offenders []string
+	for _, path := range others {
+		f, err := parser.ParseFile(fset, path, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		skip := map[*ast.Ident]bool{}
+		ast.Inspect(f, func(n ast.Node) bool {
+			switch v := n.(type) {
+			case *ast.SelectorExpr:
+				skip[v.Sel] = true
+			case *ast.KeyValueExpr:
+				if id, ok := v.Key.(*ast.Ident); ok {
+					skip[id] = true
+				}
+			case *ast.Field:
+				for _, id := range v.Names {
+					skip[id] = true
+				}
+			}
+			return true
+		})
+		ast.Inspect(f, func(n ast.Node) bool {
+			id, ok := n.(*ast.Ident)
+			if !ok || skip[id] || id.Obj != nil {
+				return true
+			}
+			if file, used := unique[id.Name]; used {
+				offenders = append(offenders, path+" uses "+id.Name+" (from "+file+")")
+			}
+			return true
+		})
+	}
+	sort.Strings(offenders)
+	if len(offenders) > 0 {
+		t.Errorf("[S8] slice 8 must wire nothing; code that existed before refers to the library:\n%s", strings.Join(offenders, "\n"))
+	}
+}

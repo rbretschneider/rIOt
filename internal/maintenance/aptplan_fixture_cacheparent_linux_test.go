@@ -274,6 +274,8 @@ func TestApt_PD_AC061_ForeignCacheParentIsNeverOpened(t *testing.T) {
 					before[dir] = treeSnapshot(t, dir)
 					watch.tree(dir)
 				}
+				// Watching a tree walks it, which the /tmp watch sees; start from silence.
+				_ = watch.events()
 				// The strict refresh of the new modes, then a whole run.
 				refresh := StrictRefreshCommand()
 				w.run(refresh.Path, refresh.Args...)
