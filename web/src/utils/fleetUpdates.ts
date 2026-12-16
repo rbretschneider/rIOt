@@ -78,10 +78,12 @@ function normalizeHost(host: UpdateHost): UpdateHost {
 /**
  * Read once, where the answer enters the client (useFleetUpdates): a missing list is an empty list,
  * a missing count is 0, and a Known host without its items is Can't tell. Everything after this
- * can rely on the shape, and nothing can print NaN or blank the page.
+ * can rely on the shape, and nothing can print NaN or blank the page. An answer that is no object
+ * at all is an error, not an empty fleet.
  */
 export function normalizeFleetUpdates(data: FleetUpdatesResponse): FleetUpdatesResponse {
-  const hosts = Array.isArray(data?.hosts) ? data.hosts : []
+  if (data === null || typeof data !== 'object') throw new Error('The server sent no update data')
+  const hosts = Array.isArray(data.hosts) ? data.hosts : []
   return { ...data, hosts: hosts.filter(h => h !== null && typeof h === 'object').map(normalizeHost) }
 }
 
@@ -372,9 +374,9 @@ export function isListAgeOld(host: UpdateHost): boolean {
   return host.reasons.includes('list_age_old') || host.reasons.includes('list_age_future') || host.reasons.includes('lists_stale')
 }
 
-/** Known, and nothing out of date of any type. Only this may read as "Up to date" (FR-006). */
+/** Known, and no item listed at all, as on the server. Only this may read as "Up to date" (FR-006). */
 export function isUpToDate(host: UpdateHost): boolean {
-  return hostState(host) === 'known' && host.up_to_date && host.items.every(i => itemCount(i) === 0 && i.security_count <= 0)
+  return hostState(host) === 'known' && host.up_to_date && host.items.length === 0
 }
 
 /** Items of a host that count, summed by type. */
