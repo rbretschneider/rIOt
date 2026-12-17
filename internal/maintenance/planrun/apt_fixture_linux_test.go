@@ -86,7 +86,7 @@ func TestApt_PD_AC033_AfterTheInstallNothingIsLeftAndNoneIsProven(t *testing.T) 
 	if err != nil || second.Result != maintenance.PlanResultNothing || !second.Quiet() {
 		t.Fatalf("[AC-033] second run: result %q err %v\n%s", second.Result, err, second.Summary)
 	}
-	if !strings.HasPrefix(second.Summary, "No security updates are available.") {
+	if !strings.HasPrefix(second.Summary, "Nothing to do. No security updates are available.") {
 		t.Errorf("[AC-033] proven none must say so: %q", second.Summary)
 	}
 	if got := w.version("plain-b"); got != "1" {

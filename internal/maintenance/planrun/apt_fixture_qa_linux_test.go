@@ -29,6 +29,11 @@ type failMarksHost struct {
 func (h *failMarksHost) Run(ctx context.Context, cmd maintenance.HostCommand) (maintenance.PlanOutput, error) {
 	if strings.HasSuffix(cmd.Path(), "apt-mark") {
 		h.marks++
+		// The host owns the lock descriptors of a locked command. A command that is not
+		// run must still close them, or this process keeps the package locks.
+		for _, f := range cmd.Files() {
+			_ = f.Close()
+		}
 		return maintenance.PlanOutput{ExitCode: 100, Stderr: "E: simulated failure of apt-mark"}, nil
 	}
 	return h.Host.Run(ctx, cmd)
