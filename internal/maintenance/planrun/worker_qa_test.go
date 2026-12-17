@@ -604,7 +604,7 @@ func TestRun_PD_AC077_QA_AStopDuringTheInstallSaysPackagesMayHaveChanged(t *test
 	if rec.Outcome != "interrupted" || rec.Result != "" || rec.Refusal != "" {
 		t.Errorf("[AC-077] outcome %q result %q refusal %q, want interrupted and nothing else", rec.Outcome, rec.Result, rec.Refusal)
 	}
-	if !strings.Contains(rec.Summary, "Packages may have changed") || strings.Contains(rec.Summary, "Nothing was installed") {
+	if !strings.Contains(rec.Summary, "Packages may have changed") || strings.Contains(rec.Summary, "Nothing was installed") || !strings.Contains(rec.Summary, "marked as manually installed") || strings.Contains(rec.Summary, "Use Check now to see") {
 		t.Errorf("[AC-077] after the install started the text must not say that nothing was installed: %q", rec.Summary)
 	}
 }
