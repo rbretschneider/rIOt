@@ -3230,7 +3230,9 @@ PATCH-DASH-001 (slice 5, web only; no agent, server or root change). The server 
 
 PATCH-DASH-001 (slice 6: root helper, agent, server and dashboard). The device page shows a **Check now** button under the host state. It refreshes the package lists of that host and installs nothing, so it asks for no confirmation. When it ends, the result reads "Lists refreshed, nothing installed", or says that a list could not be refreshed, and the list age on the page changes only for a refresh that worked.
 
-- It needs `commands.allow_patching: true` on the agent, an apt host, an agent and a maintenance helper that know the action, and an online host.
+- A host can be checked once in 10 minutes, counted from the end of the last check; an attempt that the host refused counts as well. A second try inside that time is refused with "Checked recently. Try again in N minutes." and the button stays disabled with that sentence.
+- Check now counts towards the run limit, also when root refuses it. With a limit of 6, which also applies while the setting is faulty, one check every 10 minutes uses the whole limit, and patching, automatic patching included, is then refused until an earlier run is an hour old.
+- A records directory of the new actions that is unsafe or damaged gives "The records directory of the new actions needs review by root. Run riot-agent doctor." Patch everything and Repair are not affected.
 - A host can be checked once in 10 minutes. A second try inside that time is refused with "Checked recently. Try again in N minutes." and the button stays disabled with that sentence.
 - Where automatic patching is on, the page says that updates found by Check now may then be installed by the host's normal automatic patching.
 - Check now never runs by itself, and automatic patching never uses it.

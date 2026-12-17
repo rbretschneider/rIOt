@@ -115,6 +115,57 @@ Test names carry `_PD_AC0nn_` (Go) or `[PATCH-DASH-001 AC-0nn]` (web). Counts ar
 - The `refresh_failed` step name.
 - The installer was verified in the disposable fixtures only (no systemd as PID 1).
 
+## Fix round (after the code review, QA and security review of slice 6)
+
+Source: the ADD section 12.4 "Code review of slice 6", AD-007 and AD-008 as amended 2026-12-16, the security review `docs/security/PATCH-DASH-001-s6-code-review.md` and the QA report `docs/qa/PATCH-DASH-001-s6-qa-report.md`. Where QA and the ADD differ, the ADD was followed.
+
+| Finding | What changed |
+|---|---|
+| S6-01 | The committed `.bak` file is removed from the repository. |
+| S6-02 | Only a real answer of the helper is kept: it printed its text, exited by itself with any code, or is provably absent (missing, fails the trust check, ENOENT, EACCES, ENOEXEC). The 5 s limit, a signal, a cancelled caller and any other start error are never kept. After no answer the last real answer for the same file signature is used; with none, reports list what the agent can send and Check now asks once more, then refuses with step `precheck`: "The maintenance helper did not answer in time. Nothing was refreshed. Try again later." A report asks again after 60 s at the earliest, a command may always ask, a cancelled caller does not start the 60 s. `extraRootFacts` uses the same function. |
+| S6-03 | The observer returns Detached when the agent's own context ended (stop or cancel), also during the start of the unit; the 9 minute limit is `refresh_failed` with reason `timeout`. Detached keeps the marker and the host key and sends no result. Recovery looks for the finished record, then `running.json`, then the unit, and looks once more for the finished record when the unit is idle. A second stop during recovery keeps the marker and key. |
+| S6-04 | The server counts from the END of the last check (`finished_at`, else `updated_at`); an unfinished one counts as ending now; refused attempts count; cancelled and expired ones do not; rows of the last 70 minutes are read. `RecentUpdateCommands` takes `now`. A last end 10 minutes or more in the future (clock set back) does not block (QA note). Root counts from the start, which is earlier, so root accepts whenever the server offers (tested). |
+| S6-05 | `docs/ops/os-maintenance.md` no longer says that more than 256 names "stops the start": `full`, `security` and `repair` still run, only Check now is refused, and the names add nothing to the run count. Root's 10 minutes and the counting of refused attempts are stated. |
+| S6-06 | New read-only `maintenance.InspectPlanDirectory` (`plandir_linux.go`) uses the helper's own tests: owner root, group riot, mode exactly 0750, at most 256 names, each entry `running.json` (unfinished) or `<id>.json` (finished, same id), root-owned, one link, at most 0640 and 1 MiB, valid record. `riot-agent doctor` prints its result; Check now calls it before writing the request (Missing gives R3, Unsafe gives the precheck "The records directory of the new actions needs review by root. Run riot-agent doctor."; unreadable or in use leaves it to root). |
+| S6-08 | The record id is `strings.TrimSuffix(name, ".json")`; names shorter than `.json` refuse and cannot panic (QA6-D5). |
+| S6-09 | The run-limit sentence is in README, CHANGELOG and `os-maintenance.md`. |
+| S6-11 | gofmt was run on every Go file touched or added. Files not touched were left alone. |
+| QA6-D1 to D5 | D1 and D4/clock: S6-04. D2: S6-02. D3: S6-03. D5: S6-08. |
+
+### Claims of the first report that were not true
+
+- "A missing records directory gives the helper's own message." The helper never gets that far to say it in words an owner can use; the agent now checks the directory itself and answers R3.
+- "Counted by creation time": the server counted from the start of the last check. It now counts from the end (AD-007).
+- "At most 256 names are read, and more than that stops the start": see S6-05.
+- A helper that did not answer was reported as "too old" for ten minutes. It was cached as an answer. Fixed in S6-02.
+
+### Tests that were red and are now green
+
+QA's probe tests were adopted under the repository names (`TestX_PD_ACnnn_Text`): `internal/agent/patch_actions_review_test.go`, `internal/maintenance/{planproto,planstore,plan_worker}_review*_test.go`, `internal/server/db/command_repo_window_pg_test.go`, `internal/server/handlers/patch_actions_review_test.go`, `internal/server/updatesview/availability_review_test.go`, `cmd/riot-maintenance/plan_check_fixture_linux_test.go` (real apt, tag `aptfixture`) and `web/src/components/updates/UpdateActions.review.test.tsx`. The red ones (D1 to D5) turned green through the code.
+
+### Expectations changed, and why
+
+- `TestCheckNow_PD_AC040_TheObserverNeverDetaches` became `..._TheObserverDetachesOnlyWhenTheAgentStops`: AD-008 amends the old rule.
+- The "R3 unreadable helper" cases now use a provably absent helper; an unreadable helper that gives no answer is a precheck, not "too old" (S6-02).
+- The capabilities question is asked once per call, no longer twice (`extraRootFacts` shares `helperCapabilities`): the expected call count changed from 2 to 1.
+- The doctor tests check the new states; the never-list "is usable:" replaced a word that also matched "unusable".
+- The QA probe `UnitEndsWithoutRecordIsNotLabelledAsAFailedRefresh` was deleted: it asks that a run that ended without a usable result is not `refresh_failed`, which the amended AD-008 table says it is.
+- The old `WindowEdge` database test was replaced by `TestRecentUpdateCommands_PD_AC039_LookbackEdge` and `..._StatusAndEnd` (the rule changed).
+
+### New tests that close named gaps
+
+A15 (hold barrier that cannot drain: precheck, no request), A16 (write error: precheck, nothing started), W24 (the button on the device page, and the reason when it is not offered), the capability answer rules (per outcome and with real `exec.ExitError`), ten reports in 60 s ask once, a stop during `systemctl start`, a record that appears between the two looks, a second stop during recovery, every fault of the directory and of an entry (Linux root), root accepts when the server offers, the sendCommand refusal error, the `os_check_updates` label and the refetch after a refusal or an end.
+
+### Deviations
+
+- `extra_updaters_linux.go` classifies start errors in `capabilitiesAt` through a new `helperProvablyAbsent`, a small addition not named in section 4 of the ADD.
+- `cmd/riot-maintenance/plan_check_fixture_linux_test.go` keeps its QA attribution and is run only with the `aptfixture` tag.
+
+### Open
+
+- S6-07 (no change in this slice) and S6-10 (`holdMaintenanceBusy` knows only `os_update`, harmless) are unchanged by design.
+- Installer fixtures were not re-run: `scripts/` did not change in this round.
+
 ## Test run output
 
 | Run | Result |
