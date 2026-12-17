@@ -293,7 +293,7 @@ func TestRun_PD_AC033_QA_ProvenNoneIsStatedAndNeverBesideALeftOutUpdate(t *testi
 	if err != nil || rec.Result != maintenance.PlanResultNothing || rec.LeftOutCount != 0 || rec.ListsDropped != 0 {
 		t.Fatalf("[AC-033] result %q left %d dropped %d err %v", rec.Result, rec.LeftOutCount, rec.ListsDropped, err)
 	}
-	if !strings.HasPrefix(rec.Summary, "No security updates are available") {
+	if !strings.HasPrefix(rec.Summary, "Nothing to do. No security updates are available.") {
 		t.Errorf("[AC-033] a proven none must say so: %q", rec.Summary)
 	}
 	if q.changed() {
@@ -305,7 +305,7 @@ func TestRun_PD_AC033_QA_ProvenNoneIsStatedAndNeverBesideALeftOutUpdate(t *testi
 	if err != nil || rec.Result != maintenance.PlanResultNothing || rec.LeftOutCount != 1 {
 		t.Fatalf("[AC-077] result %q left %d err %v", rec.Result, rec.LeftOutCount, err)
 	}
-	if strings.Contains(rec.Summary, "No security updates are available") || !strings.Contains(rec.Summary, "linux-image-6.1.1-1-amd64") || !strings.Contains(rec.Summary, "Nothing was installed") {
+	if strings.Contains(rec.Summary, "No security updates are available") || !strings.Contains(rec.Summary, "linux-image-6.1.1-1-amd64") || !strings.HasPrefix(rec.Summary, "1 security update was not installed. Use Patch everything.") {
 		t.Errorf("[AC-077] a left-out update must be named and nothing may be called none: %q", rec.Summary)
 	}
 }
@@ -339,7 +339,7 @@ func TestRun_PD_AC033_QA_AnUnfinishedListRefusesWithR13AndInstallsNothing(t *tes
 	if q.changed() {
 		t.Errorf("[AC-033] an unfinished list must install nothing: %v", q.ran)
 	}
-	if rec.Summary != models.RefusalMessage(models.RefusedSecurityUnknown, 0, nil) {
+	if !strings.HasPrefix(rec.Summary, models.RefusalMessage(models.RefusedSecurityUnknown, 0, nil)+"\nReason: ") {
 		t.Errorf("[AC-033] the text of R13 is the FRD text: %q", rec.Summary)
 	}
 }
@@ -487,7 +487,7 @@ func TestRun_PD_AC077_QA_RebuiltPackagesAreCountedAndChangeTheNoneSentence(t *te
 	if rec.NotCompared != 1 {
 		t.Errorf("[AC-077] not compared %d, want 1", rec.NotCompared)
 	}
-	if !strings.Contains(rec.Summary, "No security updates are available for the packages that could be compared.") {
+	if !strings.Contains(rec.Summary, "Nothing to do. No security updates are available for the packages that could be compared.") {
 		t.Errorf("[AC-077] the none sentence must carry the limit: %q", rec.Summary)
 	}
 }

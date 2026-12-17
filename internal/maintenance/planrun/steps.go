@@ -15,7 +15,7 @@ const (
 	// is untrusted text: it is sanitized, and only its end is kept.
 	installTextBytes = 12 << 10
 
-	stoppedSummary = "Security only was stopped. Packages may have changed and the result was not verified. Use Check now to see what is still waiting."
+	stoppedSummary = "Security only was stopped. Packages may have changed, the result was not verified, and some packages may now be marked as manually installed. Use Repair package state, then Check now."
 	stoppedBefore  = "Security only was stopped before it installed anything. Nothing was installed."
 )
 
@@ -114,7 +114,7 @@ func (r *run) execute(ctx context.Context) (maintenance.PlanRecord, error) {
 	r.setLeftOut(left)
 	r.rec.ListsDropped, r.rec.NotCompared = lists.DroppedCount(), lists.NotCompared()
 	facts := resultFacts{left: left, dropped: lists.DroppedCount(), droppedSources: lists.DroppedSources(),
-		notCompared: r.rec.NotCompared, key: lists.KeySentence()}
+		notCompared: r.rec.NotCompared, key: lists.KeySentence(), sources: lists.Sources()}
 
 	// 4. Nothing to install is a finished result, not a failure.
 	if target.Empty() {
@@ -175,32 +175,42 @@ func (r *run) execute(ctx context.Context) (maintenance.PlanRecord, error) {
 		facts.marksFailed, facts.markNames = true, markNames
 	}
 
-	var runErr error
+	// 8. The result, then the section is closed, then the one refresh after it, and
+	// only then the record is final: the record holds the notes of that refresh and
+	// no other command runs after it is closed (AD-004, S9-09).
+	var step string
 	switch {
 	case cutShort:
-		_, runErr = r.failed(models.PatchStepInstallFailed, installTimeoutSummary, nil, nil)
+		step = models.PatchStepInstallFailed
+		summary := installTimeoutSummary
+		if !attempt.Started {
+			summary = installNotStartedSummary
+		}
+		r.setFailed(step, summary+marksSentence(facts), nil, nil)
 	case verr != nil:
 		var diff *maintenance.InstallDifference
 		var names []string
 		if errors.As(verr, &diff) {
 			names = diff.Names
 		}
-		step, summary := models.PatchStepVerifyFailed, verifyFailedSummary(len(names))
+		step = models.PatchStepVerifyFailed
+		summary := verifyFailedSummary(len(names))
 		if !attempt.Output.Succeeded() {
 			step, summary = models.PatchStepInstallFailed, installFailedSummary
 		}
-		_, runErr = r.failed(step, summary, verr, names)
+		r.setFailed(step, summary+marksSentence(facts), verr, names)
 	case r.markInstalled(sec, verified):
-		r.rec.Summary = installedSummary(len(r.rec.Plan), facts)
-		r.closeSection()
-		r.postRefresh(ctx, fpBefore, fpBeforeErr)
-		return r.rec, r.finishWith("success", 0, nil)
+		r.rec.Summary = installedSummary(r.rec.Plan, facts)
 	default:
-		_, runErr = r.failed(models.PatchStepVerifyFailed, verifyFailedSummary(0), nil, nil)
+		step = models.PatchStepVerifyFailed
+		r.setFailed(step, verifyFailedSummary(0)+marksSentence(facts), nil, nil)
 	}
 	r.closeSection()
 	r.postRefresh(ctx, fpBefore, fpBeforeErr)
-	return r.rec, runErr
+	if step == "" {
+		return r.rec, r.finishWith("success", 0, nil)
+	}
+	return r.rec, r.finishWith("error", 1, errors.New(step))
 }
 
 // markInstalled is the one place that writes the result "installed", and it does
@@ -259,8 +269,11 @@ func (r *run) postRefresh(ctx context.Context, fpBefore string, fpBeforeErr erro
 }
 
 const (
-	installTimeoutSummary = "Failed: the install did not finish in time and was stopped. Packages may be partly installed. Use Repair package state, then Check now."
-	installFailedSummary  = "Failed: the install did not succeed. Packages may be partly installed. Use Repair package state, then Check now."
+	installTimeoutSummary    = "Failed: the install did not finish in time and was stopped. Packages may be partly installed. Use Repair package state, then Check now."
+	installNotStartedSummary = "Failed: the install could not be run. Packages may be partly installed. Use Repair package state, then Check now."
+	installFailedSummary     = "Failed: the install did not succeed. Packages may be partly installed. Use Repair package state, then Check now."
+
+	patchEverything = "Use Patch everything."
 )
 
 func verifyFailedSummary(n int) string {
@@ -276,6 +289,7 @@ type resultFacts struct {
 	left           maintenance.LeftOutSummary
 	dropped        int
 	droppedSources string
+	sources        string
 	notCompared    int
 	key            string
 	marksFailed    bool
@@ -303,27 +317,40 @@ func plural(n int, one, many string) string {
 	return itoa(n) + " " + many
 }
 
+// reasonText says why an update that a counted security list offers was not
+// installed. It never says that the update is not a security update: a list that
+// counts offered it (S9-02). "From a list that is not counted" is the one reason
+// that a dropped list gives.
 var reasonText = map[string]string{
 	maintenance.LeftOutHeld:      "held",
 	maintenance.LeftOutKernelGPU: "kernel or GPU",
 	maintenance.LeftOutFamily:    "needs the rest of its family",
 	maintenance.LeftOutUncounted: "from a list that is not counted as security",
-	maintenance.LeftOutOther:     "not part of the security set",
+	maintenance.LeftOutOther:     "kept back by apt or held back by a pin",
 }
 
-// leftOutText names what was left out, grouped by reason, at most
-// models.MaxRefusalNames names in all.
+// maxDetailBytes bounds the reason of one left-out package.
+const maxDetailBytes = 160
+
+// leftOutText names what was not installed, grouped by reason, at most
+// models.MaxRefusalNames names in all. A reason of the library (the family, the
+// member that is held or pinned) follows the name in brackets.
 func leftOutText(s maintenance.LeftOutSummary) string {
 	order := []string{maintenance.LeftOutHeld, maintenance.LeftOutKernelGPU, maintenance.LeftOutFamily,
-		maintenance.LeftOutUncounted, maintenance.LeftOutOther}
+		maintenance.LeftOutOther, maintenance.LeftOutUncounted}
 	var parts []string
 	shown := 0
 	for _, reason := range order {
 		var names []string
 		for _, it := range s.Items {
-			if it.Reason == reason && maintenance.ValidPackageName(it.Name) {
-				names = append(names, it.Name)
+			if it.Reason != reason || !maintenance.ValidPackageName(it.Name) {
+				continue
 			}
+			name := it.Name
+			if d := strings.TrimSpace(maintenance.BoundedRecordText(it.Detail, maxDetailBytes)); d != "" {
+				name += " (" + d + ")"
+			}
+			names = append(names, name)
 		}
 		if len(names) == 0 {
 			continue
@@ -345,26 +372,76 @@ func leftOutText(s maintenance.LeftOutSummary) string {
 	return text
 }
 
-const rebuiltText = "Packages rebuilt by the Raspberry Pi repository cannot be compared with the Debian lists."
-
-func extraSentences(f resultFacts) string {
-	var b strings.Builder
-	if f.dropped > 0 && f.droppedSources != "" {
-		b.WriteString(" Not counted as security: " + maintenance.BoundedRecordText(f.droppedSources, 300) + ".")
-	}
-	if f.notCompared > 0 {
-		b.WriteString(" " + plural(f.notCompared, "installed package is", "installed packages are") + " rebuilt by the Raspberry Pi repository and could not be compared. " + rebuiltText)
-	}
-	if f.key != "" {
-		b.WriteString(" " + maintenance.BoundedRecordText(f.key, 200) + ".")
-	}
-	if f.marksFailed {
-		b.WriteString(" Some packages may now be marked as manually installed.")
-		if len(f.markNames) > 0 {
-			b.WriteString(" " + models.ListNames(f.markNames) + ".")
+func allHeld(s maintenance.LeftOutSummary) bool {
+	for _, it := range s.Items {
+		if it.Reason != maintenance.LeftOutHeld {
+			return false
 		}
 	}
-	return b.String()
+	return len(s.Items) > 0
+}
+
+// notInstalledSentence is the sentence of ADD 6.5 about the updates that were not
+// installed: how many, and the way out. M includes what a list that was dropped
+// would have offered; with M = 0 and a dropped list the sentence says that there
+// may be more.
+func notInstalledSentence(f resultFacts) string {
+	m := f.left.Count()
+	if m == 0 {
+		if f.left.ListsDropped || f.dropped > 0 {
+			return "A security list was not counted, so there may be more security updates. " + patchEverything
+		}
+		return ""
+	}
+	s := plural(m, "security update was", "security updates were") + " not installed. "
+	switch {
+	case allHeld(f.left) && m == 1:
+		return s + "It is held on this host."
+	case allHeld(f.left):
+		return s + "They are held on this host."
+	}
+	return s + patchEverything
+}
+
+// marksSentence says what could not be done with the automatic marks after an
+// install, with the names when they are known.
+func marksSentence(f resultFacts) string {
+	if !f.marksFailed {
+		return ""
+	}
+	if len(f.markNames) > 0 {
+		return " Now marked as manually installed: " + models.ListNames(f.markNames) + "."
+	}
+	return " rIOt could not check which packages are now marked as manually installed."
+}
+
+// extraLines are the lines that Security only adds where they apply (ADD 6.5).
+func extraLines(f resultFacts) []string {
+	var out []string
+	if f.left.Count() > 0 {
+		out = append(out, "Not installed: "+leftOutText(f.left)+".")
+	}
+	switch {
+	case f.sources != "" && f.key != "":
+		out = append(out, "Security lists from: "+maintenance.BoundedRecordText(f.sources, 300)+" ("+maintenance.BoundedRecordText(f.key, 200)+").")
+	case f.sources != "":
+		out = append(out, "Security lists from: "+maintenance.BoundedRecordText(f.sources, 300)+".")
+	case f.key != "":
+		out = append(out, "Security lists: "+maintenance.BoundedRecordText(f.key, 200)+".")
+	}
+	if f.dropped > 0 && f.droppedSources != "" {
+		out = append(out, "Not counted as security: "+maintenance.BoundedRecordText(f.droppedSources, 300)+" (signing key not named or not the distribution's).")
+	}
+	if f.notCompared > 0 {
+		out = append(out, "Not compared: "+plural(f.notCompared, "package is", "packages are")+" rebuilt by the Raspberry Pi repository. "+
+			"Use Patch everything for their updates.")
+	}
+	return out
+}
+
+func joinLines(first string, f resultFacts) string {
+	lines := append([]string{first}, extraLines(f)...)
+	return strings.Join(lines, "\n")
 }
 
 // nothingSummary says "No security updates are available" only when the library
@@ -372,25 +449,46 @@ func extraSentences(f resultFacts) string {
 func nothingSummary(f resultFacts) string {
 	if f.left.NoneAvailableProven() {
 		if f.notCompared > 0 {
-			return "No security updates are available for the packages that could be compared." + extraSentences(f)
+			return joinLines("Nothing to do. No security updates are available for the packages that could be compared.", f)
 		}
-		return "No security updates are available." + extraSentences(f)
+		return joinLines("Nothing to do. No security updates are available.", f)
 	}
-	var b strings.Builder
-	b.WriteString("Nothing was installed.")
-	if f.left.Count() > 0 {
-		b.WriteString(" " + plural(f.left.Count(), "update was", "updates were") + " left out: " + leftOutText(f.left) + ".")
+	first := notInstalledSentence(f)
+	if first == "" {
+		first = "Nothing was installed."
 	}
-	b.WriteString(extraSentences(f))
-	return b.String()
+	return joinLines(first, f)
 }
 
-func installedSummary(n int, f resultFacts) string {
-	var b strings.Builder
-	b.WriteString("Installed " + plural(n, "security update", "security updates") + ".")
-	if f.left.Count() > 0 {
-		b.WriteString(" " + plural(f.left.Count(), "other update was", "other updates were") + " left out: " + leftOutText(f.left) + ".")
+// maxChangesShown is the number of version changes the first lines name.
+const maxChangesShown = 10
+
+// changeList is "name old -> new" for at most maxChangesShown items, then "and N
+// more". Every token and version in it passed the grammar of the record.
+func changeList(plan []maintenance.PlanItem) string {
+	var parts []string
+	for i, it := range plan {
+		if i >= maxChangesShown {
+			break
+		}
+		if it.Before == "" {
+			parts = append(parts, it.Token+" "+it.After)
+			continue
+		}
+		parts = append(parts, it.Token+" "+it.Before+" -> "+it.After)
 	}
-	b.WriteString(extraSentences(f))
-	return b.String()
+	text := strings.Join(parts, ", ")
+	if more := len(plan) - len(parts); more > 0 {
+		text += " and " + itoa(more) + " more"
+	}
+	return text
+}
+
+func installedSummary(plan []maintenance.PlanItem, f resultFacts) string {
+	head := "Installed " + plural(len(plan), "package", "packages")
+	list := changeList(plan)
+	if sentence := notInstalledSentence(f); sentence != "" {
+		return joinLines(head+". "+sentence+"\nInstalled: "+list+"."+marksSentence(f), f)
+	}
+	return joinLines(head+": "+list+"."+marksSentence(f), f)
 }

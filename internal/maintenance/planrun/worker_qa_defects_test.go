@@ -1,12 +1,7 @@
-//go:build qadefects
-
 package planrun
 
-// Added by QA Engineer (PATCH-DASH-001 slice 9). These tests are RED on purpose: each
-// one states what the FRD or the ADD requires and the implementation does not do.
-// They sit behind the build tag qadefects so that the normal run and CI stay green.
-// Run them with: go test -tags qadefects -run 'QADefect' ./internal/maintenance/planrun
-// Each DEF number is the one in docs/qa/PATCH-DASH-001-s9-qa-report.md.
+// Added by QA Engineer (PATCH-DASH-001 slice 9) as red tests for DEF-1 to DEF-6 of
+// docs/qa/PATCH-DASH-001-s9-qa-report.md. They are normal tests since the fix round.
 
 import (
 	"strings"

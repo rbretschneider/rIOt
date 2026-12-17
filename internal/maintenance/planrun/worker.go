@@ -92,7 +92,11 @@ type run struct {
 	sec *maintenance.Section
 }
 
-func (w *Worker) now() time.Time { return w.Host.Now().UTC() }
+// now is the host's clock as it is. It keeps Go's monotonic reading, so the end of
+// the run and every time left are measured in real time even when the wall clock
+// is set back during the run (S9-10). Times written into a record are made UTC
+// by r.at and Run, which drop the reading.
+func (w *Worker) now() time.Time { return w.Host.Now() }
 
 // Run executes one Security only request and returns the final record. A refusal,
 // "nothing" and "installed" are finished records and no error; a failed or an
@@ -109,7 +113,7 @@ func (w *Worker) Run(ctx context.Context, req maintenance.PlanRequest) (maintena
 	now := w.now()
 	r := &run{w: w, started: now, end: now.Add(maintenance.PlanRunBudget)}
 	r.rec = maintenance.PlanRecord{Version: req.Version, CommandID: req.CommandID, Mode: req.Mode,
-		StartedAt: now, UpdatedAt: now, Phase: phaseAccepted, Outcome: "running"}
+		StartedAt: now.UTC(), UpdatedAt: now.UTC(), Phase: phaseAccepted, Outcome: "running"}
 	if err := w.Store.Begin(r.rec); err != nil {
 		return r.rec, err
 	}
@@ -132,7 +136,9 @@ func (r *run) config() maintenance.SectionConfig {
 }
 
 // at is the one rule for every time written into a record.
-func (r *run) at() time.Time { return maintenance.LaterOfClock(r.w.now(), r.started) }
+func (r *run) at() time.Time {
+	return maintenance.LaterOfClock(r.w.now(), r.started).UTC()
+}
 
 func (r *run) phase(name string) error {
 	r.rec.Phase, r.rec.UpdatedAt = name, r.at()
@@ -231,9 +237,13 @@ func (r *run) refused(err error) (maintenance.PlanRecord, error) {
 	}
 	r.rec.Plan, r.rec.Difference = nil, nil
 	r.rec.Result, r.rec.Refusal = maintenance.PlanResultRefused, code
-	r.rec.Summary = models.RefusalMessage(code, 0, names)
+	r.rec.Summary = models.RefusalMessageSecurityOnly(code, 0, names)
 	if ref != nil && ref.Detail != "" && strings.HasPrefix(ref.Detail, "Security only needs ") && code == models.RefusedPlanUnverified {
 		r.rec.Summary = "Nothing was installed. " + maintenance.BoundedRecordText(ref.Detail, 200) + "."
+	}
+	if ref != nil && ref.Detail != "" && code == models.RefusedSecurityUnknown {
+		// R13 says why the security set is not known (S9-12).
+		r.rec.Summary += "\nReason: " + maintenance.BoundedRecordText(ref.Detail, 200) + "."
 	}
 	if ref != nil && ref.Detail != "" {
 		r.note("refusal", maintenance.BoundedRecordText(ref.Detail, 400))
@@ -243,6 +253,14 @@ func (r *run) refused(err error) (maintenance.PlanRecord, error) {
 
 // failed ends the run with a failed result and a closed step code.
 func (r *run) failed(step, summary string, cause error, diff []string) (maintenance.PlanRecord, error) {
+	r.setFailed(step, summary, cause, diff)
+	return r.rec, r.finishWith("error", 1, errors.New(step))
+}
+
+// setFailed writes the failed result into the record without closing it. The run
+// after an install closes the section and makes its refresh before the record is
+// final (AD-004, S9-09).
+func (r *run) setFailed(step, summary string, cause error, diff []string) {
 	r.rec.Result, r.rec.Step, r.rec.Summary = maintenance.PlanResultFailed, step, summary
 	r.rec.Difference = nil
 	for _, d := range diff {
@@ -256,7 +274,6 @@ func (r *run) failed(step, summary string, cause error, diff []string) (maintena
 	if cause != nil {
 		r.note("detail", maintenance.BoundedRecordText(cause.Error(), 600))
 	}
-	return r.rec, r.finishWith("error", 1, errors.New(step))
 }
 
 func (r *run) interrupted(summary string) (maintenance.PlanRecord, error) {

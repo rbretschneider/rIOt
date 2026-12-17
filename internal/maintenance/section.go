@@ -410,7 +410,8 @@ func EarlyCheck(ctx context.Context, host Host, cfg SectionConfig, names []strin
 			return err
 		}
 	}
-	_, state, audit, err := s.readStateOutputs(ctx, false, time.Time{})
+	// One deadline for the whole step, as the budget table counts it (S9-11).
+	_, state, audit, err := s.readStateOutputs(ctx, false, host.Now().Add(limitState))
 	if err != nil {
 		return err
 	}
@@ -438,7 +439,13 @@ func (s *Section) ReadState(ctx context.Context) (*CheckedState, error) {
 	if err != nil {
 		return nil, refuse(PlanRefusePlanUnverified, "the apt configuration cannot be fingerprinted: %v", err)
 	}
-	out, err := ranOK(s.run(ctx, aptConfigCommand(), quick(limitState), nil))
+	// The commands of this step share one deadline of limitState (S9-11).
+	stepEnd := s.host.Now().Add(limitState)
+	cfgLimits, err := s.within(stepEnd, quick(limitState))
+	if err != nil {
+		return nil, err
+	}
+	out, err := ranOK(s.run(ctx, aptConfigCommand(), cfgLimits, nil))
 	if err != nil {
 		return nil, err
 	}
@@ -450,7 +457,7 @@ func (s *Section) ReadState(ctx context.Context) (*CheckedState, error) {
 	if err := journalRefusal(nonEmpty, jerr); err != nil {
 		return nil, err
 	}
-	native, state, audit, err := s.readStateOutputs(ctx, true, time.Time{})
+	native, state, audit, err := s.readStateOutputs(ctx, true, stepEnd)
 	if err != nil {
 		return nil, err
 	}
@@ -562,6 +569,9 @@ func (s *Section) ReadSecurityLists(ctx context.Context, fp *FullPlan) (*Securit
 	for _, p := range fp.cs.state.Installed() {
 		wanted[p.Name] = true
 	}
+	// All the list reads share one deadline of limitList, the step of the budget
+	// table (S9-11).
+	listEnd := s.host.Now().Add(limitList)
 	read := func(group []indexTarget) (*indexOffers, error) {
 		offers := newIndexOffers()
 		for _, t := range group {
@@ -570,7 +580,11 @@ func (s *Section) ReadSecurityLists(ctx context.Context, fp *FullPlan) (*Securit
 				return nil, r13("a list file name is not usable")
 			}
 			reader := newIndexReader(wanted, offers, s.budget)
-			out, rerr := s.run(ctx, cmd, CommandLimits{Timeout: limitList, Grace: planGraceQuick, StderrBytes: MaxSimulationErrBytes}, reader)
+			limits, werr := s.within(listEnd, CommandLimits{Timeout: limitList, Grace: planGraceQuick, StderrBytes: MaxSimulationErrBytes})
+			if werr != nil {
+				return nil, r13("the lists were not read in time")
+			}
+			out, rerr := s.run(ctx, cmd, limits, reader)
 			if rerr != nil {
 				return nil, r13("a package list could not be read: %v", rerr)
 			}

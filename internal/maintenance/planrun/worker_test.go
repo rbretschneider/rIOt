@@ -312,7 +312,7 @@ func TestRun_PD_AC031_SecurityOnlyInstallsTheSecurityPackageAndNothingElse(t *te
 	if rec.LeftOutCount != 1 || len(rec.LeftOutNames) != 1 || rec.LeftOutNames[0] != "linux-image-6.1.0-1-amd64" {
 		t.Errorf("the kernel image must be left out and counted: %d %v", rec.LeftOutCount, rec.LeftOutNames)
 	}
-	if !strings.Contains(rec.Summary, "Installed 1 security update.") || !strings.Contains(rec.Summary, "linux-image-6.1.0-1-amd64") {
+	if !strings.Contains(rec.Summary, "Installed 1 package. 1 security update was not installed. Use Patch everything.") || !strings.Contains(rec.Summary, "sec-a 1 -> 2") || !strings.Contains(rec.Summary, "linux-image-6.1.0-1-amd64") {
 		t.Errorf("summary %q must say what was installed and what was left out", rec.Summary)
 	}
 	for _, k := range w.ran {
