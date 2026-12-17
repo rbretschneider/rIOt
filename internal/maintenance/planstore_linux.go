@@ -105,16 +105,13 @@ func (s *PlanStore) readHistory() (files []planFile, running *planFile, temps []
 		if perr != nil {
 			return nil, nil, nil, s.fault(name, perr)
 		}
+		if cerr := checkPlanEntry(name, rec); cerr != nil {
+			return nil, nil, nil, s.fault(name, cerr)
+		}
 		pf := planFile{name: name, rec: rec, size: int64(len(data))}
 		if name == PlanRunningName {
-			if rec.Terminal() {
-				return nil, nil, nil, s.fault(name, errors.New("running record is finished"))
-			}
 			running = &pf
 			continue
-		}
-		if id := name[:len(name)-len(".json")]; len(name) < 6 || name != id+".json" || !ValidCommandID(id) || rec.CommandID != id || !rec.Terminal() {
-			return nil, nil, nil, s.fault(name, errors.New("unrecognized or unfinished entry requires operator review"))
 		}
 		files = append(files, pf)
 	}

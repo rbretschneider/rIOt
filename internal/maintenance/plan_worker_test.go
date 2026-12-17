@@ -321,3 +321,16 @@ func TestRunLimitWait_PD_AC065_CountsToWhenFewerThanLimitAreRecent(t *testing.T)
 		t.Errorf("[AC-065] after a clock that went back: wait %v, want 110m", got)
 	}
 }
+
+// Covers AC-039 (ADD S6-04): the server counts from the END of the last check and root from its
+// START, which is earlier, so the moment the server offers Check now again root accepts it too.
+func TestCheckWait_PD_AC039_RootAcceptsWhenTheServerOffersTheButtonAgain(t *testing.T) {
+	start := planClock
+	for _, runFor := range []time.Duration{0, 20 * time.Second, 5 * time.Minute, 5*time.Minute + 40*time.Second} {
+		end := start.Add(runFor)
+		serverOffers := end.Add(10 * time.Minute)
+		if wait := checkWait([]time.Time{start}, serverOffers); wait > 0 {
+			t.Errorf("[AC-039] a check that ran %v: the server offers at %v, root still waits %v", runFor, serverOffers, wait)
+		}
+	}
+}
