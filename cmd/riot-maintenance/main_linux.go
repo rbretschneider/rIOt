@@ -139,8 +139,8 @@ type startSeams struct {
 	// fails. runPlan runs a plan request (version 3); a nil seam refuses it.
 	planStarts func() []time.Time
 	runPlan    func(context.Context, maintenance.PlanRequest) error
-	now           func() time.Time
-	journal       func(line string)
+	now        func() time.Time
+	journal    func(line string)
 }
 
 func productionSeams() startSeams {

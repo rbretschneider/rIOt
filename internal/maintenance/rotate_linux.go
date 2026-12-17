@@ -234,7 +234,9 @@ func (s *Store) removeRecord(v HistoryRecord) error {
 // younger one may belong to riot-agent-apply, which writes update.json without
 // the lock. A failure is a journal line, never a reason to stop: the sweep must
 // not get in the way of a run. At most maxTempNames names are looked at.
-func (s *Store) sweepTemps(names []string, now time.Time) { sweepTempFiles(s.dir, s.journal, names, now) }
+func (s *Store) sweepTemps(names []string, now time.Time) {
+	sweepTempFiles(s.dir, s.journal, names, now)
+}
 
 // sweepTempFiles is the sweep of either history directory.
 func sweepTempFiles(dir *os.File, journal func(string) error, names []string, now time.Time) {
@@ -255,7 +257,6 @@ func sweepTempFiles(dir *os.File, journal func(string) error, names []string, no
 		}
 	}
 }
-
 
 func logSweepFailure(journal func(string) error, name string, err error) {
 	if journal != nil {
