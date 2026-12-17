@@ -143,10 +143,12 @@ jobs:
               "$image" /t/riot-maintenance.test -test.v -test.count=1 -test.run '^TestApt_'
           done
       - name: Real apt plan library fixtures
-        # PATCH-DASH-001 slice 8. The same containers and the same guards as above,
-        # for the fixtures that need the private steps of internal/maintenance.
+        # PATCH-DASH-001 slices 8 and 9. The same containers and the same guards as above,
+        # for the fixtures that need the private steps of internal/maintenance (slice 8) and
+        # for the Security only worker, which runs over real apt (slice 9, package planrun).
         run: |
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -tags aptfixture -o "$RUNNER_TEMP/aptfixture/maintenance.test" ./internal/maintenance
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -tags aptfixture -o "$RUNNER_TEMP/aptfixture/planrun.test" ./internal/maintenance/planrun
           # GitHub's default shell has no pipefail: without it, tee hides a failed run.
           set -o pipefail
           # Both releases always run, and the step fails at the end if either failed.
@@ -171,6 +173,19 @@ jobs:
             done
             passed=$(grep -cE '^--- PASS: ' "$log" || true)
             if [ "$passed" -lt 20 ]; then echo "::error::$image: only $passed fixtures passed"; rc=1; fi
+
+            # The Security only worker: no skip is expected on either release, and the
+            # six fixtures (31, 33 twice, 52, 75 and the stop-at-every-command run)
+            # must all have passed. A skipped fixture here would hide a broken guard.
+            plog="$RUNNER_TEMP/aptfixture/planrun-$(echo "$image" | tr ':/' '__').log"
+            docker run --rm --network none -e RIOT_APT_FIXTURE=1 \
+              --mount type=bind,src="$RUNNER_TEMP/aptfixture",dst=/t,readonly \
+              "$image" /t/planrun.test -test.v -test.count=1 -test.timeout 25m -test.run '^TestApt_' 2>&1 | tee "$plog" || rc=1
+            for name in $(grep -E '^ *--- SKIP: ' "$plog" | sed -E 's/^ *--- SKIP: ([^ ]+).*/\1/' | sort -u); do
+              echo "::error::$image: unexpected skip of $name in the Security only fixtures"; rc=1
+            done
+            pp=$(grep -cE '^--- PASS: TestApt_' "$plog" || true)
+            if [ "$pp" -lt 6 ]; then echo "::error::$image: only $pp Security only fixtures passed"; rc=1; fi
           done
           exit $rc
       - name: Previous helper against the worst-case history
@@ -193,7 +208,7 @@ jobs:
           docker run --rm --network none \
             -e RIOT_PREVIOUS_HELPER=/t/riot-maintenance-previous -e RIOT_REQUIRE_PREVIOUS_HELPER=1 -e RIOT_REPLACE_APT_TOOLS=1 \
             --mount type=bind,src="$RUNNER_TEMP/rollback",dst=/t,readonly \
-            debian:bookworm-slim /t/maintenance.test -test.v -test.count=1 -test.run '^(TestRollback_PD_AC071_FullHistoryThreeOldRuns|TestRollback_PD_AC071_PreviousHelperNeverSeesARealCheckRecord|TestHold_PD_AC079_RunHoldCommandUsesTheShortGrace)$'
+            debian:bookworm-slim /t/maintenance.test -test.v -test.count=1 -test.run '^(TestRollback_PD_AC071_FullHistoryThreeOldRuns|TestRollback_PD_AC071_PreviousHelperNeverSeesARealCheckRecord|TestRollback_PD_AC071_PreviousHelperNeverSeesASecurityOnlyRecord|TestHold_PD_AC079_RunHoldCommandUsesTheShortGrace)$'
 
   lint:
     runs-on: ubuntu-latest
