@@ -72,7 +72,7 @@ New agent + old helper: R3 helper too old (or R2 for an empty list). Old agent +
 - Real apt, new worker fixtures (`planrun.test`, tag `aptfixture`): 6 of 6 passed, 0 skipped, on bookworm (apt 2.6) and trixie (apt 3.0). That includes a stop before every one of the real apt commands of a run, each followed by dpkg audit, `apt-get check`, an empty dpkg journal and free locks.
 - Previous helper (real v2.90.0 binary): `FullHistoryThreeOldRuns`, `PreviousHelperNeverSeesARealCheckRecord`, the new `PreviousHelperNeverSeesASecurityOnlyRecord` and the hold grace test passed.
 - Web: `tsc` clean, vitest all passed (13 new tests in `UpdateActions.security.test.tsx`), `npm run build` ok.
-- Slice 8 real-apt library fixtures (`maintenance.test`): on bookworm the run hit the 24 minute test timeout on this Docker Desktop machine after 14 passes and the two expected skips, with no failure; the log was not a defect of the code. A rerun on trixie with a 110 minute limit is reported in the handback. CI runs these in its existing step unchanged by the slice apart from the added worker binary.
+- Slice 8 real-apt library fixtures (`maintenance.test`): on bookworm the run hit the 24 minute test timeout on this Docker Desktop machine after 14 passes and the two expected skips, with no failure; the log was not a defect of the code. A rerun on trixie with a 110 minute limit was stopped by hand after 8 passes and no failure (about 30 minutes in); the slice 8 fixtures are therefore not proven on trixie on this machine and rely on CI. CI runs these in its existing step unchanged by the slice apart from the added worker binary.
 - PostgreSQL tests: not run, no query changed. Installer fixtures: not run, `scripts/` unchanged.
 
 ## Notes for QA
