@@ -4,7 +4,7 @@
 - **Reviewer:** Security Researcher Agent
 - **Date:** 2026-12-16
 - **Reviewed:** `origin/main..8d8fb4f` (52 files)
-- **Verdict:** **APPROVED WITH CONDITIONS**
+- **Verdict:** **APPROVED WITH CONDITIONS** (first pass, `8d8fb4f`); **APPROVED** after the second pass on `f017412` (section 10)
 
 No finding is CRITICAL or HIGH. No path was found by which a request, the agent account, the server, or text from apt
 or a repository gets a name, version, option, path or environment value into a root command. No path was found that
@@ -354,3 +354,138 @@ first root install from its own plan to the fleet. LOW findings may follow withi
 - `go vet` for `maintenance/...`, `riot-maintenance` and `agent` on Linux amd64: clean.
 - `go test -race` on Linux amd64 (golang:1.26, root, `--network none`): `maintenance` (250 s), `planrun`, `agent` (846 s) pass. `server/handlers`, `server/commands` and `server/updatesview` pass. The agent package needs more than the 10-minute default timeout under `-race` (the first try timed out in `TestUpdateStack_AC009_InvalidProjectNameRefused`, a Docker-update test that slice 9 does not touch); with `-timeout 28m` it passes. CI should set a timeout for it.
 - The AC-077 real apt fixture (stop at every command) passes on both releases (785 s each). As S9-01 says, it never stops a running dpkg, so it does not prove the stop.
+
+## 10. Second pass
+
+- **Reviewed:** fix round 1, `b6aa624..f017412` (11 commits)
+- **Date:** 2026-12-17
+- **Final verdict:** **APPROVED**
+
+S9-01 to S9-05 are closed, and so are C35 to C39 as properties. S9-06 to S9-13 are closed apart from one text. The fix
+round adds no CRITICAL, HIGH or MEDIUM finding. Three new LOW findings (S9-14 to S9-16) and the remaining text may
+follow within the slice. One of them, S9-16, is a test that failed twice in the reviewer's containers. Fix it before
+CI counts it as a gate. Nothing found in this pass can lead to an install outside the plan, or to an "installed" or
+"Nothing to do" without proof.
+
+### 10.1 What was run
+
+In a fresh copy of `f017412`, in `--network none` containers named `riot_s9sec_*`, all removed afterwards:
+
+| Check | Result |
+|---|---|
+| `go test` for `maintenance/...`, `agent`, `models`, `server/handlers`, `server/commands`, `server/updatesview` | Pass |
+| The first pass's worker and agent probes, run again against the new code, plus three new agent probes | Section 10.2 |
+| The real helper over real apt, bookworm (apt 2.6.2) and trixie (apt 3.0.4): clean run, nothing to do, TERM during a slow `postinst` then an immediate Repair, KILL then a second run, a pin on one and on both security packages, a hold, three kinds of background process left by a maintainer script, rollback to the real v2.91.0 helper with the documented step, and TERM during a slow `preinst` (unpack phase) then the helper's own Repair | Section 10.2 |
+| `planrun.test -tags aptfixture`, both releases | All pass except C35 on both releases, see S9-16. C36 and the stop at every command pass |
+| `TestRollback_PD_AC071_V291…` with the real v2.91.0 binary (`RIOT_REQUIRE_PREVIOUS_HELPER=1`) | Pass |
+
+Read only: the dashboard diff, the CI diff and the docs diff. The race detector was not run again (the developer
+reports it green as root and as uid 1000).
+
+### 10.2 The first round's findings
+
+| ID | State | Evidence |
+|---|---|---|
+| S9-01 | **Closed** | `-o Dpkg::Use-Pty=0` on the new-mode install only (`planargv.go` `installFront`). Real helper, both releases: TERM during the `postinst`, the helper ends in 0 to 1 s, no apt, dpkg, script or `sleep` is alive, and Repair started at once succeeds. Before the fix it failed after 120 s. The `full` path keeps the issue, which the architect moved to a separate story |
+| S9-02 | **Closed** | Real pin, both releases: "Installed 1 package. 1 security update was not installed. Use Patch everything." then "Not installed: kept back by apt or held back by a pin: sec-a." Both pinned: "2 security updates were not installed. Use Patch everything." Hold: "… It is held on this host." The text "not part of the security set" no longer exists |
+| S9-03 | **Closed**, see S9-14 | The agent limit for a new mode is 34:55 (probe). At the deadline, with the unit active, `observePlan` returns Detached and invents no result (probe) |
+| S9-04 | **Closed** | The marker keeps `mode`. Probes: restart before the record exists, with the mode → root's "installed" is reported. Record finished between the two looks → root's "installed" is reported. Unit busy with another command → "ended without a validated terminal result; packages may have changed; use Repair package state", never installed. A marker without a mode while the unit runs still goes to the old store and loses the result; only an agent built from this branch before the fix writes such a marker, and none was released, so this is accepted |
+| S9-05 | **Closed** (documented) | The real v2.91.0 helper refuses Check now after a Security only record, exactly as the docs say, and works after the documented step. Patch everything with v2.91.0 works and also repaired an interrupted install. CI now runs v2.91.0 as well. The step itself: S9-15 |
+| S9-06 | **Closed** | The text of a stop after the install started says "some packages may now be marked as manually installed. Use Repair package state, then Check now." The text of a stop before the install says nothing about marks |
+| S9-07 | **Closed** | "Security lists from: SOURCE (this apt version does not report signing keys)." on bookworm, "(signing key not named in the apt source)" on trixie. The fixture repositories are `file:` sources, so the name shown was "another source"; a real host name was not seen |
+| S9-08 | **Closed** | "Installed 2 packages: sec-a 1 -> 2, sec-b 1 -> 2." Ten changes, then "and N more" (developer's test) |
+| S9-09 | **Closed** | Probe: when the refresh after a failed install starts, the locks are closed and the record is not yet final; the stored record holds the `refresh_after` note |
+| S9-10 | **Closed** | `LinuxHost.Now` is `time.Now()` and the worker no longer strips the monotonic reading (probe). Only record times are made UTC |
+| S9-11 | **Closed** | The early reads, the state reads and the list reads each share one deadline (`within`). The sum of per-command caps is no longer the bound |
+| S9-12 | **Closed except one text** | R11, the R13 reason, the dialogs naming the host, the status-based styling and the advice after a killed run are fixed. **Remains:** an install that the runner marks interrupted because a descendant outlived it, without a timeout, still reads "did not finish in time and was stopped" (probe). Make it "was stopped" without "in time", or use the "could not be run" text. The real-apt scenarios with background processes did not reach that path |
+| S9-13 | **Closed** | Docs, CHANGELOG, comment and report corrected. The rollback sentence now matches the behaviour (run) |
+| C35 | **Property met; test S9-16** | Section 10.3 |
+| C36, C37, C38, C39 | **Met** | Tests named in the report pass; the reviewer's own runs agree |
+
+### 10.3 New findings
+
+| ID | Severity | Title | Close before |
+|---|---|---|---|
+| S9-14 | LOW | A command handed back as detached in a running agent keeps the host key until the agent restarts | Slice 9 is done |
+| S9-15 | LOW | The rollback step is safe but deletes more than it must, and does not say how to check "no run active" | same |
+| S9-16 | LOW | The C35 fixture depends on timing and failed on both releases in the reviewer's containers | Before CI counts it |
+
+#### S9-14: A command handed back as detached in a running agent keeps the host key until the agent restarts
+
+- **Location:** `patch_actions.go:239-243`; `command_lifecycle.go:484-486`, `:507-509`; `security_only.go`
+  (`newModeAgentHardMax`); `agent.go:297` (recovery runs only at start)
+
+Detached keeps the in-flight marker and the host key, and sends no result. In a running agent nothing picks the
+command up again; only `recoverInterruptedCommands` at the next agent start does. The agent's 34:55 counts from the
+command's start, but systemd ends the unit at unit start + 35:00, then gives 90 s to stop. So if the helper ever
+runs past its own end of 33:55 by about a minute, the agent detaches while the unit is still active. Until the agent
+restarts, every later host action on that device (Patch everything, Repair, reboot, Check now) is refused as a
+conflict, and the server marks the command timed out at 40:00. It needs a helper that overruns its own budget, so it
+is rare. The `full` path has the same pattern. The first round's behaviour was a wrong result; this one is a lock
+that does not clear itself.
+
+**Smallest fix.** A command that is handed back as detached in a running agent is observed until root's record
+appears or the unit is idle, then reported and its host key released, without waiting for an agent restart.
+(The other way, an agent wait longer than 35:00 + 90 s, does not fit under the server's 40:00 minus the 5:00 slack.)
+**Test:** G, the observer at its deadline with the unit active, then idle with a record: the result is reported and
+the host key is free.
+
+#### S9-15: The rollback step is safe but deletes more than it must, and does not say how to check "no run active"
+
+- **Location:** `docs/ops/os-maintenance.md` "Going back a release", README, CHANGELOG
+
+`find /var/lib/riot-maintenance-plan -name '*.json' -delete` is **safe**. The directory is root's, flat and 0750.
+`find -delete` does not follow symbolic links. The run's temporary files are not `*.json`. The run limit only gets
+less strict for that hour. Run: after the step, the v2.91.0 helper's Check now and Patch everything both work.
+It is **not the least** it could be:
+
+- It also deletes every Check now record, which v2.91.0 reads without trouble, and the history the run limit counts.
+  Only records of version 4 need to go.
+- "While no run is active" gives no way to check it. If a run is active, deleting its `running.json` makes that run's
+  final save fail, and its result is lost.
+- After the step, an unfinished Security only run is no longer flagged. The steps should first run Repair package
+  state or Patch everything if the last Security only did not finish.
+
+**Smallest fix.** The doc gives the check (`systemctl is-active riot-maintenance` must print `inactive`), limits the
+deletion to the top level and to records of version 4 (`-maxdepth 1 -type f`, plus a version test), and says to run
+Repair or Patch everything first if a Security only run did not finish. The CI step follows the same text.
+
+#### S9-16: The C35 fixture depends on timing and failed on both releases in the reviewer's containers
+
+- **Location:** `planrun/apt_fixture_fix_linux_test.go:33-37`, `:74-78`
+
+The fixture cancels a fixed 4 s after the install command starts, and then uses `dpkg --configure -a` as a stand-in
+for Repair. In the reviewer's containers the 4 s came while dpkg was still unpacking, so `slow-a` was left
+`half-installed` ("in a very bad inconsistent state"), which `dpkg --configure -a` cannot fix. Everything that S9-01
+is about held: the run was interrupted, the text names the marks, it took less than 20 s, no process was alive and
+the locks were free. The helper's real Repair (`--fix-broken install`) fixes exactly this state at once (run, both
+releases, stop during the `preinst`). So the code is right, but the test passes or fails by machine speed, and CI
+counts its passes.
+
+**Smallest fix.** Cancel when the `postinst` has started (a marker file that the script writes), not after a fixed
+delay. Run the helper's own repair steps instead of `dpkg --configure -a`, or assert with both a stop in the
+`preinst` and one in the `postinst`. **Test:** the fixture passes ten times in a row on both releases.
+
+### 10.4 Points checked that need nothing
+
+- **Agent limit, unit and server.** 34:55 is above the run's own end (33:55) and below the server's 40:00 minus the
+  5:00 slack. The unit's 35:00 counts from the unit's start, which comes after the agent's start, so the order
+  holds. The exception is S9-14.
+- **Both-stores lookup.** A marker with a mode never touches the old store. A marker without a mode looks in the old
+  store, then once more in the plan records. `recoverPlanCommand` gives up for a marker without a mode that the plan
+  records do not know, so a `full` command is never taken for a plan command. An agent that goes back a release reads
+  the marker leniently (`json.Unmarshal`), so the new `mode` field breaks nothing.
+- **New texts.** "Installed N packages" is written only after `markInstalled`. "Nothing to do. No security updates are
+  available." needs `NoneAvailableProven()`. With nothing proven and nothing left out, the first line is "Nothing was
+  installed." The summary is cut to its first 4,000 bytes, so the first line always survives (later lines such as the sources can be lost when very many names are listed). The reason given for
+  a dropped list ("signing key not named or not the distribution's") matches the only two ways a list is dropped.
+- **Blocker and advice.** After a killed run the texts say Repair package state, and the blocker lets Repair and
+  Patch everything through (only new modes are refused). Any later finished record of the old store clears it.
+  The blocker's own text still names only Patch everything, which is harmless.
+- **The install without a pty.** A maintainer script that leaves a background process (in the group, with `setsid`,
+  or holding stdout) did not turn a good install into a failure on either release.
+
+### 10.5 Deviations
+
+Deviations 1 to 6 stay accepted. Deviation 7 is changed as asked (S9-04, closed). The new deviations are accepted:
+the extra install option (S9-01, the architect's decision) and the CI step that runs two previous releases.
