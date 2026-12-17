@@ -18,8 +18,8 @@ import (
 
 const agentUID, agentGID = 4242, 4242
 
-// asAgent runs fn on a locked thread whose user and group are the agent's. The thread is never
-// unlocked, so Go ends it with the goroutine and its rights reach no other test.
+// asAgent runs fn on a locked thread whose user and group are the agent's. The thread is
+// restored to root and unlocked at the end, so its rights reach no other test.
 func asAgent(t *testing.T, fn func()) {
 	t.Helper()
 	if os.Geteuid() != 0 {
@@ -38,10 +38,16 @@ func asAgent(t *testing.T, fn func()) {
 			setupErr = err
 			return
 		}
-		if err := unix.Setresuid(agentUID, agentUID, agentUID); err != nil {
+		// The saved user stays root, so the thread can return to root before it is unlocked.
+		if err := unix.Setresuid(agentUID, agentUID, 0); err != nil {
 			setupErr = err
 			return
 		}
+		defer func() {
+			_ = unix.Setresuid(0, 0, 0)
+			_ = unix.Setresgid(0, 0, 0)
+			runtime.UnlockOSThread()
+		}()
 		fn()
 	}()
 	<-done
@@ -55,6 +61,12 @@ func agentDir(t *testing.T) string {
 	_, dir := planDirs(t)
 	if err := os.Chown(dir, 0, agentGID); err != nil {
 		t.Fatal(err)
+	}
+	// t.TempDir makes its directories 0700: the agent account must be able to walk to the records.
+	for p := filepath.Dir(dir); p != filepath.Dir(os.TempDir()) && p != os.TempDir() && p != "/"; p = filepath.Dir(p) {
+		if err := os.Chmod(p, 0755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return dir
 }
@@ -175,13 +187,11 @@ func TestInspectPlanDirectory_PD_AC053_AFileThatVanishesInBothPassesIsInUse(t *t
 	})
 }
 
-// removeAsRoot deletes a file from another goroutine: the thread of the caller has the rights of
-// the agent account, which may not write the directory.
+// removeAsRoot deletes a file from the hook, which runs on the thread of the agent account. The
+// account may not write the directory, so the thread is root for this one call (its saved user is
+// root) and then the agent again.
 func removeAsRoot(dir, name string) {
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		os.Remove(filepath.Join(dir, name))
-	}()
-	<-done
+	_ = unix.Setresuid(0, 0, 0)
+	os.Remove(filepath.Join(dir, name))
+	_ = unix.Setresuid(agentUID, agentUID, 0)
 }
