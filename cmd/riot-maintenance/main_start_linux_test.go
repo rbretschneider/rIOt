@@ -124,10 +124,11 @@ func newStartRig(t *testing.T) *startRig {
 			g.log("readTerminal")
 			return maintenance.Record{}, os.ErrNotExist
 		},
-		readInbox: func() (maintenance.Request, error) {
+		readInbox: func() (maintenance.Inbox, error) {
 			g.log("readInbox")
 			g.next++
-			return maintenance.Request{Version: 1, CommandID: fmt.Sprintf("3db2d182-61f4-4a4a-b515-2430%08x", g.next), Mode: g.mode}, nil
+			req := maintenance.Request{Version: 1, CommandID: fmt.Sprintf("3db2d182-61f4-4a4a-b515-2430%08x", g.next), Mode: g.mode}
+			return maintenance.Inbox{Request: &req}, nil
 		},
 		now:     g.clock,
 		journal: func(line string) { g.mu.Lock(); g.journal = append(g.journal, line); g.mu.Unlock() },

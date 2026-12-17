@@ -173,6 +173,8 @@ func (a *Agent) executeAction(cr *cmdRun) commandExecResult {
 		return a.handleShutdown(cr)
 	case "os_update":
 		return a.executeOSUpdate(cr)
+	case models.ActionOSCheckUpdates:
+		return a.executeCheckNow(cr)
 	case "agent_update":
 		status, message = a.handleTriggerUpdate(context.WithValue(ctx, updateCommandIDKey{}, payload.CommandID))
 		if status == "pending" {

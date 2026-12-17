@@ -1342,8 +1342,8 @@ func (m *MockCommandRepo) OSUpdateCooldownActive(_ context.Context, deviceID str
 // RecentUpdateCommands mirrors the SQL: per device the newest finished os_update
 // that counts for "Repair package state" (a refused run of a new mode is skipped
 // unless the package state was broken) and the newest Check now created after
-// checkSince that was not refused, cancelled or expired.
-func (m *MockCommandRepo) RecentUpdateCommands(_ context.Context, checkSince time.Time) (map[string]db.UpdateCommandFacts, error) {
+// checkSince that was not cancelled or expired (the step an agent reports is not read).
+func (m *MockCommandRepo) RecentUpdateCommands(_ context.Context, now time.Time) (map[string]db.UpdateCommandFacts, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.begin("RecentUpdateCommands"); err != nil {
@@ -1373,16 +1373,27 @@ func (m *MockCommandRepo) RecentUpdateCommands(_ context.Context, checkSince tim
 				mode = models.OSUpdateModeFull
 			}
 			facts.Run = &db.UpdateRunFact{Mode: mode, Status: c.Status, Step: c.Step}
-		case "os_check_updates":
-			if !c.CreatedAt.After(checkSince) || strings.HasPrefix(c.Step, "refused_") ||
+		case models.ActionOSCheckUpdates:
+			if !c.CreatedAt.After(now.Add(-db.CheckLookback)) ||
 				models.CommandState(c.Status) == models.CommandCancelled || models.CommandState(c.Status) == models.CommandExpired {
 				continue
 			}
-			if prev, ok := checkAt[c.DeviceID]; ok && !c.CreatedAt.After(prev) {
+			end := now
+			switch models.CommandState(c.Status) {
+			case models.CommandSucceeded, models.CommandFailed, models.CommandTimedOut:
+				end = c.UpdatedAt
+				if end.IsZero() {
+					end = c.CreatedAt
+				}
+				if c.FinishedAt != nil {
+					end = *c.FinishedAt
+				}
+			}
+			if prev, ok := checkAt[c.DeviceID]; ok && !end.After(prev) {
 				continue
 			}
-			checkAt[c.DeviceID] = c.CreatedAt
-			at := c.CreatedAt
+			checkAt[c.DeviceID] = end
+			at := end
 			facts.CheckAt = &at
 		default:
 			continue

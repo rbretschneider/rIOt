@@ -70,6 +70,7 @@ describe('[UIF AC-017] update kind labels', () => {
   it('maps os_update to "OS update" and agent_update to "Agent update"', () => {
     expect(enumLabel('commandAction', 'os_update')).toBe('OS update')
     expect(enumLabel('commandAction', 'agent_update')).toBe('Agent update')
+    expect(enumLabel('commandAction', 'os_check_updates')).toBe('Check now')
   })
 
   it.each(COMMAND_ACTIONS)('maps action %s without underscores', value => {

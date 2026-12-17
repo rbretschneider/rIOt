@@ -196,6 +196,7 @@ var sudoSites = map[string]int{
 	"doctor.go|checkDpkgRepair":                         1,
 	"doctor.go|reportUpdatePrivilege":                   1,
 	"maintenance.go|runDetachedMaintenanceWith":         1,
+	"patch_actions.go|runDetachedCheck":                 1, // the same fixed unit start as runDetachedMaintenanceWith: no new sudoers line (PATCH-DASH-001 slice 6)
 	"maintenance_doctor.go|agentPolicyRunner":           1,
 	"maintenance_linux.go|maintenanceDeniedPrivileges":  1,
 	"maintenance_linux.go|maintenanceReadiness":         2,

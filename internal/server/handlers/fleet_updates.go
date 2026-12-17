@@ -47,7 +47,7 @@ func (h *Handlers) FleetUpdates(w http.ResponseWriter, r *http.Request) {
 
 	var facts map[string]db.UpdateCommandFacts
 	if h.commandRepo != nil {
-		if facts, err = h.commandRepo.RecentUpdateCommands(ctx, now.Add(-updatesview.CheckInterval)); err != nil {
+		if facts, err = h.commandRepo.RecentUpdateCommands(ctx, now); err != nil {
 			slog.Error("fleet updates: read recent commands", slog.String("err", err.Error()))
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to get updates"})
 			return

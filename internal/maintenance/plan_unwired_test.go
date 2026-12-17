@@ -105,8 +105,22 @@ func TestUnwired_PD_S8_NothingThatExistedBeforeUsesTheLibrary(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// The Check now record has a field named Refusal, like the library's type.
+		// Only the field and reading it are exempt; the bare type name is not.
+		field := map[*ast.Ident]bool{}
 		ast.Inspect(f, func(n ast.Node) bool {
-			if id, ok := n.(*ast.Ident); ok {
+			switch x := n.(type) {
+			case *ast.Field:
+				for _, name := range x.Names {
+					field[name] = name.Name == "Refusal"
+				}
+			case *ast.SelectorExpr:
+				field[x.Sel] = x.Sel.Name == "Refusal"
+			}
+			return true
+		})
+		ast.Inspect(f, func(n ast.Node) bool {
+			if id, ok := n.(*ast.Ident); ok && !field[id] {
 				if file, used := lib[id.Name]; used {
 					offenders = append(offenders, path+" uses "+id.Name+" (from "+file+")")
 				}

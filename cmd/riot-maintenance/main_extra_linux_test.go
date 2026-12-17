@@ -29,7 +29,7 @@ func TestCapabilities_EU_SEC007_FirstAndNoSideEffects(t *testing.T) {
 		t.Fatalf("--capabilities must succeed with no root, no lock, no state and no files: %v", err)
 	}
 	t.Run("[SEC-007] the output is exactly the two documented lines", func(t *testing.T) {
-		if got, want := out.String(), "request-versions=1,2\nextra-updaters=dietpi\n"; got != want {
+		if got, want := out.String(), "request-versions=1,2,3\nextra-updaters=dietpi\n"; got != want {
 			t.Errorf("output = %q, want %q", got, want)
 		}
 		if out.Len() > 256 {

@@ -21,6 +21,18 @@ export { ApiError }
 // Shared with client.ts so `instanceof` and the demo build agree on one class.
 export { CommandConflictError } from './client'
 
+// Slice 6: the demo's Check now finishes at once, so the page can show its whole path without a
+// host. It is never persisted.
+const DEMO_CHECK_NOW_ID = '00000000-0000-4000-8000-0000000c4ec6'
+function demoCheckNow(deviceId: string): Command {
+  const at = new Date().toISOString()
+  return {
+    id: DEMO_CHECK_NOW_ID, device_id: deviceId, action: 'os_check_updates', params: {}, status: 'succeeded',
+    result_msg: 'Lists refreshed, nothing installed.', duration_ms: 18_000, exit_code: 0,
+    created_at: at, updated_at: at, finished_at: at, step: 'refreshed',
+  }
+}
+
 export const api: ApiClient = {
   getDevices: () => Promise.resolve(demo.getDevices()),
 
@@ -58,11 +70,11 @@ export const api: ApiClient = {
     return container ? Promise.resolve(container) : notFound()
   },
   getContainerLogs: (_deviceId: string, containerID: string) => Promise.resolve(demo.getContainerLogs(containerID)),
-  sendCommand: async () => { await delay(); return demo.getCommands()[0] },
+  sendCommand: async (deviceId: string, action: string) => { await delay(); return action === 'os_check_updates' ? demoCheckNow(deviceId) : demo.getCommands()[0] },
   getDeviceCommands: (_id: string, _params?: { limit?: number; offset?: number; status?: string; action?: string }) => Promise.resolve(demo.getCommands()),
   getCommandOutput: () => Promise.resolve([]),
   // CMD-LIFECYCLE-001: demo commands are never in flight, so there is nothing to track or cancel.
-  getCommand: (_deviceId: string, commandId: string): Promise<Command> => Promise.resolve(demo.getCommands().find(c => c.id === commandId) ?? demo.getCommands()[0]),
+  getCommand: (deviceId: string, commandId: string): Promise<Command> => Promise.resolve(commandId === DEMO_CHECK_NOW_ID ? demoCheckNow(deviceId) : demo.getCommands().find(c => c.id === commandId) ?? demo.getCommands()[0]),
   getCommandEvents: (_deviceId: string, _commandId: string) =>
     Promise.resolve({ server_events: [], server_events_omitted: 0, agent_events: [], agent_events_omitted: 0 }),
   getActiveCommands: (_deviceId: string, _targetKey?: string): Promise<Command[]> => Promise.resolve([]),

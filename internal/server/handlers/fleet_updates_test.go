@@ -170,15 +170,21 @@ func TestFleetUpdates_PD_AC039_CheckNowShowsItsLimit(t *testing.T) {
 	assert.Equal(t, 360, check.RetryAfterS, "[AC-039] six more minutes")
 }
 
-func TestFleetUpdates_PD_AC039_RefusedAndCancelledChecksDoNotCount(t *testing.T) {
+func TestFleetUpdates_PD_AC039_CancelledAndExpiredChecksDoNotCountButAReportedRefusalDoes(t *testing.T) {
 	f := newFleetUpdatesFixture(t)
 	f.tel.FleetUpdateInputs[0].Updates.PatchActions = models.NewPatchActionList(models.PatchActionCheck)
-	f.cmds.Seed(&models.Command{ID: "c1", DeviceID: "dev-a", Action: "os_check_updates", Status: "failed", Step: "refused_offline",
-		CreatedAt: updatesNow.Add(-time.Minute)})
 	f.cmds.Seed(&models.Command{ID: "c2", DeviceID: "dev-a", Action: "os_check_updates", Status: "cancelled",
 		CreatedAt: updatesNow.Add(-time.Minute)})
+	f.cmds.Seed(&models.Command{ID: "c3", DeviceID: "dev-a", Action: "os_check_updates", Status: "expired",
+		CreatedAt: updatesNow.Add(-time.Minute)})
 	_, resp := f.get(t, "")
-	assert.True(t, hostByID(t, resp, "dev-a").Actions.Check.Available, "[AC-039] a refused or cancelled check refreshed nothing and does not count")
+	assert.True(t, hostByID(t, resp, "dev-a").Actions.Check.Available, "[AC-039] a cancelled or expired check never ran and does not count")
+
+	f.cmds.Seed(&models.Command{ID: "c1", DeviceID: "dev-a", Action: "os_check_updates", Status: "failed", Step: "refused_offline",
+		CreatedAt: updatesNow.Add(-time.Minute)})
+	_, resp = f.get(t, "")
+	assert.False(t, hostByID(t, resp, "dev-a").Actions.Check.Available,
+		"[AC-039] the limit does not rest on a step the agent reports: an agent that writes refused_ cannot lift it")
 }
 
 func TestFleetUpdates_PD_AC073_RepairIsSuggestedAfterAFailedRun(t *testing.T) {

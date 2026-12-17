@@ -1112,6 +1112,11 @@ if [ "$OS" = linux ]; then
     flock -n 9 || fail "Maintenance/apply/installer is busy; no files changed"
     state=$(systemctl show riot-maintenance.service -p ActiveState --value) || fail "Cannot inspect maintenance service"
     case "$state" in inactive|failed) ;; *) fail "Maintenance service is $state; refusing replacement" ;; esac
+    # PATCH-DASH-001 slice 6: the records of the new actions live in a directory of their own, beside
+    # the old one. A link or a wrong owner in its place stops the installer before the first change.
+    if [ -e /var/lib/riot-maintenance-plan ] || [ -L /var/lib/riot-maintenance-plan ]; then
+        secure_dir /var/lib/riot-maintenance-plan
+    fi
     if [ -e /var/lib/riot-maintenance ] || [ -L /var/lib/riot-maintenance ]; then
         secure_dir /var/lib/riot-maintenance
         if [ -e /var/lib/riot-maintenance/current.json ] || [ -L /var/lib/riot-maintenance/current.json ]; then
@@ -1350,6 +1355,11 @@ EOF
     chown root:root "$RIOT_APPLY_DIR"
     chown root:riot /var/lib/riot-maintenance
     chmod 0750 /var/lib/riot-maintenance
+    if [ "$MAINT_SUPPORTED" = true ]; then
+        mkdir -p /var/lib/riot-maintenance-plan
+        chown root:riot /var/lib/riot-maintenance-plan
+        chmod 0750 /var/lib/riot-maintenance-plan
+    fi
 else
     mkdir -p "$RIOT_CONFIG_DIR" "$RIOT_DATA_DIR"
 fi

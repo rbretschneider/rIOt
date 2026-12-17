@@ -42,3 +42,23 @@ describe('[PATCH-DASH-001 AC-017] getFleetUpdates', () => {
     await expect(api.getFleetUpdates('ghost')).rejects.toMatchObject({ status: 404 })
   })
 })
+
+describe('[PATCH-DASH-001 AC-026] sendCommand keeps the code and the wait of a refusal', () => {
+  const originalFetch = globalThis.fetch
+  afterEach(() => {
+    globalThis.fetch = originalFetch
+  })
+
+  it('carries the refusal code and Retry-After in the error, and posts no parameters', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: false, status: 429, headers: new Headers({ 'Retry-After': '180' }),
+      json: () => Promise.resolve({ error: 'Checked recently. Try again in 3 minutes.', code: 'refused_check_too_soon' }),
+    })
+    const { api } = await import('./client')
+    await expect(api.sendCommand('dev-1', 'os_check_updates', {})).rejects.toMatchObject({
+      status: 429, code: 'refused_check_too_soon', message: 'Checked recently. Try again in 3 minutes.', detail: { retry_after_s: 180 },
+    })
+    const [, init] = vi.mocked(fetch).mock.calls[0]
+    expect(JSON.parse(String((init as RequestInit).body))).toEqual({ action: 'os_check_updates', params: {} })
+  })
+})

@@ -277,6 +277,10 @@ func (r *CommandRepo) ListActive(ctx context.Context, deviceID, targetKey string
 	return scanCommands(rows)
 }
 
+// CheckLookback is how far back the Check now window reads rows: 30 minutes in the
+// queue, 15 to run, the 10 of the rule and 15 of margin (AD-007).
+const CheckLookback = 70 * time.Minute
+
 // newOSUpdateModeList names the modes that never replace a Patch everything in
 // the badge and whose harmless outcomes never start the cooldown
 // (PATCH-DASH-001 AD-008). Constants only, never request data.
@@ -339,19 +343,19 @@ func (r *CommandRepo) OSUpdateCooldownActive(ctx context.Context, deviceID strin
 	return active, err
 }
 
-// checkNowAction is the action name of Check now. The action itself arrives
-// with its own slice (PATCH-DASH-001 slice 6); the fleet updates answer already
-// reads its rows so that the 10-minute limit shows in it.
-const checkNowAction = "os_check_updates"
-
 // RecentUpdateCommands implements CommandRepository; see the interface. One
 // statement, two LATERAL lookups per device on idx_commands_device, each
 // stopping at its first row. Only the mode, status, step and time are read: no
 // result text, no output and no parameters beyond the mode leave the database.
-// A refused run of a new mode is skipped, except the one refused because the
+// Check now counts from the END of the newest finished one (finished_at, else
+// updated_at), and an unfinished one counts as ending now. Rows are read from
+// the last CheckLookback (30 min queue, 15 min run, 10 min window, 15 min margin)
+// by status only, whatever step the agent reported: the 10-minute limit must not
+// rest on a value the agent writes (PATCH-DASH-001 slice 6, AD-007). A refused
+// run of a new mode is skipped, except the one refused because the
 // package state is broken, so a harmless refusal never hides a failed run.
-func (r *CommandRepo) RecentUpdateCommands(ctx context.Context, checkSince time.Time) (map[string]UpdateCommandFacts, error) {
-	rows, err := r.db.Pool.Query(ctx, `SELECT d.id, run.mode, run.status, run.step, chk.created_at
+func (r *CommandRepo) RecentUpdateCommands(ctx context.Context, now time.Time) (map[string]UpdateCommandFacts, error) {
+	rows, err := r.db.Pool.Query(ctx, `SELECT d.id, run.mode, run.status, run.step, chk.ended, chk.open
 		FROM devices d
 		LEFT JOIN LATERAL (
 			SELECT COALESCE(params->>'mode', 'full') AS mode, status, step FROM commands
@@ -360,11 +364,12 @@ func (r *CommandRepo) RecentUpdateCommands(ctx context.Context, checkSince time.
 			    AND left(step, 8) = 'refused_' AND step <> 'refused_package_state_broken')
 			ORDER BY created_at DESC LIMIT 1) run ON true
 		LEFT JOIN LATERAL (
-			SELECT created_at FROM commands
-			WHERE device_id = d.id AND action = '`+checkNowAction+`' AND created_at > $1
-			  AND status NOT IN (`+cooldownFreeStatusList+`) AND left(step, 8) <> 'refused_'
-			ORDER BY created_at DESC LIMIT 1) chk ON true
-		WHERE run.status IS NOT NULL OR chk.created_at IS NOT NULL`, checkSince)
+			SELECT max(COALESCE(finished_at, updated_at)) FILTER (WHERE status IN (`+finishedOSUpdateStatusList+`)) AS ended,
+			       bool_or(status NOT IN (`+finishedOSUpdateStatusList+`)) AS open
+			FROM commands
+			WHERE device_id = d.id AND action = '`+models.ActionOSCheckUpdates+`' AND created_at > $1
+			  AND status NOT IN (`+cooldownFreeStatusList+`)) chk ON true
+		WHERE run.status IS NOT NULL OR chk.ended IS NOT NULL OR chk.open`, now.Add(-CheckLookback))
 	if err != nil {
 		return nil, err
 	}
@@ -374,11 +379,16 @@ func (r *CommandRepo) RecentUpdateCommands(ctx context.Context, checkSince time.
 	for rows.Next() {
 		var id string
 		var mode, status, step *string
-		var checkAt *time.Time
-		if err := rows.Scan(&id, &mode, &status, &step, &checkAt); err != nil {
+		var ended *time.Time
+		var open *bool
+		if err := rows.Scan(&id, &mode, &status, &step, &ended, &open); err != nil {
 			return nil, err
 		}
-		facts := UpdateCommandFacts{CheckAt: checkAt}
+		facts := UpdateCommandFacts{CheckAt: ended}
+		if open != nil && *open {
+			at := now
+			facts.CheckAt = &at
+		}
 		if status != nil {
 			facts.Run = &UpdateRunFact{Status: *status}
 			if mode != nil {

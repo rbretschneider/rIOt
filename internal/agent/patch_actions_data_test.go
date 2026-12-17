@@ -59,19 +59,20 @@ func TestDerivePatchActions_PD_AC052_NeedsBothTheHelperVersionAndTheAgent(t *tes
 	})
 }
 
-func TestPatchActionTable_PD_AC052_ThisAgentSendsNoNewActionYet(t *testing.T) {
+func TestPatchActionTable_PD_AC052_ThisAgentSendsOnlyCheckNow(t *testing.T) {
 	require.Len(t, patchActionTable, 3)
 	assert.Equal(t, []int{3, 4, 5}, []int{patchActionTable[0].helperVersion, patchActionTable[1].helperVersion, patchActionTable[2].helperVersion})
 	assert.Equal(t, []string{"check", "security_only", "selected"}, []string{patchActionTable[0].action, patchActionTable[1].action, patchActionTable[2].action})
-	for _, entry := range patchActionTable {
+	assert.True(t, patchActionTable[0].agentSends, "check: slice 6 gave this agent the code that writes a version 3 request")
+	for _, entry := range patchActionTable[1:] {
 		assert.False(t, entry.agentSends, "%s: no code in this agent writes that request yet, so it must not be announced", entry.action)
 	}
 
-	for _, versions := range []string{"1,2", "1,2,3", "1,2,3,4", "1,2,3,4,5"} {
+	for versions, want := range map[string][]string{"1,2": {}, "1,2,3": {"check"}, "1,2,3,4": {"check"}, "1,2,3,4,5": {"check"}} {
 		caps, ok := parseCapabilities(string(capsText(versions)))
 		require.True(t, ok)
-		assert.Equal(t, []string{}, derivePatchActions(patchActionTable, caps, ok),
-			"[AC-052] helper %s: the real table announces nothing", versions)
+		assert.Equal(t, want, derivePatchActions(patchActionTable, caps, ok),
+			"[AC-052] helper %s: the real table announces only Check now, and only with version 3", versions)
 	}
 }
 
@@ -96,14 +97,19 @@ func TestStampPatchActions_PD_AC052_ReportsAnEmptyListNotAnAbsentOne(t *testing.
 		assert.Contains(t, encode(t, info), `"patch_actions":[]`)
 	})
 
-	t.Run("[AC-052] apt with a helper that accepts versions 3 to 5 still sends [] today", func(t *testing.T) {
+	t.Run("[AC-052] apt with a helper that accepts versions 3 to 5 sends only check, the one request this agent writes", func(t *testing.T) {
 		info, _ := stamp(t, "apt", capsText("1,2,3,4,5"), nil)
-		assert.Contains(t, encode(t, info), `"patch_actions":[]`, "the agent cannot send those requests yet")
+		assert.Contains(t, encode(t, info), `"patch_actions":["check"]`, "the agent can send Check now only")
 	})
 
-	t.Run("[AC-052] apt with an unreadable helper answer sends []", func(t *testing.T) {
-		info, _ := stamp(t, "apt", nil, errors.New("helper missing"))
+	t.Run("[AC-052] apt with a helper that is provably absent sends []", func(t *testing.T) {
+		info, _ := stamp(t, "apt", nil, helperAnswerError{errors.New("helper missing")})
 		assert.Contains(t, encode(t, info), `"patch_actions":[]`)
+	})
+
+	t.Run("[AC-026] apt with a question that got no answer sends what this agent can send, because root decides again", func(t *testing.T) {
+		info, _ := stamp(t, "apt", nil, errors.New("did not answer"))
+		assert.Contains(t, encode(t, info), `"patch_actions":["check"]`)
 	})
 
 	t.Run("[AC-052] apt with a malformed helper answer sends []", func(t *testing.T) {
@@ -164,15 +170,16 @@ func TestReportPatchActions_PD_AC052_DoctorSaysWhatTheHelperAndAgentSupport(t *t
 	t.Run("[AC-052] an old helper is named as such", func(t *testing.T) {
 		out := run(t, capsText("1,2"), nil)
 		assert.Contains(t, out, "Patch Actions")
-		assert.Contains(t, out, "check: not supported by the helper or by this agent version")
+		assert.Contains(t, out, "check: this agent sends it, but the installed helper does not accept request version 3")
+		assert.Contains(t, out, "security_only: not supported by the helper or by this agent version")
 		assert.Contains(t, out, "reported to the server: patch_actions=[]")
 	})
 
 	t.Run("[AC-052] a newer helper is shown, and the agent side is stated", func(t *testing.T) {
 		out := run(t, capsText("1,2,3,4,5"), nil)
-		assert.Contains(t, out, "check: helper accepts request version 3, but this agent version does not send it")
+		assert.Contains(t, out, "check: helper accepts request version 3 and this agent sends it")
 		assert.Contains(t, out, "selected: helper accepts request version 5, but this agent version does not send it")
-		assert.Contains(t, out, "reported to the server: patch_actions=[]")
+		assert.Contains(t, out, "reported to the server: patch_actions=[check]")
 	})
 
 	t.Run("[AC-052] an unreadable helper answer warns with the remedy", func(t *testing.T) {

@@ -1137,6 +1137,9 @@ const noUpdateActions = (code: string, message: string): UpdateHost['actions'] =
 const HELPER_TOO_OLD = 'The maintenance helper on this host is too old. Re-run install.sh as root on this host.'
 const AGENT_TOO_OLD = 'The agent must be updated to use this action.'
 const HOST_OFFLINE = 'This host is offline.'
+const CHECK_TOO_SOON = 'Checked recently. Try again in 6 minutes.'
+const PATCHING_OFF = 'Patching is turned off on this agent (commands.allow_patching: false).'
+const NOT_APT = 'This action is only supported on apt hosts.'
 
 function pkg(name: string, installed: string, available: string, source: string, extra: Partial<UpdateItem> = {}): UpdateItem {
   return {
@@ -1169,8 +1172,12 @@ export function getFleetUpdates(deviceId?: string): FleetUpdatesResponse | null 
     const d = byName(hostname)
     return { device_id: d.id, hostname, status: d.status, os_family: d.os_family ?? 'linux', os_name: d.os_name ?? '' }
   }
-  const hostActions = (hostname: string): UpdateHost['actions'] =>
-    byName(hostname).status === 'offline' ? noUpdateActions('refused_offline', HOST_OFFLINE) : noUpdateActions('refused_helper_too_old', HELPER_TOO_OLD)
+  // Slice 6: Check now is the one action a host can have today; Security only and Patch selected stay
+  // refused until their slices. `check` overrides what Check now shows for one host.
+  const hostActions = (hostname: string, check?: UpdateHost['actions']['check']): UpdateHost['actions'] =>
+    byName(hostname).status === 'offline'
+      ? noUpdateActions('refused_offline', HOST_OFFLINE)
+      : { ...noUpdateActions('refused_helper_too_old', HELPER_TOO_OLD), check: check ?? { available: true } }
   const agentItem = (hostname: string): UpdateItem => otherItem('agent', 'agent', 'rIOt agent', {
     installed: byName(hostname).agent_version, available: '2.91.0',
   })
@@ -1207,7 +1214,7 @@ export function getFleetUpdates(deviceId?: string): FleetUpdatesResponse | null 
       // Only an agent item: Known, but not "up to date" because one item is out of date.
       ...base('k3s-worker-02'), package_state: 'known', reasons: [], up_to_date: false,
       updates_at: ago(9 * MIN), lists_refreshed_at: ago(2 * HOUR), package_manager: 'apt', auto_patch: false,
-      repair_suggested: false, containers_unchecked: 0, actions: hostActions('k3s-worker-02'),
+      repair_suggested: false, containers_unchecked: 0, actions: hostActions('k3s-worker-02', { available: false, code: 'refused_check_too_soon', message: CHECK_TOO_SOON, retry_after_s: 360 }),
       items: [{ ...agentItem('k3s-worker-02'), installed: '2.80.0' }],
     },
     {
@@ -1234,7 +1241,7 @@ export function getFleetUpdates(deviceId?: string): FleetUpdatesResponse | null 
       // Stale lists: only security packages are listed, marked as coming from out-of-date lists.
       ...base('backup-server'), package_state: 'cant_tell', reasons: ['report_old', 'lists_stale', 'list_age_old'], up_to_date: false,
       updates_at: ago(30 * HOUR), lists_refreshed_at: ago(18 * DAY), package_manager: 'apt', auto_patch: false,
-      repair_suggested: false, containers_unchecked: 0, actions: hostActions('backup-server'),
+      repair_suggested: false, containers_unchecked: 0, actions: hostActions('backup-server', { available: false, code: 'refused_patching_off', message: PATCHING_OFF }),
       items: [
         pkg('openssh-server', '1:8.9p1-3ubuntu0.10', '1:8.9p1-3ubuntu0.11', 'jammy-security', { lists_out_of_date: true }),
         pkg('sudo', '1.9.9-1ubuntu2.4', '1.9.9-1ubuntu2.5', 'jammy-security', { lists_out_of_date: true }),
@@ -1251,7 +1258,8 @@ export function getFleetUpdates(deviceId?: string): FleetUpdatesResponse | null 
       // A NAS appliance: its package system is not apt or dnf, so rIOt does not read it.
       ...base('nas-synology'), package_state: 'not_supported', reasons: [], up_to_date: false,
       updates_at: null, lists_refreshed_at: null, package_manager: '', auto_patch: false,
-      repair_suggested: false, containers_unchecked: 0, actions: hostActions('nas-synology'), items: [],
+      repair_suggested: false, containers_unchecked: 0, items: [],
+      actions: { ...noUpdateActions('refused_not_apt', NOT_APT) },
     },
   ]
   if (deviceId === undefined) return { generated_at: ago(0), hosts }

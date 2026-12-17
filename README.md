@@ -710,7 +710,7 @@ The `updates` collector needs no new collector name and no `collector.enabled` c
 | `last_check_time` | apt: the package-list refresh time that the `lists_freshness` decision uses (the later of the lists directory and the success stamp); absent when the lists directory cannot be read. dnf: the time of a `dnf check-update` that exited 0 or 100 |
 | `check_failed` | `true` when `apt list --upgradable` or `dnf check-update` failed (any dnf exit except 0 and 100, or a command that could not run). An empty list is then not a zero |
 | `platform` | `proxmox_ve` when `pve-manager` is installed, read from the package list the collector already reads |
-| `patch_actions` | The new patch actions (`check`, `security_only`, `selected`) that the installed maintenance helper accepts and this agent version can send. `[]` means none; a missing key means an older agent. It is `[]` on every host today, because this agent sends none of them yet. `riot-agent doctor` has a **Patch Actions** section that shows the helper side |
+| `patch_actions` | The new patch actions (`check`, `security_only`, `selected`) that the installed maintenance helper accepts and this agent version can send. `[]` means none; a missing key means an older agent. This agent sends `["check"]` when the helper accepts request version 3, and nothing else yet. `riot-agent doctor` has a **Patch Actions** section that shows the helper side |
 
 Bounds, applied by the agent before it sends: at most 1,000 package rows, security updates first when there are more (`pending_updates` and `pending_security_count` still carry the full totals); `name`, `current_ver`, `new_ver` and `source` lose control, format (including bidirectional) and line-separator characters and are cut to 128 characters; held lists keep 1,000 names of 128 characters. One pending package adds about 60 bytes to a report (measured on 200 realistic rows: 12.4 KB more per report); at the limits a report adds at most about 650 KB for rows and 256 KiB for each held list.
 
@@ -3225,6 +3225,20 @@ The error response is unchanged: `500 {"error":"failed to get telemetry"}`.
 ## Fleet updates page
 
 PATCH-DASH-001 (slice 5, web only; no agent, server or root change). The server answers `GET /api/v1/fleet/updates` and the dashboard reads it. This slice only reads: it adds no patch, check or repair button. **Patch everything**, **Review Patches** and **Update All Devices** work as before.
+
+### Check now
+
+PATCH-DASH-001 (slice 6: root helper, agent, server and dashboard). The device page shows a **Check now** button under the host state. It refreshes the package lists of that host and installs nothing, so it asks for no confirmation. When it ends, the result reads "Lists refreshed, nothing installed", or says that a list could not be refreshed, and the list age on the page changes only for a refresh that worked.
+
+- A host can be checked once in 10 minutes, counted from the end of the last check; an attempt that the host refused counts as well. A second try inside that time is refused with "Checked recently. Try again in N minutes." and the button stays disabled with that sentence.
+- Check now counts towards the run limit, also when root refuses it. With a limit of 6, which also applies while the setting is faulty, one check every 10 minutes uses the whole limit, and patching, automatic patching included, is then refused until an earlier run is an hour old.
+- It needs `commands.allow_patching: true` on the agent, an apt host, an agent and a maintenance helper that know the action, and an online host.
+- A file of the records directory that the agent account may not read is not a fault: Check now goes on and root decides. `riot-agent doctor` then says "cannot be read by this account"; run it as root.
+- A records directory of the new actions that is unsafe or damaged gives "The records directory of the new actions needs review by root. Run riot-agent doctor." Patch everything and Repair are not affected.
+- Where automatic patching is on, the page says that updates found by Check now may then be installed by the host's normal automatic patching.
+- Check now never runs by itself, and automatic patching never uses it.
+- One case it cannot see: if another program on the host runs a partly failed refresh, old lists can still look new.
+- Each apt host needs `install.sh` re-run as root once, to create `/var/lib/riot-maintenance-plan` and to install the new helper. An older agent needs an agent update. Details are in [Check now](docs/ops/os-maintenance.md#check-now-patch-dash-001-slice-6).
 
 ### The tiles
 

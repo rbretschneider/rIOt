@@ -192,3 +192,28 @@ describe('[PATCH-DASH-001 AC-020] the device table filters and sorts', () => {
     expect(screen.queryByRole('checkbox', { name: 'Group by server' })).toBeNull()
   })
 })
+
+describe('[PATCH-DASH-001 AC-025] the device page offers Check now', () => {
+  it('shows the Check now button under the host state, sends it with no parameters, and opens no dialog', async () => {
+    vi.mocked(api.sendCommand).mockResolvedValue({ id: 'cmd-1', device_id: 'dev-alpha', action: 'os_check_updates', status: 'queued' } as never)
+    await show(updatesOf(), host('alpha', {
+      items: [pkg('curl')],
+      actions: { security_only: { available: false }, selected: { available: false }, check: { available: true } },
+    }))
+    const button = await screen.findByRole('button', { name: 'Check now' })
+    await userEvent.click(button)
+    expect(api.sendCommand).toHaveBeenCalledWith('dev-alpha', 'os_check_updates', {})
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('names the reason next to the button when the server does not offer Check now', async () => {
+    await show(updatesOf(), host('alpha', {
+      actions: { security_only: { available: false }, selected: { available: false }, check: { available: false, code: 'refused_check_too_soon', message: 'Checked recently. Try again in 4 minutes.', retry_after_s: 240 } },
+    }))
+    const button = await screen.findByRole('button', { name: 'Check now' })
+    expect(button).toHaveAttribute('aria-disabled', 'true')
+    expect(button).toHaveAccessibleDescription('Checked recently. Try again in 4 minutes.')
+    await userEvent.click(button)
+    expect(api.sendCommand).not.toHaveBeenCalled()
+  })
+})
