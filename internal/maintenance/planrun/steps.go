@@ -183,6 +183,9 @@ func (r *run) execute(ctx context.Context) (maintenance.PlanRecord, error) {
 	case cutShort:
 		step = models.PatchStepInstallFailed
 		summary := installTimeoutSummary
+		if !attempt.Output.TimedOut {
+			summary = installStoppedSummary
+		}
 		if !attempt.Started {
 			summary = installNotStartedSummary
 		}
@@ -270,6 +273,7 @@ func (r *run) postRefresh(ctx context.Context, fpBefore string, fpBeforeErr erro
 
 const (
 	installTimeoutSummary    = "Failed: the install did not finish in time and was stopped. Packages may be partly installed. Use Repair package state, then Check now."
+	installStoppedSummary    = "Failed: the install was stopped before it ended, because a process of the install was still running when apt had finished. Packages may be partly installed. Use Repair package state, then Check now."
 	installNotStartedSummary = "Failed: the install could not be run. Packages may be partly installed. Use Repair package state, then Check now."
 	installFailedSummary     = "Failed: the install did not succeed. Packages may be partly installed. Use Repair package state, then Check now."
 

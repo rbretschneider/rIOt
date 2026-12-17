@@ -1,6 +1,7 @@
 package planrun
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -81,5 +82,20 @@ func TestResultText_PD_AC033_ASourcesLineWithoutAKey(t *testing.T) {
 	got := nothingSummary(resultFacts{sources: "deb.example"})
 	if !strings.Contains(got, "\nSecurity lists from: deb.example.") {
 		t.Errorf("[AC-033] text %q", got)
+	}
+}
+
+// Covers AC-076 and S9-12: an install that the runner marks interrupted because a
+// process outlived apt, without a timeout, is not described as a timeout.
+func TestRun_PD_AC076_S912_AnInterruptWithoutATimeoutDoesNotSayItRanOutOfTime(t *testing.T) {
+	w := newWorld(t)
+	w.installOut = maintenance.PlanOutput{Interrupted: true}
+	worker, _, _ := newWorker(t, w)
+	rec, err := worker.Run(context.Background(), request())
+	if err == nil || rec.Result != maintenance.PlanResultFailed {
+		t.Fatalf("[AC-076] result %q err %v\n%s", rec.Result, err, rec.Summary)
+	}
+	if strings.Contains(rec.Summary, "in time") || !strings.Contains(rec.Summary, "was stopped before it ended") || !strings.Contains(rec.Summary, "Use Repair package state") {
+		t.Errorf("[AC-076] text %q", rec.Summary)
 	}
 }
