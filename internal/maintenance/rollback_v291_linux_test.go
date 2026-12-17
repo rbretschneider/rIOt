@@ -1,0 +1,134 @@
+//go:build linux
+
+package maintenance
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// PATCH-DASH-001 S9-05 / C39: going back to v2.91.0, the release that Check now
+// shipped in. That helper already has the records directory of the new actions and
+// reads every entry in it strictly, so it does not know the fields that a Security
+// only record carries. What a rollback does to it is documented in
+// docs/ops/os-maintenance.md ("Going back a release"): Patch everything still
+// works, Check now is refused until root deletes the records of the new directory.
+// This test runs the real v2.91.0 binary through exactly that sequence. CI runs it
+// in the step "Previous helper against the worst-case history" with the tag of the
+// release that is deployed.
+//
+//	RIOT_PREVIOUS_HELPER           path of the v2.91.0 helper binary
+//	RIOT_REQUIRE_PREVIOUS_HELPER=1 set by CI: a missing binary is a failure
+
+func runPreviousHelper(t *testing.T, prev string, uid, gid int, req any) (string, error) {
+	t.Helper()
+	request, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(InboxPath, request, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Chown(InboxPath, uid, gid); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(prev)
+	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/root"}
+	var log bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &log, &log
+	err = cmd.Run()
+	return log.String(), err
+}
+
+func TestRollback_PD_AC071_V291AfterASecurityOnlyRecordPatchEverythingWorksAndCheckNowNeedsTheDocumentedStep(t *testing.T) {
+	prev, uid, gid := rollbackFixture(t, false)
+	for _, dir := range []string{StateDir, rollbackPlanDir} {
+		for _, name := range mustReadDir(t, dir) {
+			if err := os.Remove(filepath.Join(dir, name)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// What the new helper leaves behind after it ran Security only: one installed
+	// record with its plan, and one run that never finished.
+	plan, err := OpenPlanStoreAt(rollbackPlanDir, gid, existingDirHas(StateDir))
+	if err != nil {
+		t.Fatalf("open the new directory with the new code: %v", err)
+	}
+	defer plan.Close()
+	plan.journal = nil
+	done := PlanRecord{Version: PlanVersionSecurityOnly, CommandID: generatedID(2101), Mode: PlanModeSecurityOnly, StartedAt: historyNow.Add(-2 * time.Hour), UpdatedAt: historyNow.Add(-2 * time.Hour), Phase: planPhaseAccepted, Outcome: "running"}
+	if err = plan.Begin(done); err != nil {
+		t.Fatal(err)
+	}
+	end := done.StartedAt.Add(time.Minute)
+	done.UpdatedAt, done.FinishedAt, done.Phase, done.Outcome, done.Result, done.Summary = end, &end, planPhaseFinished, "success", PlanResultInstalled, "Installed 1 package: sec-a 1 -> 2."
+	done.Plan = []PlanItem{{Token: "sec-a", Arch: "all", Before: "1", After: "2"}}
+	if err = plan.Finish(done); err != nil {
+		t.Fatal(err)
+	}
+	open := PlanRecord{Version: PlanVersionSecurityOnly, CommandID: generatedID(2102), Mode: PlanModeSecurityOnly, StartedAt: historyNow.Add(-time.Hour), UpdatedAt: historyNow.Add(-time.Hour), Phase: "install", Outcome: "running"}
+	if err = plan.Begin(open); err != nil {
+		t.Fatal(err)
+	}
+	before := planDirSnapshot(t)
+	if len(before) != 2 {
+		t.Fatalf("[AC-071] the fixture must hold one finished record and running.json, got %v", before)
+	}
+
+	out, err := exec.Command(prev, "--capabilities").Output()
+	if err != nil || !strings.HasPrefix(string(out), "request-versions=1,2,3\n") {
+		t.Fatalf("[AC-071] the helper of the deployed release must announce versions 1,2,3: %q %v", out, err)
+	}
+
+	// 1. Patch everything still works.
+	fullID := generatedID(2103)
+	if log, rerr := runPreviousHelper(t, prev, uid, gid, Request{Version: 1, CommandID: fullID, Mode: "full"}); rerr != nil {
+		t.Fatalf("[AC-071] Patch everything must still work after a Security only record: %v\n%s", rerr, log)
+	}
+	if data, rerr := os.ReadFile(filepath.Join(StateDir, fullID+".json")); rerr != nil {
+		t.Fatalf("[AC-071] no archive for the old run: %v", rerr)
+	} else if got, perr := parseRecord(data); perr != nil || got.Outcome != "success" {
+		t.Fatalf("[AC-071] old run record %+v %v", got, perr)
+	}
+
+	// 2. Check now is refused, writes no record and leaves the directory as it was.
+	checkID := generatedID(2104)
+	checkReq := PlanRequest{Version: PlanVersionCheck, CommandID: checkID, Mode: PlanModeCheck}
+	log, rerr := runPreviousHelper(t, prev, uid, gid, checkReq)
+	if rerr == nil || !strings.Contains(log, "unknown field") {
+		t.Fatalf("[AC-071] v2.91.0 must refuse Check now beside a record it cannot read, naming the field (err %v):\n%s", rerr, log)
+	}
+	after := planDirSnapshot(t)
+	if len(after) != len(before) {
+		t.Fatalf("[AC-071] the refused Check now changed the directory: %v -> %v", before, after)
+	}
+	for name, data := range before {
+		if !bytes.Equal(after[name], data) {
+			t.Errorf("[AC-071] the refused Check now changed %s", name)
+		}
+	}
+
+	// 3. The documented step: root deletes the .json files of the directory (and no
+	// run is active). Check now then works again.
+	for _, name := range mustReadDir(t, rollbackPlanDir) {
+		if strings.HasSuffix(name, ".json") {
+			if err = os.Remove(filepath.Join(rollbackPlanDir, name)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if log, rerr = runPreviousHelper(t, prev, uid, gid, checkReq); rerr != nil {
+		t.Fatalf("[AC-071] Check now must work after the documented step: %v\n%s", rerr, log)
+	}
+	data, err := os.ReadFile(filepath.Join(rollbackPlanDir, checkID+".json"))
+	if err != nil || !bytes.Contains(data, []byte(`"result":"refreshed"`)) {
+		t.Fatalf("[AC-071] no refreshed record for Check now after the documented step: %v\n%s", err, data)
+	}
+}
