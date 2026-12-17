@@ -64,6 +64,7 @@ func (m *MockDeviceRepo) GetByID(_ context.Context, id string) (*models.Device, 
 		return nil, fmt.Errorf("not found")
 	}
 	copy := *d
+	copy.ComputeManualUpdate()
 	return &copy, nil
 }
 
@@ -75,7 +76,9 @@ func (m *MockDeviceRepo) List(_ context.Context) ([]models.Device, error) {
 	defer m.mu.RUnlock()
 	var result []models.Device
 	for _, d := range m.Devices {
-		result = append(result, *d)
+		c := *d
+		c.ComputeManualUpdate()
+		result = append(result, c)
 	}
 	return result, nil
 }
@@ -157,16 +160,20 @@ func (m *MockDeviceRepo) AgentVersionSummary(_ context.Context) ([]db.AgentVersi
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	counts := make(map[string]int)
+	manual := make(map[string]int)
 	for _, d := range m.Devices {
 		v := d.AgentVersion
 		if v == "" {
 			v = "unknown"
 		}
 		counts[v]++
+		if models.ManualUpdate(d.SelfUpdate, d.OSFamily) {
+			manual[v]++
+		}
 	}
 	var result []db.AgentVersionCount
 	for v, c := range counts {
-		result = append(result, db.AgentVersionCount{Version: v, Count: c})
+		result = append(result, db.AgentVersionCount{Version: v, Count: c, Manual: manual[v]})
 	}
 	return result, nil
 }
@@ -184,7 +191,9 @@ func (m *MockDeviceRepo) ListByVersion(_ context.Context, version string) ([]mod
 			v = "unknown"
 		}
 		if v == version {
-			result = append(result, *d)
+			c := *d
+			c.ComputeManualUpdate()
+			result = append(result, c)
 		}
 	}
 	return result, nil

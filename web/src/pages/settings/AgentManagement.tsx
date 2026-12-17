@@ -4,6 +4,7 @@ import { api } from '../../api/client'
 import { settingsApi } from '../../api/settings'
 import { useFeatures } from '../../hooks/useFeatures'
 import { isVersionOlder } from '../../utils/version'
+import { bulkUpdateMessage, updatableCount } from '../../utils/manualUpdate'
 import { formatDuration } from '../../utils/format'
 import type { AutomationConfig, MaintenanceWindow } from '../../types/models'
 import { PageHeader, ConfirmDialog } from '../../components/ui'
@@ -67,9 +68,12 @@ export default function AgentManagement() {
                       <span className="text-sm text-gray-400">
                         {v.count} device{v.count !== 1 ? 's' : ''}
                       </span>
-                      {isOutdated && (
+                      {(v.manual ?? 0) > 0 && (
+                        <span className="text-xs text-text-muted">{v.manual} manual update</span>
+                      )}
+                      {isOutdated && updatableCount(v) > 0 && (
                         <button
-                          onClick={() => setUpdateTarget({ version: v.version, count: v.count })}
+                          onClick={() => setUpdateTarget({ version: v.version, count: updatableCount(v) })}
                           className="px-2 py-1 text-xs text-gray-400 hover:text-white border border-gray-700 rounded transition-colors disabled:opacity-50"
                         >
                           Update All
@@ -102,7 +106,7 @@ export default function AgentManagement() {
         onConfirm={() => bulkMutation.mutateAsync(updateTarget!.version)}
         successToast={result => ({
           title: 'Agent update dispatched',
-          message: `${result.sent} sent${result.skipped > 0 ? `, ${result.skipped} skipped (offline)` : ''}`,
+          message: bulkUpdateMessage(result),
         })}
         onClose={() => setUpdateTarget(null)}
       />

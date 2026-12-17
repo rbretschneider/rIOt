@@ -1,0 +1,4 @@
+# The installer scripts are hashed and signed byte for byte; a checkout must
+# never change their line endings (AGENT-UPDATE-001).
+*.sh text eol=lf
+scripts/install-windows.ps1 text eol=lf

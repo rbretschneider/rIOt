@@ -6,6 +6,7 @@ import { errorMessage, retryUnlessNotFound } from '../api/errors'
 import { useDevices } from '../hooks/useDevices'
 import { useActivity } from '../hooks/useActivity'
 import ActivityLabel from '../components/ActivityLabel'
+import ManualUpdate from '../components/ManualUpdate'
 import { isVersionOlder } from '../utils/version'
 import { isPoolFilesystem, formatCapacity } from '../utils/filesystem'
 import StatusBadge from '../components/StatusBadge'
@@ -289,6 +290,9 @@ export default function DeviceDetail() {
           )}
           {device.status === 'online' && (
             <div className="flex flex-wrap gap-2 items-center">
+              {device.manual_update ? (
+                <span className="px-3 py-1.5 text-xs text-text-muted">Manual update</span>
+              ) : (
               <button
                 onClick={() => setConfirmAction('agent_update')}
                 disabled={!agentOutdated || commandMutation.isPending || agentUpdateSent}
@@ -300,6 +304,7 @@ export default function DeviceDetail() {
               >
                 {agentUpdateSent ? 'Update Sent' : 'Update Agent'}
               </button>
+              )}
               {patchState.primary === 'reboot' && (
                 <div className="flex flex-wrap items-center gap-2">
                   <Button
@@ -460,6 +465,11 @@ export default function DeviceDetail() {
               </>
             )}
           </p>
+          {device.manual_update && (
+            <div className="mt-3 max-w-2xl">
+              <ManualUpdate osFamily={device.os_family} reason={device.manual_update_reason} />
+            </div>
+          )}
           <nav aria-label="Device sections" className="flex flex-wrap items-center gap-4 mt-2">
             {isEnabled('docker') && tel?.docker?.available && (
               <span className="flex items-center gap-2">

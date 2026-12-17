@@ -443,6 +443,18 @@ func (cr *cmdRun) lock(keys ...string) (conflictKey string, holder lockHolder, o
 	return "", lockHolder{}, true
 }
 
+// takeOverUpdate makes this command the holder of the host key when an agent
+// update holds it (AGENT-UPDATE-001 FR-037: an uninstall works during a trial).
+func (cr *cmdRun) takeOverUpdate() bool {
+	if !cr.a.locks.TakeOverFromUpdate(models.TargetKeyHost, cr.id, cr.action) {
+		return false
+	}
+	cr.mu.Lock()
+	cr.held = append(cr.held, models.TargetKeyHost)
+	cr.mu.Unlock()
+	return true
+}
+
 // releaseLocks frees every key the command holds. It is deferred by runAction,
 // so it covers failures and recovered panics (FR-056).
 func (cr *cmdRun) releaseLocks() {

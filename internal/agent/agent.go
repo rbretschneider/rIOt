@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/DesyncTheThird/rIOt/internal/agent/collectors"
+	"github.com/DesyncTheThird/rIOt/internal/launchproto"
 	"github.com/DesyncTheThird/rIOt/internal/logbudget"
 	"github.com/DesyncTheThird/rIOt/internal/maintenance"
 	"github.com/DesyncTheThird/rIOt/internal/models"
@@ -144,6 +145,10 @@ type Agent struct {
 	// owned by heartbeatLoop only — no concurrent access
 	prevNetCounters     map[string]netIOSnapshot
 	prevNetCountersTime time.Time
+
+	// su is the AGENT-UPDATE-001 state (launcher_mode.go); its launcher is nil on
+	// Linux and in every process that did not run initLauncherMode.
+	su selfUpdateState
 }
 
 type diskIOSnapshot struct {
@@ -203,6 +208,8 @@ func (a *Agent) Run() error {
 
 	logger := slog.New(logbudget.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}), 1000))
 	slog.SetDefault(logger)
+	a.initLauncherMode(runtime.GOOS, os.Getenv, launchproto.DefaultLayout)
+	a.startStdinWatch()
 
 	// Auto-detect HTTP→HTTPS upgrade: if server is running TLS but config has http://,
 	// upgrade the URL automatically so TOFU and registration work.
@@ -374,6 +381,8 @@ func (a *Agent) Run() error {
 
 	var fatal error
 	select {
+	case <-a.stdinEnded():
+		slog.Info("the launcher closed its pipe; stopping")
 	case <-done:
 	case fatal = <-a.fatalCh:
 	}

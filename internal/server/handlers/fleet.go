@@ -222,7 +222,14 @@ func (h *Handlers) BulkUpdateAgents(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var tally dispatchTally
+	manual := 0
 	for _, d := range devices {
+		// AGENT-UPDATE-001: a manual device gets no command, online or not, and is
+		// counted here instead of in skipped.
+		if d.ManualUpdate {
+			manual++
+			continue
+		}
 		if d.Status != models.DeviceStatusOnline {
 			tally.skipped++
 			continue
@@ -235,13 +242,14 @@ func (h *Handlers) BulkUpdateAgents(w http.ResponseWriter, r *http.Request) {
 	}
 
 	slog.Info("bulk agent update", "version", req.Version, "sent", tally.sent, "queued", tally.queued,
-		"skipped", tally.skipped, "conflicts", tally.conflicts)
+		"skipped", tally.skipped, "conflicts", tally.conflicts, "manual", manual)
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"sent":      tally.sent,
 		"queued":    tally.queued,
 		"skipped":   tally.skipped,
 		"conflicts": tally.conflicts,
 		"total":     len(devices),
+		"manual":    manual,
 	})
 }
 

@@ -17,6 +17,10 @@ export interface Device {
   /** Absent when not reported, or when the server predates DEVICE-OS-001. */
   os_family?: 'linux' | 'windows' | 'macos'
   os_name?: string
+  /** AGENT-UPDATE-001: the agent cannot update itself; absent on an older server. */
+  manual_update?: boolean
+  /** no_launcher, launcher_too_old, unsafe_folder, unknown, or empty when not reported. */
+  manual_update_reason?: string
   hardware_profile?: HardwareProfile
   last_heartbeat?: string
   last_telemetry?: string
@@ -1147,4 +1151,21 @@ export interface FleetAutoUpdatePolicy {
   enabled: boolean
   /** The Compose project whose enabled stack policy handles this container. */
   covered_by?: string
+}
+
+/** One row of GET /fleet/agent-versions. `manual` is absent on a server before AGENT-UPDATE-001. */
+export interface AgentVersionCount {
+  version: string
+  count: number
+  manual?: number
+}
+
+/** The answer of POST /fleet/bulk-update. `manual` is absent on an older server and counts as 0. */
+export interface BulkUpdateAnswer {
+  sent: number
+  queued?: number
+  skipped: number
+  conflicts?: number
+  total: number
+  manual?: number
 }

@@ -130,6 +130,10 @@ func (a *Agent) runUpdateCheck(ctx context.Context, apply updateFunc, restart fu
 		slog.Debug("auto-update disabled by config")
 		return
 	}
+	if a.su.launcher != nil && !a.canSelfUpdate() { // macOS and Windows without a usable launcher
+		a.logUnmanagedOnce()
+		return
+	}
 
 	goarm := ""
 	if runtime.GOARCH == "arm" {
@@ -161,6 +165,11 @@ func (a *Agent) runUpdateCheck(ctx context.Context, apply updateFunc, restart fu
 	// anti-rollback needs a signed version signal (recorded follow-up).
 	if !isNewerVersion(resp.LatestVersion, a.version) {
 		slog.Debug("ignoring update: advertised version is not newer", "current", a.version, "advertised", resp.LatestVersion)
+		return
+	}
+
+	if a.su.launcher != nil { // macOS and Windows: the launcher installs
+		a.managedAutoCheck(ctx, resp, goarm, restart)
 		return
 	}
 

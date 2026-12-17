@@ -3,7 +3,7 @@ import { ApiError } from './errors'
 
 export { ApiError }
 
-import type { BulkConflict, BulkDockerUpdateResult, CommandConflictBody, CommandEventsResponse } from '../types/models'
+import type { AgentVersionCount, BulkUpdateAnswer, BulkConflict, BulkDockerUpdateResult, CommandConflictBody, CommandEventsResponse } from '../types/models'
 
 const BASE = '/api/v1'
 
@@ -309,7 +309,7 @@ export const api = {
 
   // Fleet
   getAgentVersions: () =>
-    fetchJSON<{ version: string; count: number }[]>(`${BASE}/fleet/agent-versions`),
+    fetchJSON<AgentVersionCount[]>(`${BASE}/fleet/agent-versions`),
 
   // all=true returns one row per registered device, each with its patch badge.
   getPatchStatus: (all = false) =>
@@ -348,7 +348,7 @@ export const api = {
       certs_expiring_soon: number
     }[]>(`${BASE}/security/devices`),
 
-  bulkUpdateAgents: async (version: string): Promise<{ sent: number; skipped: number; total: number; conflicts?: number }> => {
+  bulkUpdateAgents: async (version: string): Promise<BulkUpdateAnswer> => {
     const res = await fetch(`${BASE}/fleet/bulk-update`, {
       method: 'POST',
       credentials: 'same-origin',
