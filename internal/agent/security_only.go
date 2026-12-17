@@ -11,8 +11,9 @@ import (
 // which packages are installed: it asks the root helper for a version 4 request
 // and reports the record the helper wrote. Every precheck here is advisory and is
 // made again by root. The path has no reboot decision, no extra updater, no hold
-// handling and no recovery of the old store: a stopped run is reported as stopped,
-// and the next run of any mode finds the package state by itself.
+// handling and no recovery of the old store. A run that did not finish is reported
+// as it ended and blocks the next Security only until Repair package state or
+// Patch everything has run.
 
 const helperNoAnswerInstallText = "The maintenance helper did not answer in time. Nothing was installed. Try again later."
 
