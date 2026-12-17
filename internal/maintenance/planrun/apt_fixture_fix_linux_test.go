@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -27,22 +28,26 @@ type stopInstallHost struct {
 	hit    bool
 	// seen is set when the postinst was seen to start within the bound.
 	seen chan bool
+	// cancelledAt is the time of the cancel in nanoseconds, 0 before it.
+	cancelledAt atomic.Int64
 }
 
 // stopWhenTheScriptRuns cancels the run once the postinst has written its marker, and
 // after 60 seconds at the latest, so that a script that never starts fails the test and
 // does not hang it.
 func (h *stopInstallHost) stopWhenTheScriptRuns() {
-	defer h.cancel()
 	deadline := time.Now().Add(60 * time.Second)
 	for time.Now().Before(deadline) {
 		if _, err := os.Stat(slowStartedFile); err == nil {
 			time.Sleep(500 * time.Millisecond)
+			h.cancelledAt.Store(time.Now().UnixNano())
+			h.cancel()
 			h.seen <- true
 			return
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+	h.cancel()
 	h.seen <- false
 }
 
@@ -70,9 +75,8 @@ func TestApt_PD_AC076_C35_AStoppedInstallLeavesNoDpkgAliveAndRepairWorksAtOnce(t
 	worker := NewProduction(store, nil, nil, nil)
 	host := &stopInstallHost{Host: worker.Host, cancel: cancel, seen: make(chan bool, 1)}
 	worker.Host = host
-	started := time.Now()
 	rec, err := worker.Run(ctx, request())
-	took := time.Since(started)
+	returned := time.Now()
 	if !host.hit {
 		t.Fatalf("[AC-076] the install command never started: %q\n%s", rec.Summary, rec.Output)
 	}
@@ -85,8 +89,10 @@ func TestApt_PD_AC076_C35_AStoppedInstallLeavesNoDpkgAliveAndRepairWorksAtOnce(t
 	if !strings.Contains(rec.Summary, "marked as manually installed") {
 		t.Errorf("[AC-076] the text of a stop after the install started must name the marks: %q", rec.Summary)
 	}
-	if took > (slowSeconds-5)*time.Second {
-		t.Errorf("[AC-076] the run took %s: the stop must end the script, not wait for it", took)
+	// The bound counts from the cancel: the refresh, the plan and the download before the
+	// install take as long as a loaded host makes them, and are not what is tested.
+	if took := returned.Sub(time.Unix(0, host.cancelledAt.Load())); took > (slowSeconds-10)*time.Second {
+		t.Errorf("[AC-076] the run ended %s after the cancel: the stop must end the script, not wait for it", took)
 	}
 	if alive := aliveProcesses(); len(alive) > 0 {
 		t.Fatalf("[AC-076] processes are still alive after the run returned: %v", alive)
