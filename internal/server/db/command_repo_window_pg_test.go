@@ -24,7 +24,9 @@ func TestRecentUpdateCommands_PD_AC039_AFinishedCheckCountsFromItsEnd(t *testing
 
 	got, err := repo.RecentUpdateCommands(withDeadline(t, 30*time.Second), pgNow)
 	require.NoError(t, err)
-	assert.Contains(t, got, "dev-1", "[AC-039] a check that ended 2 minutes ago limits the next one, however old its row is")
+	require.Contains(t, got, "dev-1", "[AC-039] a check that ended 2 minutes ago limits the next one, however old its row is")
+	require.NotNil(t, got["dev-1"].CheckAt, "[AC-039] the end of the check is known")
+	assert.True(t, got["dev-1"].CheckAt.Equal(pgNow.Add(-2*time.Minute)), "[AC-039] the check counts from finished_at, not from created_at: got %v", got["dev-1"].CheckAt)
 }
 
 // Covers AC-039 as amended: the attempt that the AGENT refused counts too (the server must not trust a step
