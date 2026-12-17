@@ -4,7 +4,7 @@
 - **Reviewer:** Security Researcher Agent
 - **Date:** 2026-12-16
 - **Reviewed:** `origin/main..8d8fb4f` (52 files)
-- **Verdict:** **APPROVED WITH CONDITIONS** (first pass, `8d8fb4f`); **APPROVED** after the second pass on `f017412` (section 10)
+- **Verdict:** **APPROVED WITH CONDITIONS** (first pass, `8d8fb4f`); **APPROVED** after the second pass on `f017412` (section 10) and the third pass on `29e8bca` (section 11)
 
 No finding is CRITICAL or HIGH. No path was found by which a request, the agent account, the server, or text from apt
 or a repository gets a name, version, option, path or environment value into a root command. No path was found that
@@ -489,3 +489,84 @@ delay. Run the helper's own repair steps instead of `dpkg --configure -a`, or as
 
 Deviations 1 to 6 stay accepted. Deviation 7 is changed as asked (S9-04, closed). The new deviations are accepted:
 the extra install option (S9-01, the architect's decision) and the CI step that runs two previous releases.
+
+## 11. Third pass
+
+- **Reviewed:** `5ce472a..29e8bca` (fix rounds 2 and 3, and two docs and test commits)
+- **Date:** 2026-12-17
+- **Final verdict:** **APPROVED**
+
+S9-12 (its last text), S9-14, S9-15 and S9-16 are closed. One new LOW finding (S9-17): two rare failed results say
+"the packages were installed" where that is not, or not fully, proven. They are failures that advise Repair, never an
+"installed" result, so it may follow. Nothing in this pass can lead to an install outside the plan, or to an
+"installed" or "Nothing to do" without proof.
+
+### 11.1 What was run
+
+In a copy of `29e8bca`, in `--network none` containers named `riot_s9sec_*`, all removed afterwards:
+
+| Check | Result |
+|---|---|
+| Agent probes of the look after the limit: record appears, grace runs out, unit idle without a record, agent stops, Check now at its deadline | Section 11.2 |
+| Worker probes of the new failure texts: stray process without timeout, state unreadable after a good install, audit problem with an unfinished check, unfinished check alone | S9-12, S9-17 |
+| The documented rollback step over real records of the real helper, both releases: a finished Security only record, a Check now record of the new helper, the `running.json` of a killed Security only run, plus a symbolic link to a version 4 file outside the directory and a subdirectory holding version 3 and version 4 files | Section 11.3 |
+| `TestRollback_PD_AC071_V291…` and the three `TestRollback_PD_AC071_QA_…` with the real v2.91.0 binary | All 4 pass |
+| The reworked C35 fixture, both releases: once, then four times in a row each | All pass (it failed on both releases in the second pass) |
+
+### 11.2 The items of this pass
+
+| Item | State | Evidence |
+|---|---|---|
+| S9-14 | **Closed** | When the agent's limit has passed, `observePlanFrom` looks on under `a.commandContext()` for at most `detachedObserveGrace` (2 min). Probes: the record appears → root's "installed" is reported and the normal path frees the host key. The unit goes idle without a record → "ended without a validated terminal result; packages may have changed; use Repair package state", never installed. The grace runs out → detached, as before. An agent stop ends the look at once (200 ms in the probe). Check now at its deadline is unchanged (timeout result, no look on). Bound: 34:55 + 2:00 = 36:55 from the command's start, under the server's 40:00. The unit ends at 36:30 from **its own** start, so if a unit starts more than 25 s after the command, the look can still end detached; the next agent start recovers it. Accepted |
+| S9-15 | **Closed** | Section 11.3 |
+| S9-16 | **Closed** | The fixture cancels when the `postinst` has written its marker, measures its time bound from the cancel, and repairs with the helper's own steps. It passed 5 times on each release in the containers where the old version failed every time |
+| S9-12 (last text) | **Closed** | An install marked interrupted without a timeout now reads "was stopped before it ended, because a process of the install was still running when apt had finished" (probe) |
+| DEF-8 texts | **Closed, see S9-17** | A result that differs names the packages ("the result differs from the plan: NAMES"). Two rare cases say more than is proven (S9-17) |
+| DEF-9 line breaks | **Closed** | `whitespace-pre-line` on text that React renders as text. No markup is interpreted, so nothing new can be injected |
+| 29e8bca | **Agreed** | v2.91.0's `listDirNames` reads with `dir.ReadDir(n)`, which returns entries in the file system's own order, not sorted. Which unreadable entry it meets first (a finished record, "unknown field", or a version 4 `running.json`, "unsupported plan request version or mode") depends on the file system. Both are exact texts of a refusal. The test still requires an error and an unchanged directory, so accepting either does not weaken it |
+
+### 11.3 The rollback step
+
+`sudo find /var/lib/riot-maintenance-plan -maxdepth 1 -type f -name '*.json' -exec grep -q '^{"version":4,' {} \; -delete`,
+run only after `systemctl is-active riot-maintenance` prints `inactive`, is **safe and the least it can be**.
+
+- **What it deletes (run, both releases):** the finished Security only record and the version 4 `running.json` of the
+  killed run. It keeps the Check now record that the new helper wrote, and v2.91.0 reads that record: its next Check
+  now was refused as too soon, so it counted the kept record for the run limit. It keeps a symbolic link to a
+  version 4 file outside the directory and the link's target (`-type f`; `find` does not follow links). It keeps a
+  subdirectory and both files in it (`-maxdepth 1`). Afterwards v2.91.0's Check now and Patch everything work.
+- **Who can steer it:** only root. The directory is `root:riot 0750` and the files are `0640`, written by root. The
+  agent account can read them but cannot create, change or rename anything there. The first bytes are fixed by
+  `json.Marshal` of the record type, version first. A record is one line, and every quote inside a string is
+  escaped, so text from apt inside a version 3 record can never make a line that starts with `{"version":4,`.
+- **Deleting a version 4 `running.json`** is needed, because v2.91.0 refuses Check now on it. It is safe because step 2
+  of the doc first settles the package state with Patch everything or Repair, and Patch everything with v2.91.0
+  repaired an interrupted install in the run. Nothing else reads that file.
+- **Races:** once the old helper is back, no run can write a version 4 file, so a run that starts after step 1 cannot
+  lose anything to the step. Only if the step runs while the new helper is still installed, and a run starts in the
+  moment between `grep` and `-delete`, could it delete that run's new `running.json`. Step 1 is there for that, and the
+  window is far below a second. Accepted.
+
+### 11.4 New finding
+
+| ID | Severity | Title | Close before |
+|---|---|---|---|
+| S9-17 | LOW | Two failed results say "the packages were installed" without full proof | Slice 9 is done |
+
+#### S9-17: Two failed results say "the packages were installed" without full proof
+
+- **Location:** `planrun/steps.go` `verifyFailedSummary` and `checkUnfinishedHead`; `section.go` `Verify`
+  (`CheckUnfinished`)
+
+1. If the state cannot be read after an install that apt ended with exit 0, `Verify` returns an error that is not an
+   `InstallDifference`. The text is "Failed: the packages were installed, but the check afterwards did not finish. Use
+   Repair package state. rIOt could not read what was installed." (probe). Only apt's exit code supports "were
+   installed", and the second sentence contradicts it.
+2. If `dpkg --audit` (or the journal) reports a problem after the install **and** apt's check does not finish,
+   `CheckUnfinished` is true and no names are set. The text says only that the packages were installed and the check
+   did not finish, with the changes (probe). The audit problem is not mentioned.
+
+Both are `verify_failed` with "Failed:" and Repair advised, so nobody is told a run succeeded. But the texts assert
+more than rIOt proved. **Fix:** "were installed" only when the state read after the install matched T. Otherwise say
+that apt reported the install as done and rIOt could not check it. An audit or journal problem is named whether or not
+the check finished. **Test:** the two probes as tests.
