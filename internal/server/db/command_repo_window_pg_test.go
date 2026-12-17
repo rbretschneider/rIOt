@@ -19,7 +19,7 @@ func TestRecentUpdateCommands_PD_AC039_AFinishedCheckCountsFromItsEnd(t *testing
 	env := newPGEnv(t, 0)
 	env.seedDevice("dev-1")
 	repo := env.repo()
-	env.insertRaw(rawCommand{ID: "q1", DeviceID: "dev-1", Action: "os_check_updates", Status: "success", CreatedAt: pgNow.Add(-12 * time.Minute)})
+	env.insertRaw(rawCommand{ID: "q1", DeviceID: "dev-1", Action: "os_check_updates", Status: "succeeded", CreatedAt: pgNow.Add(-12 * time.Minute)})
 	env.Exec(`UPDATE commands SET finished_at = $2 WHERE id = $1`, "q1", pgNow.Add(-2*time.Minute))
 
 	got, err := repo.RecentUpdateCommands(withDeadline(t, 30*time.Second), pgNow)

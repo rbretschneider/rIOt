@@ -190,3 +190,79 @@ If the owner decides that the amendment belongs to a follow-up, then against the
 5. **D5**: in `planstore_linux.go` `readHistory`, build the ID with `strings.TrimSuffix(name, ".json")` as ADD S6-08 says. Adopt `ShortFileNamesRefuseAndNeverPanic`.
 6. Adopt the green QA tests listed above (the real apt fixtures included, they need the `aptfixture` tag and the CI step that already runs `TestApt_`), and add the two small agent tests for `A15` (hold barrier) and `A16` (write error).
 7. After 1 to 5, QA re-runs the full set: Windows, Linux root and uid 1000 with `-race`, the installer fixtures, the previous helper step, PostgreSQL, and the mutants listed here.
+
+
+---
+
+## Second round (commit de61c5e, judged against the amended ADD 12.4, AD-007, AD-008 and FR-046)
+
+**Verdict: PASS WITH NOTES.** D1 to D5 are closed. Nothing new blocks the merge. The notes are small test gaps and one vacuous test (QA7-N1).
+
+### State of each defect
+
+| Defect | State | Evidence |
+|---|---|---|
+| QA6-D1 (window from the end) | CLOSED | `RecentUpdateCommands(ctx, now)` reads rows of the last 70 minutes, counts a finished check from `COALESCE(finished_at, updated_at)`, an unfinished one (queued, dispatched, running) as ending now; cancelled and expired do not count; agent-refused attempts count. QA's fresh inputs pass: a check queued 25 minutes and ended 3 minutes ago gives 429 and "7 minutes"; exactly 10:00 after the end is accepted; three unfinished statuses block the page for the whole 10 minutes; an old finished check beside a running one gives "now"; the newest end wins; a finished check 12 minutes old that ended 2 minutes ago counts (real PostgreSQL). Server clock set back by an hour: the end lies an hour ahead, is ignored, the endpoint accepts. Cap exactly 10 minutes (9:59 ahead blocks "20 minutes", 10:00 ahead does not). |
+| QA6-D2 (capability answer cached) | CLOSED | Only a real answer is kept (printed text, exited by itself, provably absent). Timeout, signal, cancelled caller and other start errors are not kept; the last real answer for the same signature is used; no answer gives `precheck` with the ADD sentence; reports pause 60 s, a command may always ask. Real `exec.ExitError` cases on Linux. |
+| QA6-D3 (observer detaches) | CLOSED | A stop or cancel, also during the unit start, returns Detached (marker and host key stay, no result); a deadline is `refresh_failed` with reason `timeout`; recovery looks a second time when the unit is idle and a second stop keeps the marker. |
+| QA6-D4 (directory check) | CLOSED | `InspectPlanDirectory` exists (read-only, the helper's own tests), Check now calls it before the request (Missing gives R3, Unsafe gives the precheck sentence, unreadable and in use leave it to root), `doctor` prints each state with the "not affected" sentence. |
+| QA6-D5 (short names) | CLOSED | `TrimSuffix` and one shared `checkPlanEntry` for the store and the inspector. The adopted test passes as root in Docker. |
+| QA6-N2 (clock back) | CLOSED | See D1. |
+
+### Adopted tests and changed expectations
+
+- All QA probes were adopted without a weakened assertion (diffed line by line; only names and the helper ID constant changed). The updatesview, handler, helper and agent ones are identical in substance.
+- **QA7-N1 (Low, test quality): the adopted D1 database test is vacuous.** `TestRecentUpdateCommands_PD_AC039_AFinishedCheckCountsFromItsEnd` inserts the status `"success"`, a typo that came from QA's own probe; the system status is `"succeeded"`. The row reads as unfinished, ends now and the test passes without reading `finished_at`. The behaviour is covered by `StatusAndEnd` (timed out, failed), and the same scenario with the real status passes (`QA6R2_AFinishedCheckCountsFromItsEndRealStatus`), but the adopted test should use `"succeeded"`.
+- The deleted probe (`UnitEndsWithoutRecordIsNotLabelledAsAFailedRefresh`) was a skipped note, and QA's own first report already called it superseded by the amended AD-008 table. Fair.
+- The four changed expectations: `TheObserverNeverDetaches` to `DetachesOnlyWhenTheAgentStops` (the ADD reversed the rule): right. "R3 unreadable helper" now uses a provably absent helper (a generic start error is `precheck` by S6-02): right. The capabilities call count 2 to 1 (one shared function): right, and `TenReportsInSixtySecondsAskOnce` pins it. Doctor texts and the window edge test replaced because the rule changed: right; the 70-minute edge is tested on both sides.
+
+### Mutants of the changed lines (copy; restored and diffed after each batch)
+
+| Area | Mutants | Killed | Survived |
+|---|---|---|---|
+| Server window (future cap both edges, window edge, handlers' clock, mock) | 7 | 3 | 4: R01, R03 (cap edges) and R06 (the page's clock) die with QA tests; R07 (mock only) stays |
+| Capability cache and report pause (Windows) | 17 | 13 | 4: R12 (a signal counted as an answer; dies on Linux, see below) and R26 (a command inside the pause; dies with a QA test); R18 (pause not cleared after an answer) and R23 (extra facts keep a caps copy) change nothing a user can see |
+| Capability answer classes (Linux, real `exec`) | 5 | 4 | 1 (M50: an absent-looking error while the caller is cancelled; cannot be produced in practice) |
+| Detach, recovery, precheck, doctor text (Windows) | 20 | 20 | 0 (3 had to be rebuilt first) |
+| Plan directory inspector and shared entry check (Linux root) | 14 (2 did not build) | 8 | 6: M61 and M72 (a permission error read as unreadable instead of unsafe), M62 (no second pass), M65, M66 (redundant guards behind `name != id+".json"` and the ID match), M70 (parse error not checked, caught by the next check) |
+| PostgreSQL window SQL | 12 | 10 | 2 (dropping the `FILTER` clause changes nothing visible; `bool_or` to `bool_and` died with a QA test) |
+| Dashboard: W03, W10, W19, W22 to W26, W28 | 9 | 5 | 4 (W03 equivalent: the button disables itself; W19 second sentence of the note; W23 label text is not pinned by the label test; W25 key per command). W24 (button on the device page) and W10, W22, W26, W28 now die. |
+| Repeats: A15, A16 | 2 | 2 | 0 |
+
+A07 (R18 before R1) and A11 (round the wait down) survived the developer's tests. Both matter, in a small way. A07 decides which sentence the owner reads when two things are wrong at once; A11 would print "1 minute" for 1:30 left, a message that is too short and invites a retry that root refuses. QA wrote tests for both and both mutants die. The developer should adopt them.
+
+### New findings
+
+- **QA7-N1** above (vacuous adopted test, Low).
+- **QA7-N2 (Low, test gap):** no test runs `InspectPlanDirectory` as the agent's own non-root account, so M61, M72 (permission errors) and M62 (the second pass for a file that vanishes) are untested. The production agent is not root, so this is its main path.
+- **QA7-N3 (Low):** a file the agent cannot read inside a readable directory is reported as unsafe ("needs review by root") and blocks Check now, where the ADD says "not readable for the agent: root decides". Reading it as unreadable would match the ADD. Not reproduced on a real host.
+- Nothing else new. gofmt is clean on every changed Go file; `go vet` is clean.
+
+### End to end, by reasoning and tests
+
+- **Agent stopped during a check, restarted, result late:** Detached keeps marker and key, sends nothing; after the restart the finished record is found (or found on the second look), the result is reported once and the key is released. A record that appears between the two looks is found. A second stop keeps the marker. Mutants of each step die.
+- **Check queued 25 minutes, then the next:** the server counts from the end, so it blocks at least until root's own window (counted from the start, earlier) has passed; QA's test at 3 minutes after the end gives 7 minutes, at 10:00 it is accepted.
+- **Helper slow once, then healthy:** the first command gets `precheck` ("did not answer in time"), nothing is cached, the next command asks again and runs, also inside the 60 s pause (QA test).
+- **Server clock back by an hour:** the page and the endpoint accept; root decides.
+
+### Runs on de61c5e
+
+| Run | Result |
+|---|---|
+| Windows `go test -count=1 ./...` | PASS, 32 packages |
+| Linux amd64 `-race` as root: `internal/maintenance`, `cmd/riot-maintenance` | PASS (137 s, 11 s) |
+| Linux amd64 `-race` as root: `internal/agent` | PASS (942 s) |
+| Linux amd64 `-race` as uid 1000: the same | PASS (19 s, 1 s, 736 s) |
+| PostgreSQL 16 on tmpfs: `internal/server/db`, `partition`, `storage` | PASS |
+| Web `tsc --noEmit`, `npm run test:run`, `npm run build` | PASS, 151 files, 2678 tests |
+| PR CI (read once) | lint, test-go, test-go-integration, test-maintenance-boundary, test-web all pass |
+
+Not run: installer and apt fixtures (CI runs them, as asked); the previous-helper step (unchanged by this round, in CI); the real full disk; the production agent (never executed); no live host.
+
+### QA tests written in this round (scratch copy, not in the worktree)
+
+`internal/server/updatesview/availability_qa6r2_test.go` (future cap exact), `internal/server/handlers/patch_actions_qa6r2_test.go` (unfinished check on the page, queued 25 minutes, clock back), `internal/agent/patch_actions_qa6r2_test.go` (wait rounded up, R1 before R18, a command asks inside the pause), `internal/server/db/command_repo_qa6r2_pg_test.go` (open beside finished, newest end, real status). All pass on de61c5e.
+
+### What blocks the merge
+
+Nothing. Before or soon after: change `"success"` to `"succeeded"` in `command_repo_window_pg_test.go` (QA7-N1), adopt the four QA tests above, and decide on QA7-N2 and N3.

@@ -166,6 +166,17 @@ A15 (hold barrier that cannot drain: precheck, no request), A16 (write error: pr
 - S6-07 (no change in this slice) and S6-10 (`holdMaintenanceBusy` knows only `os_update`, harmless) are unchanged by design.
 - Installer fixtures were not re-run: `scripts/` did not change in this round.
 
+### Closing round
+
+- S6-12 (QA7-N3): a record or file the agent account may not read (permission denied on open or read) now gives `PlanDirUnreadable`, so Check now goes on and root decides; every other fault stays unsafe or damaged. Doctor says "cannot be read by this account", run it as root. A test seam `planDirBeforeRead` (nil in production) lets a test remove a file at the moment it is read.
+- QA7-N2: `plandir_account_linux_test.go` runs `InspectPlanDirectory` on a thread that has the rights of the agent account (set in the root job; it stops with a message when not root). Cases: usable, directory not readable, one file not readable (M61, M72), a readable fault still unsafe, a file that vanishes once (second pass, M62), a file that vanishes in both passes (in use).
+- QA7-N1: the database test now inserts the status `succeeded`.
+- QA's second-round tests were adopted (`*_review2_test.go`, `command_repo_window2_pg_test.go`), A07 and A11 included.
+- S6-13: README names `commands.allow_patching: true` again and has one 10-minute sentence.
+- S6-11: `main_linux.go` and `rotate_linux.go` were formatted in a commit of their own.
+- S6-14 and S6-15: accepted, no code change.
+
+
 ## Test run output
 
 | Run | Result |

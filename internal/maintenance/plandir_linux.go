@@ -22,7 +22,7 @@ const (
 	// PlanDirUnsafe: a wrong owner, group or mode, a link, too many names, or an entry
 	// the helper would refuse. Detail names the fault and the file.
 	PlanDirUnsafe
-	// PlanDirUnreadable: this account cannot look; root decides.
+	// PlanDirUnreadable: this account cannot look at the directory or at one file in it; root decides.
 	PlanDirUnreadable
 	// PlanDirInUse: a file kept changing between two looks.
 	PlanDirInUse
@@ -74,8 +74,15 @@ func inspectPlanDirOnce(path string, gid int) PlanDirReport {
 		return PlanDirReport{State: PlanDirUnsafe, Detail: err.Error()}
 	}
 	for _, name := range names {
+		if planDirBeforeRead != nil {
+			planDirBeforeRead(name)
+		}
 		data, rerr := readSafeAt(dir, name, MaxPlanRecordBytes, 0, 0640)
 		if rerr != nil {
+			if errors.Is(rerr, os.ErrPermission) || errors.Is(rerr, unix.EACCES) || errors.Is(rerr, unix.EPERM) {
+				// This account may not read the file: root decides (S6-12). Not a fault of the file.
+				return PlanDirReport{State: PlanDirUnreadable, Detail: planEntryFault(name, rerr)}
+			}
 			if errors.Is(rerr, os.ErrNotExist) || errors.Is(rerr, unix.ENOENT) || errors.Is(rerr, errReplacedWhileRead) {
 				return PlanDirReport{State: PlanDirInUse}
 			}
@@ -121,3 +128,7 @@ func InspectPlanDirectoryAt(path string) PlanDirReport {
 	}
 	return inspectPlanDirAt(path, gid)
 }
+
+// planDirBeforeRead is a test seam: it runs before each entry is read, so a test can make a
+// file disappear at exactly that moment. Production code leaves it nil.
+var planDirBeforeRead func(name string)

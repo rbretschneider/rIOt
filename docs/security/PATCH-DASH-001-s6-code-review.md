@@ -221,3 +221,101 @@ By running, with the real helper built from `ef934ad` in containers without netw
 - The record is written before the refresh starts. No refresh can escape the count.
 - The page and the endpoint use one decision.
 - The 10-minute rule on the server uses only columns that the server owns.
+
+## Second pass
+
+**Reviewer:** Security Researcher Agent (Opus 5.5)
+**Date:** 2026-12-16
+**Scope:** `ef934ad..de61c5e`, the fixes
+**Verdict:** APPROVED. Nothing blocks the merge.
+
+No CRITICAL, HIGH or MEDIUM finding. The fixes add two LOW and two INFORMATIONAL findings. The written changes of FR-046, AD-007 and AD-008 that the first pass asked for are done.
+
+### State of the findings
+
+| Finding | State | Evidence |
+|---|---|---|
+| S6-01 | Closed | The `.bak` file is gone |
+| S6-02 | Closed | Run: no answer gives step `precheck` with the new sentence. The next question, with a healthy helper, refreshes |
+| S6-03 | Closed | Run: after an orderly stop there is no result, and marker and host lock stay. Recovery reports and unlocks |
+| S6-04 | Closed | Run on PostgreSQL 16: ended 9:59 ago is limited, 10:00 ago is offered |
+| S6-05 | Closed | Both sentences are corrected. Run: with 300 names the old modes still work |
+| S6-06 | Closed, with the rest in S6-12 | Run: 22 directory states, as `riot` and as root |
+| S6-07 | Open as agreed | No action in this slice |
+| S6-08 | Closed | Run: valid records named `a`, `abcd`, `.json` and `x.json` give a normal refusal, no panic |
+| S6-09 | Closed | The sentence is in the README, the changelog and the operations document |
+| S6-10 | Open as agreed | Unchanged |
+| S6-11 | Open | `cmd/riot-maintenance/main_linux.go` and `internal/maintenance/rotate_linux.go` still fail gofmt. Both were formatted on `main`. Layout only |
+
+### New findings
+
+#### S6-12: Check now is refused for a record that root accepts
+
+**Severity:** LOW
+**Domain:** Availability
+**Location:** `internal/maintenance/plandir_linux.go`, `inspectPlanDirOnce`
+
+**Description:** If the agent account may not read one record, the inspector answers "unsafe". The ADD says that root decides when the agent cannot read. Only a directory that cannot be read is handled that way.
+
+**Scenario:** Root restores the records directory from a backup and a record ends up with mode 0600 or group `root`. Check now then always answers "needs review by root". Run with both cases: the agent's check says unsafe with "permission denied", while the real helper accepts the directory and refreshes the lists. `doctor` run as root says "usable", so the owner gets two opposite answers. Patch everything and Repair are not affected.
+
+**Required:** A permission error on a single record must count as "not readable for the agent". Root then decides, and `doctor` says to run it as root.
+
+**Blocks:** Nothing. Fix before QA sign-off, or record the decision.
+
+#### S6-13: The README no longer says that Check now needs the patching opt-in
+
+**Severity:** LOW
+**Domain:** Documentation
+**Location:** `README.md`, section "Check now"
+
+**Description:** The fix replaced the line that named `commands.allow_patching: true`, an apt host and an online host. The older 10-minute line that should have been replaced is still there, two lines below the new one.
+
+**Scenario:** An owner who keeps patching off reads the section and cannot tell that this setting also stops Check now. The code does still refuse.
+
+**Required:** The README must name the opt-in again and state the 10-minute rule once.
+
+**Blocks:** Nothing. Fix before QA sign-off.
+
+#### S6-14: After the server clock is set back, one old row hides newer checks
+
+**Severity:** INFORMATIONAL
+**Location:** `RecentUpdateCommands` in `internal/server/db/command_repo.go`, `actionFor` in `internal/server/updatesview/availability.go`
+
+The query takes the newest end first. The rule then ignores that end if it lies 10 minutes or more ahead.
+
+**Scenario:** The server clock ran one hour ahead during a check and is then corrected. Run on PostgreSQL: a second check that ended one minute ago no longer limits the next one. This lasts about as long as the clock was wrong. Shortly before the old end is reached, the limit can last almost 20 minutes instead of 10.
+
+Root keeps its own 10 minutes, so no extra refresh runs. Each attempt that root refuses still counts towards the run limit. An agent cannot cause this, because the server writes these times.
+
+**Property to aim for:** A time too far ahead is left out row by row, not after the newest one was chosen.
+
+#### S6-15: An oversized answer of the helper counts as no answer
+
+**Severity:** INFORMATIONAL
+**Location:** `capabilitiesAt` in `internal/agent/extra_updaters_linux.go`
+
+The ADD counts an exit with any text as an answer. Text over the size limit is treated as "did not answer in time", which is the wrong reason. The program file belongs to root, so there is no attack. Reports still ask at most once in 60 seconds.
+
+### Answers to the questions
+
+- **No answer, so the report lists what the agent can send.** This bypasses nothing. The list only offers the button. Without an answer Check now writes no request, and an old helper refuses version 3 itself.
+- **Reuse of an old answer.** It is tied to device, inode, size and both times of the helper, the policy file and the drop-in. Only root can change these files. An empty signature never matches.
+- **`Detached`.** No way was found to lock a host for good. The lock is in memory, and the agent's context is cancelled only just before the process ends. After a restart, recovery has a 9-minute limit. Run: an idle unit ends it after ten looks, and a `systemctl` that always fails ends at the limit. Both times lock and marker were gone.
+- **`InspectPlanDirectory`.**
+  - It only reads. Names, inodes, rights and times were the same before and after in all 22 states.
+  - Links, a pipe and a 5 GiB file are refused without being read.
+  - The largest allowed directory, 256 records of 1 MiB, took 1.8 seconds and 25 MiB of memory.
+  - 28,058 looks during constant replacement of a record gave no false fault.
+  - File names are shortened and control characters escaped. The dashboard gets one fixed sentence. Only `doctor` shows the fault.
+- **70 minutes.** An agent can prolong the limit only by reporting late, and never beyond 70 minutes after the command was created. Run: created 69 minutes ago and ended now is limited, 71 minutes ago is offered. An agent cannot set the states "cancelled" or "expired", which would lift the limit.
+- **`checkPlanEntry` before size and order.** The conditions are the same as before. Only names shorter than `.json` behave differently: they are refused instead of crashing the helper.
+- **Existing modes.** `full`, `security` and `repair` (version 1 requests) ended with exit 0 in each of the 22 states. This closes the gap of the first pass, which had run only `full`. The fixes do not touch the code of versions 1 and 2. Version 2 was read, not run again.
+
+### What was run
+
+- The real helper from `de61c5e` in containers without network (bookworm), with a stub for `systemctl`.
+- Own probes for the agent on the branch's test rigs, and for the query on PostgreSQL 16.
+- The branch's tests: the records package as root in a container (exit 0, 8 skipped), and the agent, handler, view and records packages on the development machine. All passed. The tests of `RecentUpdateCommands` passed on PostgreSQL 16.
+
+Only read: the dashboard tests and the documents. Not run: a start by real systemd, delivery through a real agent, the installer (unchanged), and trixie in this pass.
