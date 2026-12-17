@@ -319,3 +319,110 @@ See R2.1. Recommended fix: wait until the postinst has written a marker file bef
 
 1. `planrun/steps.go` `verifyFailedSummary` and the `execute` branch: write `Failed: the result differs from the plan: NAMES.` (names from the difference, at most 10, then "and N more") and, for a check that did not finish, `Failed: the packages were installed, but the check afterwards did not finish. Use Repair package state.` followed by the changes (`name old -> new`) or `rIOt could not read what was installed.` Then move the two red tests out of the `qadefects` tag.
 2. Optional (Minor): `whitespace-pre-line` on the result paragraphs (DEF-9); a marker-based cancel in the C35 fixture (N-1); a test for failed marks on a failed run (S19) and for the sources line without a key (R8); AC numbers of the agent tests.
+
+
+---
+
+# Round 3 (fix round 2, commit 17b2aa0)
+
+**Date:** 2026-12-17
+**Verdict:** FAIL (one Major defect, DEF-10, in the documented rollback step S9-15). DEF-8, DEF-9, S9-12, S9-14, S9-16 and the wording items are fixed and proved. Everything else is green.
+
+## R3.1 Runs
+
+| Run | Result |
+|-----|--------|
+| Windows `go test -count=1 ./...` at 17b2aa0 (with my new tests) | EXIT=0, no FAIL |
+| `go vet ./...` windows/amd64, linux/amd64, linux/arm64, darwin/arm64; `-tags aptfixture`; `-tags qadefects` (linux) | clean |
+| Linux `-race -count=1 -timeout 40m`, golang:1.26, root: maintenance 347.2s, planrun 2.2s, cmd/riot-maintenance 10.6s, agent 1288.0s, agent/collectors 94.2s, models, server/handlers 70.2s, server/updatesview | EXIT=0, all ok. This run includes the Linux-only doc test `TestRollback_PD_AC071_TheDocumentedStepIsTheOneTheTestRuns` |
+| Web `tsc --noEmit` | exit 0 |
+| Web vitest | 152 files, 2698 tests passed (2697 plus my repair test) |
+| Web `vite build` | ok |
+| planrun real apt, all `TestApt_`, bookworm-slim and trixie-slim, quiet host | 12 of 12 PASS on each (exit PASS) |
+| C35 fixture, 10 runs in a row, busy host (alongside the -race run and a second distro) | bookworm 9 of 10 (one failure, R3.4), trixie 10 of 10 |
+| C35 fixture, 10 runs in a row, quiet host | bookworm 10 of 10, trixie 10 of 10 |
+| Previous helper built from tag v2.90.0, CI pattern | 4 of 4 PASS |
+| Previous helper built from tag v2.91.0, CI pattern | 1 of 1 PASS |
+| Slice 8 library fixtures, PostgreSQL tests, installer fixtures, web lint (no script) | not run |
+
+## R3.2 DEF-8 against the exact ADD 6.5 and FRD AC-049 texts
+
+Texts now (`planrun/steps.go` `verifyFailedSummary`, `execute`):
+
+- Differs: `Failed: the result differs from the plan: NAMES. Use Repair package state.` (names by `models.ListNames`: ten, then "and N more"). ADD: `Failed: the result differs from the plan: NAMES.` Matches, with the advice added.
+- Check did not finish: `Failed: the packages were installed, but the check afterwards did not finish. Use Repair package state.` then `Installed: name old -> new, ...`; if the state cannot be read, `rIOt could not read what was installed.` Matches ADD 6.5 and AC-049 ("with the installed packages named").
+- A check that ran and failed with no package named: `Failed: the result differs from the plan: apt reports that the package state is not sound. Use Repair package state.` It never claims "did not finish".
+
+My two red tests are normal tests; the diff of `worker_qa_defects2_test.go` is only the build tag and the header comment, the assertions are the same.
+
+Mutations (copy of 17b2aa0): names dropped V1, unfinished branch removed V2, unreadable text V3, advice changed V11, installed list dropped V12, not-sound text V13, flag never set V4: all caught. The classification in `section.go` (`CheckUnfinished = cerr != nil || chk.TimedOut || chk.Interrupted`) was NOT covered through the worker: V5 (ignores timeout), V6 (ignores a check that cannot be run) and V7 (always true) survived. I added `TestRun_PD_AC049_QA_AnUnfinishedCheckIsToldFromAFailedCheckThroughTheWorker` (timed out, stopped, could not be run, ran and failed); V5, V6, V7 are now caught.
+
+## R3.3 DEF-9 line breaks
+
+`whitespace-pre-line` is on the success, notice and repair result paragraphs of `UpdateActions.tsx` and on the default alert of `CommandProgress.tsx`. Mutations: notice class removed (Y1), success class removed (Y2), alert class removed (Y4): caught. The repair class removed (Y3) survived; I added `shows the result of a repair with its line breaks` and it is now caught. Other users of `CommandProgress` (ActivityLabel, StackUpdateDialog, ContainerPage, ContainersPage, InventoryPage, StackPage): `pre-line` collapses runs of spaces and changes only where the message holds a newline, so a result without a newline looks the same; vitest for all 152 files passes unchanged.
+
+## R3.4 C35 fixture: marker stop and the helper's repair steps
+
+The fixture now cancels when the postinst has written a marker (bounded wait of 60 s) and repairs with the steps of the helper (`repairLikeTheHelper`: configure, audit, check, and if one fails `--fix-broken install` and the same proof).
+
+- Busy host, 10 in a row: trixie 10 of 10; bookworm 9 of 10. The failure was the first iteration (131.7 s, container cold start while the race run was compiling): `apt_fixture_fix_linux_test.go:89: the run took 25.8s: the stop must end the script, not wait for it`. The bound `took > (slowSeconds-5)*time.Second` is measured over the whole `worker.Run`, which includes the refresh, the plan and the download before the install even starts, so a loaded host breaks it. The earlier fixed-4-second flake (round 2) is gone; this is a different, smaller timing assertion (Minor, N-2). Fix: measure from the moment of the cancel to the return of `Run`.
+- Quiet host, 10 in a row: bookworm 10 of 10, trixie 10 of 10.
+- The mutant without `-o Dpkg::Use-Pty=0` still fails the fixture (round 2).
+
+## R3.5 S9-12 remainder
+
+`installStoppedSummary` ("Failed: the install was stopped before it ended, because a process of the install was still running when apt had finished. Packages may be partly installed. Use Repair package state, then Check now.") is used when the install was cut without a timeout; a timeout keeps "did not finish in time"; a start failure keeps "could not be run". Mutation V8 (branch removed) caught by `TestRun_PD_AC076_S912_AnInterruptWithoutATimeoutDoesNotSayItRanOutOfTime`. Not-started (S18, round 2) caught by my round 2 test.
+
+## R3.6 S9-15 rollback step: DEF-10 (Major)
+
+The command: `find /var/lib/riot-maintenance-plan -maxdepth 1 -type f -name '*.json' ! -name running.json -exec grep -q '^{"version":4,' {} \; -delete`
+
+What I verified:
+- Byte layout: every record of the plan directory is written by `json.Marshal(rec)` (`planstore_linux.go:236`), compact, and `Version` is the first field of `PlanRecord` (`planproto.go:215`). So every record starts with exactly `{"version":N,`; a Security only record is `{"version":4,`, Check now is `{"version":3,`, and the comma stops `40`. Archive names are `<id>.json`; the directory holds only those, `running.json` and `.record-*` temp files, which the `*.json` match skips. The run limit history of the old directory is not under that path. A newline cannot sit in a compact JSON line, so text inside a Check now record cannot fake a match.
+- `TestRollback_PD_AC071_QA_TheDocumentedStepKeepsRunningJsonCheckRecordsAndTheRunLimitHistory` (new, Linux, run in the container): two Security only archives, a Check now archive whose text contains `{"version":4,`, a running Security only run, a `.record-*` temp file with the same bytes, and a version 4 file in the old directory. After the exact documented command, only the two Security only archives are gone and everything else is untouched. The mutant without `! -name running.json` is caught by it. The developer's test did not catch that mutant.
+- The test runs exactly the documented text: `TestRollback_PD_AC071_TheDocumentedStepIsTheOneTheTestRuns` reads the ops doc, README and CHANGELOG for `sudo ` plus the constant. It passes in the Linux race run.
+
+DEF-10: the procedure does not work when the last Security only run did not finish.
+- Steps: a Security only run is killed or stopped, so `running.json` (version 4) stays. On v2.91.0 do the documented steps in order: 1. `systemctl is-active` prints `inactive`; 2. run Patch everything from the page; 3. the `find` command; then Check now.
+- Expected (doc, test, FRD intent): Check now works again.
+- Actual (real v2.91.0 helper, container): Check now fails with `maintenance: plan history entry "running.json" is not usable: unsupported plan request version or mode`. Step 2 does not settle a plan `running.json` (the old helper's Patch everything never looks at it; only a new-helper request of version 3 to 5 archives an unfinished run) and step 3 keeps it.
+- Why the developer's test did not see it: the fix round added a Check now record to the fixture after the "run that never finished". The store archives the unfinished run when the next record begins, so the fixture no longer holds a `running.json` of version 4; its `before` count of 3 files is met by the Check now record, the finished record and the archived interrupted one. The round 1 test deleted all `.json` files; the round 2 test claims to prove the unfinished case and no longer does.
+- Fix confirmed on a copy: removing `! -name running.json` from the command (the doc's step 1 already requires the unit to be inactive) makes Check now work right after step 3. Then the doc must also stop saying that the step never touches `running.json`, and step 2 can go.
+- Red test: `internal/maintenance/rollback_qa_defects_linux_test.go`, tag `linux && qadefects`: `TestRollback_PD_AC071_QADefect_AnUnfinishedRunIsSettledByTheDocumentedSteps`. It fails on the documented command and passes with the exclusion removed. Run: build with `go test -c -tags qadefects ./internal/maintenance` and run in the rollback container with `RIOT_PREVIOUS_HELPER` set to a v2.91.0 binary and `-test.run QADefect`.
+- Severity: Major as a documented procedure that fails in the very case it names. Impact is bounded: Check now is refused with a clear message, nothing is lost, Patch everything keeps working (the FRD AC-071 sentence holds).
+
+Minor: in `docs/ops/os-maintenance.md` the command sits in an inline code span that is broken across two lines (the closing backtick is on the next line), so a copy can carry a line break. The test compares the text as a substring and does not notice.
+
+## R3.7 S9-14 bounded look after the agent limit
+
+Numbers checked with a throw-away test and the unit file: agent limit `newModeAgentHardMax` 34:55 (33:55 + 1:00), `detachedObserveGrace` 2:00, so the look ends at 36:55; the unit stops at 36:30 (`RuntimeMaxSec=35min`, `TimeoutStopSec=90s`); the server's deadline `models.ExecDeadline(os_update, 1)` is 40:00. 36:55 is after 36:30 and before 40:00, as the developer's tie test asserts.
+
+Behaviour: a record that appears in the look is root's own result (`TestSecurityOnly_PD_AC051_S914_ARecordThatAppearsAfterTheLimitIsReported`); an idle unit without a record gives the "ended without a validated terminal result ... Repair package state" result and frees the command; a unit that never answers hands the command back as detached after the look and no result is invented (G7 caught). The host key is freed on the first two paths through the normal completion.
+
+Mutations: look removed G1, grace 10 min G3, grace 10 s G4, made-up result after the look G7: caught. The stop paths were NOT covered: G2 (look also when the agent is stopped) and G5 (grace taken from a background context, so a stop does not end it) survived, and so did G6 (Check now also gets the look). The developer's "stop" test uses `WithTimeout`, which is a deadline, not a stop. I added `TestSecurityOnly_PD_AC051_QA_AStopOfTheAgentEndsTheLookAfterTheLimit`, `..._AStoppedAgentMakesNoSecondLook` and `TestCheckNow_PD_AC038_QA_TheLimitOfCheckNowIsATimeoutWithoutASecondLook`; G2, G5 and G6 are now caught.
+
+## R3.8 Wording and renames, and the unrelated flake
+
+- Wording: `They are held on this host.` is now used for one or several held updates (V10 caught); the reason reads `kernel/GPU` (V9 caught). The family label keeps its own wording (`needs the rest of its family`) where the ADD example says `ZFS: zfsutils-linux (zfs-dkms is held)`; the ADD marks that line as an example and it stays a Minor difference.
+- Renames: the agent tests now carry AC-070 (limit), AC-076 (advice after a killed run, unfinished older run) and AC-051 (restart and recovery); these match the FRD sentences. Not renamed and still not matching the FRD: `AC057` (left-out cap), `AC060` (plain names), `AC079` (proof only in an open section). Names only.
+- `TestGROWTH_AC056_NewestThousandLinesBoundedRead` (`internal/agent/collectors`): it did not reproduce. I ran the test binary built from origin/main (b76abd8) and from HEAD, as uid 1000 in a container, `-test.count=300` each: both passed 300 of 300. `git diff origin/main HEAD -- internal/agent/collectors` is empty, so slice 9 did not touch the package. The failing subtest is the one in which the fake daemon ignores Tail and the scan is cut at 8 MiB; the assertion parses the first field of the last returned line with `Atoi`, and the message in the developer's report ("parsing 2026-01-02T03:04:05.0022") shows the last line was a cut frame that begins with a timestamp. The cut position depends on how the stream is read, so by inspection this is a pre-existing timing flake of that test, not a slice 9 effect. It also passed in my root `-race` run (94.2 s).
+
+## R3.9 Cleanup
+
+All `riot_s9qa_*` containers are removed. Nothing was pushed, tagged or deployed and `riot-agent` was never run.
+
+## R3.10 Tests added by QA in round 3
+
+| File | Covers |
+|------|--------|
+| `internal/maintenance/planrun/worker_qa_test.go` | AC-049: unfinished check versus failed check through the worker |
+| `internal/agent/security_only_qa_test.go` | AC-051 S9-14 stop ends the look, stopped agent makes no second look; AC-038 Check now unchanged |
+| `web/src/components/updates/UpdateActions.security.test.tsx` | AC-029 repair result keeps its line breaks |
+| `internal/maintenance/rollback_qa_step_linux_test.go` | AC-071 the documented step keeps running.json, Check now records, the old directory and temp files |
+| `internal/maintenance/rollback_qa_defects_linux_test.go` (tag qadefects, red on purpose) | DEF-10 |
+
+## R3.11 Action required
+
+1. `docs/ops/os-maintenance.md` (the "Going back a release" step 3), `README.md`, `CHANGELOG.md` and `rollback_v291_linux_test.go` `documentedStep`: delete `! -name running.json` (step 1 already requires an inactive unit), drop the sentence that the step never touches `running.json`, and drop or reword step 2. Put the code span on one line.
+2. `rollback_v291_linux_test.go`: keep a version 4 `running.json` in the fixture (add the Check now record before the unfinished run, not after it) and assert that Check now works after the step; then move `TestRollback_PD_AC071_QADefect_...` out of the `qadefects` tag.
+3. Optional: the C35 timing bound (N-2), the AC numbers of three QA tests.

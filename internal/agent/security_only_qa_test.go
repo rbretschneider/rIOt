@@ -155,3 +155,72 @@ func TestSecurityOnly_PD_AC051_QA_ADeadlineHandsTheRunBackAsDetachedAndInventsNo
 	assert.Empty(t, r.Status, "[AC-063] and no status is made up")
 	assert.Empty(t, r.Step, "[AC-063] and no step")
 }
+
+// Added by QA Engineer, round 3. Covers AC-051 and S9-14: a stop of the agent ends the
+// look after the agent's limit at once; the look is never a reason to keep the agent
+// from stopping. Without the stop check the look would run for its whole grace.
+func TestSecurityOnly_PD_AC051_QA_AStopOfTheAgentEndsTheLookAfterTheLimit(t *testing.T) {
+	old := detachedObserveGrace
+	detachedObserveGrace = time.Hour
+	defer func() { detachedObserveGrace = old }()
+	g := newSecurityRig(t, nil)
+	g.terminal = nil
+	agentCtx, stop := context.WithCancel(context.Background())
+	defer stop()
+	g.a.cmdCtx = agentCtx
+	waits := 0
+	g.m.wait = func(ctx context.Context) error {
+		waits++
+		if waits == 1 {
+			return context.DeadlineExceeded // the agent's own limit
+		}
+		stop() // the agent is stopped while it looks on
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(3 * time.Second):
+			return context.DeadlineExceeded // the look did not end with the stop
+		}
+	}
+	started := time.Now()
+	r := g.runSecurity(context.Background(), map[string]interface{}{"mode": "security_only"})
+	assert.True(t, r.Detached, "[AC-051] a stop ends the look with the command handed back, and no result is made up")
+	assert.Empty(t, r.Status)
+	assert.Less(t, time.Since(started), 2*time.Second, "[AC-051] the stop must end the look at once")
+}
+
+// Covers AC-051 and S9-14: when the agent itself is stopped, the wait ends and there is
+// no second look at all.
+func TestSecurityOnly_PD_AC051_QA_AStoppedAgentMakesNoSecondLook(t *testing.T) {
+	g := newSecurityRig(t, nil)
+	g.terminal = nil
+	waits := 0
+	g.m.wait = func(ctx context.Context) error {
+		waits++
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	r := g.runSecurity(ctx, map[string]interface{}{"mode": "security_only"})
+	assert.True(t, r.Detached, "[AC-051] a stopped agent hands the command back")
+	assert.Equal(t, 1, waits, "[AC-051] and does not look on")
+}
+
+// Covers AC-038 and S9-14 (Check now is unchanged): when the wait of Check now ends at the
+// agent's limit, there is no look on. The result is the timeout of Check now, which says
+// that nothing was installed, and it never reads as a Security only result.
+func TestCheckNow_PD_AC038_QA_TheLimitOfCheckNowIsATimeoutWithoutASecondLook(t *testing.T) {
+	g := newCheckRig(t)
+	g.terminal = nil
+	waits := 0
+	g.m.wait = func(ctx context.Context) error {
+		waits++
+		return context.DeadlineExceeded
+	}
+	r := g.run(context.Background(), map[string]interface{}{})
+	assert.Equal(t, 1, waits, "[AC-038] Check now does not look on after its limit")
+	assert.False(t, r.Detached)
+	assert.Equal(t, models.ReasonTimeout, r.Reason)
+	assert.Contains(t, r.Message, "nothing was installed")
+}

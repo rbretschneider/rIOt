@@ -40,6 +40,7 @@ type qaWorld struct {
 	jump       time.Duration           // added to the clock once the install ran
 	refresh2   *maintenance.PlanOutput // the answer of a refresh after the install, when set
 	installErr error                   // the install command cannot be started when set
+	checkErr   error                   // the apt-get check after the install cannot be run when set
 }
 
 func (q *qaWorld) Now() time.Time {
@@ -200,6 +201,9 @@ func (q *qaWorld) Run(ctx context.Context, cmd maintenance.HostCommand) (mainten
 			w.installed = true
 			return reply(w.installOut)
 		case strings.HasSuffix(args, " check"):
+			if q.checkErr != nil && w.installed {
+				return maintenance.PlanOutput{}, q.checkErr
+			}
 			return reply(w.checkOut)
 		}
 	}
@@ -759,5 +763,40 @@ func TestRun_PD_AC029_QA_AnInstallThatCannotBeStartedIsFailedAndSaysSo(t *testin
 	}
 	if !strings.Contains(rec.Summary, "the install could not be run") || strings.Contains(rec.Summary, "did not finish in time") {
 		t.Errorf("[AC-029] %q", rec.Summary)
+	}
+}
+
+// Covers AC-049 (round 3): the text of a failed proof tells a check that did not finish
+// (timed out, was stopped, could not be run) from a check that ran and failed. Only the
+// first says that the packages were installed and lists them; the second never claims
+// that the check did not finish.
+func TestRun_PD_AC049_QA_AnUnfinishedCheckIsToldFromAFailedCheckThroughTheWorker(t *testing.T) {
+	cases := []struct {
+		name       string
+		out        maintenance.PlanOutput
+		err        error
+		unfinished bool
+	}{
+		{"timed out", maintenance.PlanOutput{TimedOut: true}, nil, true},
+		{"stopped", maintenance.PlanOutput{Interrupted: true}, nil, true},
+		{"could not be run", maintenance.PlanOutput{}, fmt.Errorf("fork failed"), true},
+		{"ran and failed", maintenance.PlanOutput{ExitCode: 100, Stderr: "E: Unmet dependencies"}, nil, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			q := newQAWorld(t, secPkgs(1))
+			q.checkOut, q.checkErr = c.out, c.err
+			rec, err, _ := q.run(t)
+			if err == nil || rec.Step != models.PatchStepVerifyFailed || rec.Result == maintenance.PlanResultInstalled {
+				t.Fatalf("[AC-049] result %q step %q err %v\n%s", rec.Result, rec.Step, err, rec.Summary)
+			}
+			said := strings.Contains(rec.Summary, "the check afterwards did not finish")
+			if said != c.unfinished {
+				t.Errorf("[AC-049] a check that %s: \"did not finish\" is %v, want %v: %q", c.name, said, c.unfinished, rec.Summary)
+			}
+			if c.unfinished && !strings.Contains(rec.Summary, "sec-001 1 -> 2") {
+				t.Errorf("[AC-049] the installed packages must be listed: %q", rec.Summary)
+			}
+		})
 	}
 }

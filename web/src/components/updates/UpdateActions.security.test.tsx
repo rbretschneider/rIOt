@@ -157,6 +157,19 @@ describe('[PATCH-DASH-001 AC-064] Repair package state is shown only when the pa
     expect(await screen.findByTestId('repair-result')).toHaveTextContent(REPAIR_NOT_UPDATED_NOTE)
   })
 
+  // Added by QA Engineer (round 3). Covers AC-029 / ADD 6.5: the result line of a repair keeps its line breaks too.
+  it('shows the result of a repair with its line breaks', async () => {
+    const done = command({ params: { mode: 'repair' }, status: 'succeeded', step: 'verify', result_msg: 'Package state repaired.\nNothing else was installed.', exit_code: 0 })
+    mock.sendCommand.mockResolvedValue(done)
+    mock.getCommand.mockResolvedValue(done)
+    const user = userEvent.setup()
+    renderWithProviders(<UpdateActions host={ready({ repair_suggested: true })} />)
+    await user.click(screen.getByRole('button', { name: 'Repair package state' }))
+    const dialog = await screen.findByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: 'Repair package state' }))
+    expect(await screen.findByTestId('repair-result')).toHaveClass('whitespace-pre-line')
+  })
+
   it('is not offered for an offline host', () => {
     renderWithProviders(<UpdateActions host={ready({ repair_suggested: true, status: 'offline' })} />)
     expect(screen.queryByRole('button', { name: 'Repair package state' })).toBeNull()
