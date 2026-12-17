@@ -82,8 +82,12 @@ func TestParseInbox_PD_AC043_RoutesByVersionAndStaysClosed(t *testing.T) {
 	if err != nil || in.Plan == nil || in.Request != nil {
 		t.Fatalf("[AC-038] a version 3 request goes to the plan parser: %+v %v", in, err)
 	}
+	in, err = ParseInbox([]byte(`{"version":4,"command_id":"` + reviewCheckID + `","mode":"security_only"}`))
+	if err != nil || in.Plan == nil || in.Request != nil {
+		t.Fatalf("[PATCH-DASH-001 slice 9] a version 4 security_only request goes to the plan parser: %+v %v", in, err)
+	}
 	for name, body := range map[string]string{
-		"version 4 (not built yet)": `{"version":4,"command_id":"` + reviewCheckID + `","mode":"security_only"}`,
+		"version 4 with the check mode": `{"version":4,"command_id":"` + reviewCheckID + `","mode":"check"}`,
 		"version 5 (not built yet)": `{"version":5,"command_id":"` + reviewCheckID + `","mode":"selected"}`,
 		"version 0":                 `{"version":0,"command_id":"` + reviewCheckID + `","mode":"check"}`,
 		"version 3 with old mode":   `{"version":3,"command_id":"` + reviewCheckID + `","mode":"full"}`,

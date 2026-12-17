@@ -98,7 +98,7 @@ func (a *Agent) runUpgradeCommand(ctx context.Context, name string, args ...stri
 func (a *Agent) executeAction(cr *cmdRun) commandExecResult {
 	payload, ctx := cr.payload, cr.ctx
 	if hostKeyFor(payload.Action) != nil {
-		if blocker := a.maintenanceBlocker(ctx); blocker != "" && !a.canRequestMaintenanceRecovery(ctx, payload.Action) {
+		if blocker := a.maintenanceBlocker(ctx); blocker != "" && (isNewModeUpdate(payload) || !a.canRequestMaintenanceRecovery(ctx, payload.Action)) {
 			return commandExecResult{Status: models.ResultStatusError, Step: models.StepPrecheck, Reason: models.ReasonConflict, Message: blocker + "; refusing conflicting host action"}
 		}
 	}
@@ -528,6 +528,12 @@ func (a *Agent) handleOSUpdateWithRun(ctx context.Context, payload models.Comman
 	// misspelt key must never fall back to a full patch.
 	if err := models.CheckOSUpdateParams(payload.Params, true); err != nil {
 		return precheckFailure(err.Error())
+	}
+	// Security only is run by executeSecurityOnly, never by this path: a request that
+	// reaches it with a new mode is refused, so no new mode can fall back to a full
+	// patch (S9, AD-008).
+	if mode, _ := payload.Params[models.ParamMode].(string); models.IsNewOSUpdateMode(mode) {
+		return precheckFailure(models.ErrOSUpdateParams.Error() + ": mode " + mode + " is not run by this path")
 	}
 	if runtime.GOOS != "linux" {
 		return commandExecResult{Status: "error", Message: "os_update is only supported on Linux"}

@@ -86,6 +86,8 @@ func actionFor(in ActionInput, action string, now time.Time) Action {
 		return refuse(CodeNotApt, messageNotApt)
 	case in.PatchActions == nil:
 		return refuse(CodeAgentTooOld, messageAgentTooOld)
+	case !supportsAction(*in.PatchActions, action) && agentLacksAction(*in.PatchActions, action):
+		return refuse(CodeAgentTooOld, messageAgentTooOld)
 	case !supportsAction(*in.PatchActions, action):
 		return refuse(CodeHelperTooOld, messageHelperTooOld)
 	case in.AllowPatching != nil && !*in.AllowPatching:
@@ -116,4 +118,15 @@ func supportsAction(list models.PatchActionList, action string) bool {
 		}
 	}
 	return false
+}
+
+// agentLacksAction tells an agent that does not have the code for Security only from
+// a helper that does not accept it (PATCH-DASH-001 slice 9). A new agent whose helper
+// answered with other actions adds the marker agent_security_only; a slice 6 agent
+// lists only check and has no marker. An empty list stays "old helper", as before.
+func agentLacksAction(list models.PatchActionList, action string) bool {
+	if action != models.PatchActionSecurityOnly || len(list) == 0 {
+		return false
+	}
+	return !supportsAction(list, models.PatchActionAgentSecurityOnly)
 }

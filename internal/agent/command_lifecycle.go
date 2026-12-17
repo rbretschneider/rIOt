@@ -195,7 +195,7 @@ func (a *Agent) submitCommand(payload models.CommandPayload, via string) {
 	slog.Info("command: received", "id", id, "action", payload.Action, "via", via)
 
 	// FR-019 / C-4: the marker is durable before the command starts.
-	marker := inflightMarker{Action: payload.Action, Target: markerTarget(payload), StartedAt: a.clock().Now(), RebootIfRequired: payload.Action == models.ActionOSUpdate && rebootAuthorized(payload)}
+	marker := inflightMarker{Action: payload.Action, Target: markerTarget(payload), StartedAt: a.clock().Now(), RebootIfRequired: payload.Action == models.ActionOSUpdate && rebootAuthorized(payload), Mode: markerMode(payload)}
 	if err := a.inflight.Put(id, marker); err != nil {
 		if isDockerMutation(payload.Action) || payload.Action == models.ActionOSUpdate || payload.Action == models.ActionOSCheckUpdates || payload.Action == models.ActionAgentUpdate {
 			slog.Error("command: in-flight marker unavailable, refusing to run", "id", id, "action", payload.Action, "error", err)
@@ -353,6 +353,9 @@ func (a *Agent) newCmdRun(payload models.CommandPayload) *cmdRun {
 		targets = len(ids)
 	}
 	hardMax := models.AgentHardMax(payload.Action, targets)
+	if isNewModeUpdate(payload) {
+		hardMax = newModeAgentHardMax
+	}
 	if models.ExtendedOSUpdate(payload.Action, payload.Params) {
 		// The server stamped this os_update for a host with an enabled extra
 		// updater; the worker re-checks every gate (EXTRA-UPD-001 AD-006).
@@ -637,7 +640,14 @@ func (a *Agent) recoverInterruptedCommands(ctx context.Context) {
 
 	for _, entry := range a.inflight.All() {
 		m := entry.Marker
-		if m.Action == models.ActionOSUpdate && a.recoverMaintenanceCommand(entry.ID, m) {
+		if m.Action == models.ActionOSUpdate && a.recoverPlanCommand(entry.ID, m) {
+			continue
+		}
+		// A command of a new mode is never recovered from the old store. Any other
+		// os_update looks in the old store and then once more in the plan records, in
+		// case a record appeared between the two looks (S9-04).
+		if m.Action == models.ActionOSUpdate && !models.IsNewOSUpdateMode(m.Mode) &&
+			(a.recoverMaintenanceCommand(entry.ID, m) || a.recoverPlanCommand(entry.ID, m)) {
 			continue
 		}
 		if m.Action == models.ActionOSCheckUpdates && a.recoverCheckCommand(entry.ID, m) {

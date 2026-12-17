@@ -17,6 +17,7 @@ import (
 	"github.com/DesyncTheThird/rIOt/internal/agent/collectors"
 	"github.com/DesyncTheThird/rIOt/internal/extraupd"
 	"github.com/DesyncTheThird/rIOt/internal/maintenance"
+	"github.com/DesyncTheThird/rIOt/internal/maintenance/planrun"
 )
 
 const (
@@ -62,7 +63,7 @@ func capabilitiesText() string {
 	for _, u := range extraupd.Registry() {
 		ids = append(ids, u.ID())
 	}
-	return "request-versions=1,2,3\nextra-updaters=" + strings.Join(ids, ",") + "\n"
+	return "request-versions=1,2,3,4\nextra-updaters=" + strings.Join(ids, ",") + "\n"
 }
 
 func run(args []string) error { return runWith(args, os.Stdout) }
@@ -223,15 +224,21 @@ func start(ctx context.Context, store startStore, worker *maintenance.Worker, se
 	return err
 }
 
-// runPlanProduction runs a Check now request with the production wiring: the new
-// records directory (an error here refuses the run), the fixed runner and the
-// list age handling of the existing worker.
+// runPlanProduction runs a plan request with the production wiring: the new
+// records directory (an error here refuses the run), and then the worker of the
+// mode. Check now (version 3) has the fixed runner and the list age handling of the
+// existing worker; Security only (version 4) has the worker of the planrun package,
+// which is the only user of the plan library. No other mode reaches either.
 func runPlanProduction(ctx context.Context, req maintenance.PlanRequest) error {
 	store, err := maintenance.OpenPlanStore()
 	if err != nil {
 		return fmt.Errorf("the plan records directory is not usable: %w", err)
 	}
 	defer store.Close()
+	if req.Mode == maintenance.PlanModeSecurityOnly {
+		_, err = planrun.NewProduction(store, readAptListAge, restoreAptListAge, touchAptLists).Run(ctx, req)
+		return err
+	}
 	w := maintenance.PlanWorker{Store: store, Runner: maintenance.PlanExecRunner{},
 		TouchLists: touchAptLists, ListTimes: readAptListAge, RestoreListTimes: restoreAptListAge}
 	_, err = w.Run(ctx, req)

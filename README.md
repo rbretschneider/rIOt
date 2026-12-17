@@ -3240,6 +3240,18 @@ PATCH-DASH-001 (slice 6: root helper, agent, server and dashboard). The device p
 - One case it cannot see: if another program on the host runs a partly failed refresh, old lists can still look new.
 - Each apt host needs `install.sh` re-run as root once, to create `/var/lib/riot-maintenance-plan` and to install the new helper. An older agent needs an agent update. Details are in [Check now](docs/ops/os-maintenance.md#check-now-patch-dash-001-slice-6).
 
+### Security only
+
+PATCH-DASH-001 (slice 9: root helper, agent, server and dashboard). The device page shows a **Security only** button next to Check now. After a confirmation it installs the pending updates that a security source offers, with proof, and nothing else. Kernel and GPU packages, a family with a held or pinned member and anything that would remove a package are left out and named in the result. The host is not rebooted.
+
+- The result is one of: installed, installed with some left out, nothing to do (it says "No security updates are available" only when none are proven), security updates left out, or a failure with the step that failed.
+- A button that cannot work says why: patching off, no apt, busy, run limit, or the old side by name (the agent must be updated, or `install.sh` re-run as root for the helper).
+- A **Repair package state** button appears only when the page suggests a repair. After it, the page says that pending updates were not installed.
+- It needs `commands.allow_patching: true`, an apt host, an agent and a helper that know version 4, and an online host. Bulk patch and automatic patching never send it.
+- After a stopped run, packages may be marked as manually installed; the result says so. Going back to v2.91.0 makes its Check now refuse until root deletes the Security only records: check that `systemctl is-active riot-maintenance` prints `inactive`, run Patch everything or Repair package state first if the last Security only run did not finish, then run `sudo find /var/lib/riot-maintenance-plan -maxdepth 1 -type f -name '*.json' -exec grep -q '^{"version":4,' {} \; -delete`. It keeps the Check now records and the run-limit history, and it removes the unfinished Security only marker (`running.json` of version 4), so run it only with the unit inactive. Patch everything keeps working. The steps are in [Going back a release](docs/ops/os-maintenance.md).
+- Each apt host needs `install.sh` re-run as root once. Details, bounds and failure behaviour are in [Security only](docs/ops/os-maintenance.md#security-only-patch-dash-001-slice-9).
+
+
 ### The tiles
 
 The Devices page replaces the old "OS Updates" card with five tiles and one link. Every number is computed by the one function the Updates page uses, over the same data, so a tile and the page it opens always state the same number.

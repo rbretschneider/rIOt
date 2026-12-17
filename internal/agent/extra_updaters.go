@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -142,12 +143,12 @@ type patchActionEntry struct {
 
 // patchActionTable lists the new patch actions in report order. agentSends says
 // whether this agent has code that writes the request: Check now (version 3)
-// does since slice 6; there is none yet for version 4 or 5, so it must not
-// announce those even when the helper accepts them.
+// does since slice 6, Security only (version 4) since slice 9; there is none yet for
+// version 5, so it must not announce it even when the helper accepts it.
 // The slice that adds each request flips its entry.
 var patchActionTable = []patchActionEntry{
 	{models.PatchActionCheck, 3, true},
-	{models.PatchActionSecurityOnly, 4, false},
+	{models.PatchActionSecurityOnly, 4, true},
 	{models.PatchActionSelected, 5, false},
 }
 
@@ -156,11 +157,8 @@ var patchActionTable = []patchActionEntry{
 // (capsOK false) supports none.
 func derivePatchActions(table []patchActionEntry, caps helperCaps, capsOK bool) []string {
 	actions := []string{}
-	if !capsOK {
-		return actions
-	}
 	for _, entry := range table {
-		if !entry.agentSends {
+		if !capsOK || !entry.agentSends {
 			continue
 		}
 		for _, v := range caps.versions {
@@ -168,6 +166,17 @@ func derivePatchActions(table []patchActionEntry, caps helperCaps, capsOK bool) 
 				actions = append(actions, entry.action)
 				break
 			}
+		}
+	}
+	// An agent that sends Security only, whose helper answered and accepts other new
+	// actions but not this one, says so with a marker. The server then names the
+	// helper (re-run install.sh) instead of the agent, which a slice 6 agent with a
+	// version 3 helper would also need: it reports the same [check] without the
+	// marker. An empty list stays "old helper" as before. It is a marker, never an
+	// action (S9).
+	for _, entry := range table {
+		if capsOK && len(actions) > 0 && entry.action == models.PatchActionSecurityOnly && entry.agentSends && !slices.Contains(actions, entry.action) {
+			actions = append(actions, models.PatchActionAgentSecurityOnly)
 		}
 	}
 	return actions

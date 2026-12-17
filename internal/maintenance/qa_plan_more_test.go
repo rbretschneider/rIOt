@@ -45,7 +45,7 @@ func TestPlanArgv_PD_AC060_QA_EveryListIsPinnedLiterally(t *testing.T) {
 		{"cat file", mk(catFileCommand("/var/lib/apt/lists/a_Packages")), "/usr/lib/apt/apt-helper", []string{"cat-file", "/var/lib/apt/lists/a_Packages"}},
 		{"proof", mk(proofCommand(toks)), "/usr/bin/apt-get", cat([]string{"-s"}, named, tail)},
 		{"download", mk(downloadCommand(toks)), "/usr/bin/apt-get", cat([]string{"--download-only", "--trivial-only", "--no-remove"}, named, tail)},
-		{"install", mk(installCommand(toks)), "/usr/bin/apt-get", cat([]string{"--trivial-only", "--no-remove"}, named, tail)},
+		{"install", mk(installCommand(toks)), "/usr/bin/apt-get", cat([]string{"--trivial-only", "--no-remove", "-o", "Dpkg::Use-Pty=0"}, named, tail)},
 		{"check", checkCommand(), "/usr/bin/apt-get", []string{"-o", "Debug::NoLocking=true", "-o", "APT::Get::Fix-Broken=false", "check"}},
 		{"mark auto", mk(markAutoCommand(toks)), "/usr/bin/apt-mark", []string{"-o", "Debug::NoLocking=true", "auto", "--", "foo", "bar:i386"}},
 		{"state query", stateQueryCommand(), "/usr/bin/dpkg-query", []string{"-W", "-f=${Package}\t${Architecture}\t${Version}\t${db:Status-Want}\t${db:Status-Status}\n"}},

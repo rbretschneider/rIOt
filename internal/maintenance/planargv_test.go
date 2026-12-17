@@ -12,7 +12,7 @@ func TestPlanArgv_PD_AC060_InstallListIsExactlyTheDesignedOne(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "/usr/bin/apt-get --trivial-only --no-remove --only-upgrade --no-install-recommends -o APT::Cmd::Pattern-Only=true -o Acquire::Retries=0 " +
+	want := "/usr/bin/apt-get --trivial-only --no-remove -o Dpkg::Use-Pty=0 --only-upgrade --no-install-recommends -o APT::Cmd::Pattern-Only=true -o Acquire::Retries=0 " +
 		"-o Dpkg::Options::=--force-confold -o Dpkg::Options::=--force-confdef -o APT::Get::Assume-Yes=false -o APT::Get::Force-Yes=false " +
 		"-o Debug::NoLocking=true -o APT::Get::Fix-Broken=false -o APT::Get::allow-downgrades=false -o APT::Get::allow-remove-essential=false " +
 		"-o APT::Get::allow-change-held-packages=false -o APT::Get::AllowUnauthenticated=false -o APT::Get::AutomaticRemove=false install -- sec-a ms:i386"
@@ -30,7 +30,7 @@ func TestPlanArgv_PD_AC060_ProofListDropsTheTwoGuards(t *testing.T) {
 	if p.Args[0] != "-s" || hasString(p.Args, "--trivial-only") || hasString(p.Args, "--no-remove") {
 		t.Errorf("[AC-060] proof argv %v must start with -s and carry neither --trivial-only nor --no-remove", p.Args)
 	}
-	rest := strings.Join(inst.Args[2:], " ")
+	rest := strings.Join(inst.Args[len(installFront):], " ")
 	if !strings.Contains(strings.Join(p.Args[1:], " "), rest) {
 		t.Errorf("[AC-060] the proof must otherwise equal the install list:\n%v\n%v", p.Args, inst.Args)
 	}

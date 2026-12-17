@@ -292,7 +292,9 @@ func (s *Service) prepareParams(ctx context.Context, req DispatchRequest) (map[s
 	if req.Action != models.ActionOSUpdate {
 		return params, false
 	}
-	if mode, _ := params["mode"].(string); mode == "repair" {
+	if mode, _ := params["mode"].(string); mode == "repair" || models.IsNewOSUpdateMode(mode) {
+		// A repair and the new patch actions run no extra updater: no budget is
+		// stamped and the deadline stays the plain one (PATCH-DASH-001 AD-008).
 		return params, false
 	}
 	if excluded, _ := params[models.ParamExcludeExtraUpdaters].(bool); excluded {

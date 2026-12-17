@@ -369,6 +369,87 @@ func TestRollback_PD_AC071_PreviousHelperNeverSeesARealCheckRecord(t *testing.T)
 	}
 }
 
+// TestRollback_PD_AC071_PreviousHelperNeverSeesASecurityOnlyRecord is the same mix
+// for slice 9: a new helper that ran Security only (an installed record with its
+// plan, and an unfinished run), then the previous helper runs a `full` request after
+// a rollback of the binary only. It must run to success, leave the new directory
+// byte for byte as it was, and not announce version 4 (so a new agent sends no
+// Security only to it).
+func TestRollback_PD_AC071_PreviousHelperNeverSeesASecurityOnlyRecord(t *testing.T) {
+	prev, uid, gid := rollbackFixture(t, false)
+	for _, dir := range []string{StateDir, rollbackPlanDir} {
+		for _, name := range mustReadDir(t, dir) {
+			if err := os.Remove(filepath.Join(dir, name)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	plan, err := OpenPlanStoreAt(rollbackPlanDir, gid, existingDirHas(StateDir))
+	if err != nil {
+		t.Fatalf("open the new directory with the new code: %v", err)
+	}
+	defer plan.Close()
+	plan.journal = nil
+	done := PlanRecord{Version: PlanVersionSecurityOnly, CommandID: generatedID(2011), Mode: PlanModeSecurityOnly, StartedAt: historyNow.Add(-2 * time.Hour), UpdatedAt: historyNow.Add(-2 * time.Hour), Phase: planPhaseAccepted, Outcome: "running"}
+	if err = plan.Begin(done); err != nil {
+		t.Fatal(err)
+	}
+	end := done.StartedAt.Add(time.Minute)
+	done.UpdatedAt, done.FinishedAt, done.Phase, done.Outcome, done.Result, done.Summary = end, &end, planPhaseFinished, "success", PlanResultInstalled, "Installed 1 security update."
+	done.Plan = []PlanItem{{Token: "sec-a", Arch: "all", Before: "1", After: "2"}}
+	if err = plan.Finish(done); err != nil {
+		t.Fatal(err)
+	}
+	open := PlanRecord{Version: PlanVersionSecurityOnly, CommandID: generatedID(2012), Mode: PlanModeSecurityOnly, StartedAt: historyNow.Add(-time.Hour), UpdatedAt: historyNow.Add(-time.Hour), Phase: "install", Outcome: "running"}
+	if err = plan.Begin(open); err != nil {
+		t.Fatal(err)
+	}
+	before := planDirSnapshot(t)
+	if len(before) != 2 {
+		t.Fatalf("[AC-071] the fixture must hold one finished record and running.json, got %v", before)
+	}
+
+	out, err := exec.Command(prev, "--capabilities").Output()
+	if err != nil || !strings.HasPrefix(string(out), "request-versions=1,2\n") {
+		t.Fatalf("[AC-071] the previous helper must announce versions 1,2 only: %q %v", out, err)
+	}
+
+	id := generatedID(2013)
+	request, _ := json.Marshal(Request{Version: 1, CommandID: id, Mode: "full"})
+	if err = os.WriteFile(InboxPath, request, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Chown(InboxPath, uid, gid); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(prev)
+	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/root"}
+	var log bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &log, &log
+	if err = cmd.Run(); err != nil {
+		t.Fatalf("[AC-071] the previous helper failed with real new records beside its directory: %v\n%s", err, log.String())
+	}
+	if data, rerr := os.ReadFile(filepath.Join(StateDir, id+".json")); rerr != nil {
+		t.Fatalf("[AC-071] no archive for the old run: %v", rerr)
+	} else if got, perr := parseRecord(data); perr != nil || got.Outcome != "success" {
+		t.Fatalf("[AC-071] old run record %+v %v", got, perr)
+	}
+	after := planDirSnapshot(t)
+	if len(after) != len(before) {
+		t.Fatalf("[AC-071] the previous helper changed the new directory: %v -> %v", before, after)
+	}
+	for name, data := range before {
+		if !bytes.Equal(after[name], data) {
+			t.Errorf("[AC-071] the previous helper changed %s in the new directory", name)
+		}
+	}
+	for _, e := range mustReadDir(t, StateDir) {
+		if strings.HasPrefix(e, "running") || e == generatedID(2011)+".json" || e == generatedID(2012)+".json" {
+			t.Errorf("[AC-071] an entry of the new kind appeared in the old directory: %s", e)
+		}
+	}
+}
+
 func planDirSnapshot(t *testing.T) map[string][]byte {
 	t.Helper()
 	out := map[string][]byte{}

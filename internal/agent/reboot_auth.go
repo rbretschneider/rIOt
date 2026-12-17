@@ -98,6 +98,11 @@ func rebootAuthorized(payload models.CommandPayload) bool {
 // behavior: the unchanged PATCH-GATE rule for unauthorized runs, or the
 // authorized decision of AD-005.
 func (a *Agent) executeOSUpdate(cr *cmdRun) commandExecResult {
+	if isNewModeUpdate(cr.payload) {
+		// Security only has no reboot decision, no extra updater and no hold
+		// cleanup: it is its own path (S9, AD-008).
+		return a.executeSecurityOnly(cr)
+	}
 	authorized, err := rebootAuthorization(cr.payload.Params)
 	if err != nil {
 		return precheckFailure(err.Error())

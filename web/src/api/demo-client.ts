@@ -33,6 +33,17 @@ function demoCheckNow(deviceId: string): Command {
   }
 }
 
+// Slice 9: the demo's Security only finishes at once with a notice, so the page can show its whole path.
+const DEMO_SECURITY_ID = '00000000-0000-4000-8000-0000000c5ec9'
+function demoSecurityOnly(deviceId: string): Command {
+  const at = new Date().toISOString()
+  return {
+    id: DEMO_SECURITY_ID, device_id: deviceId, action: 'os_update', params: { mode: 'security_only' }, status: 'succeeded',
+    result_msg: 'Installed 2 security updates. 1 other update was left out: kernel or GPU: linux-image-demo.', duration_ms: 95_000, exit_code: 0,
+    created_at: at, updated_at: at, finished_at: at, step: 'installed_left_out',
+  }
+}
+
 export const api: ApiClient = {
   getDevices: () => Promise.resolve(demo.getDevices()),
 
@@ -70,11 +81,16 @@ export const api: ApiClient = {
     return container ? Promise.resolve(container) : notFound()
   },
   getContainerLogs: (_deviceId: string, containerID: string) => Promise.resolve(demo.getContainerLogs(containerID)),
-  sendCommand: async (deviceId: string, action: string) => { await delay(); return action === 'os_check_updates' ? demoCheckNow(deviceId) : demo.getCommands()[0] },
+  sendCommand: async (deviceId: string, action: string, params: Record<string, unknown> = {}) => {
+    await delay()
+    if (action === 'os_check_updates') return demoCheckNow(deviceId)
+    if (action === 'os_update' && params.mode === 'security_only') return demoSecurityOnly(deviceId)
+    return demo.getCommands()[0]
+  },
   getDeviceCommands: (_id: string, _params?: { limit?: number; offset?: number; status?: string; action?: string }) => Promise.resolve(demo.getCommands()),
   getCommandOutput: () => Promise.resolve([]),
   // CMD-LIFECYCLE-001: demo commands are never in flight, so there is nothing to track or cancel.
-  getCommand: (deviceId: string, commandId: string): Promise<Command> => Promise.resolve(commandId === DEMO_CHECK_NOW_ID ? demoCheckNow(deviceId) : demo.getCommands().find(c => c.id === commandId) ?? demo.getCommands()[0]),
+  getCommand: (deviceId: string, commandId: string): Promise<Command> => Promise.resolve(commandId === DEMO_CHECK_NOW_ID ? demoCheckNow(deviceId) : commandId === DEMO_SECURITY_ID ? demoSecurityOnly(deviceId) : demo.getCommands().find(c => c.id === commandId) ?? demo.getCommands()[0]),
   getCommandEvents: (_deviceId: string, _commandId: string) =>
     Promise.resolve({ server_events: [], server_events_omitted: 0, agent_events: [], agent_events_omitted: 0 }),
   getActiveCommands: (_deviceId: string, _targetKey?: string): Promise<Command[]> => Promise.resolve([]),

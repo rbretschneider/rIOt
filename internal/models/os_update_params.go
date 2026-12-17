@@ -21,17 +21,24 @@ const (
 	OSUpdateModeRepair   = "repair"
 )
 
-// OSUpdateModes is the closed list of values of the mode parameter.
-var OSUpdateModes = []string{OSUpdateModeFull, OSUpdateModeSecurity, OSUpdateModeRepair}
+// OSUpdateModes is the closed list of values of the mode parameter. It grows
+// with the slices: slice 9 added security_only; selected (slice 10) is not in it,
+// so a packages key stays refused.
+var OSUpdateModes = []string{OSUpdateModeFull, OSUpdateModeSecurity, OSUpdateModeRepair, OSUpdateModeSecurityOnly}
 
-// OSUpdateModeSecurityOnly and OSUpdateModeSelected are the modes of later
-// slices. They are named here because the badge and cooldown queries single
-// them out. Selected is the only mode that may carry packages. No slice has
-// added it to OSUpdateModes yet, so a packages key is refused today.
+// OSUpdateModeSecurityOnly and OSUpdateModeSelected are the modes of the new
+// patch actions. The badge and cooldown queries single them out. Selected is the
+// only mode that may carry packages.
 const (
 	OSUpdateModeSecurityOnly = "security_only"
 	OSUpdateModeSelected     = "selected"
 )
+
+// IsNewOSUpdateMode reports whether mode is one of the new patch actions. They
+// never take part in extra updaters or reboot decisions (AD-008).
+func IsNewOSUpdateMode(mode string) bool {
+	return mode == OSUpdateModeSecurityOnly || mode == OSUpdateModeSelected
+}
 
 // ErrOSUpdateParams is returned for an os_update whose parameters are outside
 // the closed set. The wrapped text names the rule, never the offending value.
@@ -84,6 +91,16 @@ func CheckOSUpdateParams(params map[string]interface{}, serverOwned bool) error 
 	}
 	if _, present := params[ParamPackages]; present && mode != OSUpdateModeSelected {
 		return fmt.Errorf("%w: packages needs mode %s", ErrOSUpdateParams, OSUpdateModeSelected)
+	}
+	// The new modes come with no reboot, extra-updater or server-owned key at all,
+	// whatever its value: the agent never attaches a reboot decision to them and
+	// the server never stamps a budget (AD-008).
+	if IsNewOSUpdateMode(mode) {
+		for _, key := range []string{ParamRebootIfRequired, ParamExcludeExtraUpdaters, ParamIncludeRebootClass, ParamExtraUpdaterBudget} {
+			if _, present := params[key]; present {
+				return fmt.Errorf("%w: mode %s takes no reboot or extra-updater parameter", ErrOSUpdateParams, mode)
+			}
+		}
 	}
 	return nil
 }

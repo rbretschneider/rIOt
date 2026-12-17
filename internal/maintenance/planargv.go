@@ -158,11 +158,19 @@ func downloadCommand(tokens []string) (planCommand, error) {
 	return namedCommand(append([]string{"--download-only", "--trivial-only", "--no-remove"}, installOptions()...), tokens)
 }
 
-// installCommand is the one command that changes packages (AD-004). --trivial-only
-// is a second line of defence only: it compares two counts, and the locks and P
-// carry the argument (T5).
+// installFront are the options that only the install command has. --trivial-only is
+// a second line of defence only: it compares two counts, and the locks and P carry
+// the argument (T5). Dpkg::Use-Pty=0 keeps dpkg in apt's own process group: with
+// apt's default pty, dpkg and its maintainer scripts run in a group of their own,
+// which the runner neither signals nor waits for, so a stopped or timed-out install
+// left dpkg running behind the record (S9-01). The command line wins over any host
+// setting. Only the new modes use this command; the argv of `full`, `security` and
+// `repair` is unchanged.
+var installFront = []string{"--trivial-only", "--no-remove", "-o", "Dpkg::Use-Pty=0"}
+
+// installCommand is the one command that changes packages (AD-004).
 func installCommand(tokens []string) (planCommand, error) {
-	return namedCommand(append([]string{"--trivial-only", "--no-remove"}, installOptions()...), tokens)
+	return namedCommand(append(append([]string{}, installFront...), installOptions()...), tokens)
 }
 
 // checkCommand is the look at the real result through apt. Fix-Broken is forced
