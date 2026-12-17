@@ -232,6 +232,7 @@ func (w *aptWorld) cleanup() {
 	_ = os.Remove("/var/lib/apt/extended_states")
 	_ = os.Remove(worldDpkgConf)
 	_ = os.Remove(slowSkipFile)
+	_ = os.Remove(slowStartedFile)
 	entries, _ := os.ReadDir(w.debs)
 	for _, e := range entries {
 		name := e.Name()
@@ -279,7 +280,11 @@ const (
 	slowSeconds  = 25
 )
 
-const slowPostinst = "#!/bin/sh\nif [ -e " + slowSkipFile + " ]; then exit 0; fi\nsleep 25\nexit 0\n"
+// slowStartedFile is written by the postinst when it starts, so that a test stops the
+// install when dpkg is inside the script and not after a guess of a delay.
+const slowStartedFile = "/var/tmp/riot-s9-slow-started"
+
+const slowPostinst = "#!/bin/sh\nif [ -e " + slowSkipFile + " ]; then exit 0; fi\necho started > " + slowStartedFile + "\nsleep 25\nexit 0\n"
 
 // addSlow installs slow-a 1 and makes slow-a 2, whose postinst sleeps, the only
 // package the security repository offers. Security only then has exactly one target
