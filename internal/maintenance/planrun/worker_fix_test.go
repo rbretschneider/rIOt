@@ -106,7 +106,7 @@ func (h *orderHost) Run(ctx context.Context, cmd maintenance.HostCommand) (maint
 	return h.qaWorld.Run(ctx, cmd)
 }
 
-func TestRun_PD_AC060_S909_TheRecordIsFinalOnlyAfterTheSectionAndTheRefreshAreDone(t *testing.T) {
+func TestRun_PD_AC049_S909_TheRecordIsFinalOnlyAfterTheSectionAndTheRefreshAreDone(t *testing.T) {
 	for name, fail := range map[string]bool{"installed": false, "failed install": true} {
 		t.Run(name, func(t *testing.T) {
 			q := newQAWorld(t, secPkgs(1))

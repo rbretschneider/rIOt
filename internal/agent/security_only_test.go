@@ -127,7 +127,7 @@ func TestSecurityOnly_PD_AC029_NoAnswerFromTheHelperIsAPrecheckNotTooOld(t *test
 	assert.Empty(t, g.written)
 }
 
-func TestMapSecurityRecord_PD_AC061_EveryResultHasItsStep(t *testing.T) {
+func TestMapSecurityRecord_PD_AC029_EveryResultHasItsStep(t *testing.T) {
 	cases := []struct {
 		name   string
 		mutate func(*maintenance.PlanRecord)
@@ -170,7 +170,7 @@ func TestMapSecurityRecord_PD_AC061_EveryResultHasItsStep(t *testing.T) {
 	assert.Equal(t, "refreshed", mapPlanRecord(*refreshedRecord()).Step)
 }
 
-func TestSecurityOnly_PD_AC060_AServiceThatEndsWithoutAResultSaysPackagesMayHaveChanged(t *testing.T) {
+func TestSecurityOnly_PD_AC029_AServiceThatEndsWithoutAResultSaysPackagesMayHaveChanged(t *testing.T) {
 	g := newSecurityRig(t, nil)
 	g.terminal = nil
 	r := g.runSecurity(context.Background(), map[string]interface{}{"mode": "security_only"})
@@ -180,7 +180,7 @@ func TestSecurityOnly_PD_AC060_AServiceThatEndsWithoutAResultSaysPackagesMayHave
 	assert.Contains(t, r.Message, "packages may have changed", "[AC-060] it must not claim that nothing was installed")
 }
 
-func TestSecurityOnly_PD_AC063_TheObserverDetachesWhenTheAgentStops(t *testing.T) {
+func TestSecurityOnly_PD_AC051_TheObserverDetachesWhenTheAgentStops(t *testing.T) {
 	g := newSecurityRig(t, nil)
 	g.terminal = nil
 	ctx, cancel := context.WithCancel(context.Background())
@@ -190,7 +190,7 @@ func TestSecurityOnly_PD_AC063_TheObserverDetachesWhenTheAgentStops(t *testing.T
 	assert.True(t, r.Detached, "[AC-063] a stopped agent sends no result; the record is found at the next start")
 }
 
-func TestMaintenanceBlocker_PD_AC064_AnUnfinishedSecurityOnlyRunBlocksAndACheckDoesNot(t *testing.T) {
+func TestMaintenanceBlocker_PD_AC076_AnUnfinishedSecurityOnlyRunBlocksAndACheckDoesNot(t *testing.T) {
 	g := newSecurityRig(t, nil)
 	g.m.current = func() (maintenance.Record, error) { return maintenance.Record{}, os.ErrNotExist }
 	start := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
@@ -213,7 +213,7 @@ func TestMaintenanceBlocker_PD_AC064_AnUnfinishedSecurityOnlyRunBlocksAndACheckD
 	assert.Empty(t, g.a.maintenanceBlocker(context.Background()), "[AC-064] an unfinished check blocks nothing")
 }
 
-func TestExecuteAction_PD_AC064_ASecurityOnlyCommandNeverTakesTheRecoveryDoor(t *testing.T) {
+func TestExecuteAction_PD_AC076_ASecurityOnlyCommandNeverTakesTheRecoveryDoor(t *testing.T) {
 	g := newSecurityRig(t, nil)
 	assert.True(t, isNewModeUpdate(securityPayload(map[string]interface{}{"mode": "security_only"})))
 	assert.False(t, isNewModeUpdate(securityPayload(map[string]interface{}{"mode": "full"})))
@@ -222,7 +222,7 @@ func TestExecuteAction_PD_AC064_ASecurityOnlyCommandNeverTakesTheRecoveryDoor(t 
 	_ = g
 }
 
-func TestRecoverPlanCommand_PD_AC063_AnOsUpdateMarkerIsOursOnlyWhenThePlanDirectoryKnowsIt(t *testing.T) {
+func TestRecoverPlanCommand_PD_AC051_AnOsUpdateMarkerIsOursOnlyWhenThePlanDirectoryKnowsIt(t *testing.T) {
 	g := newSecurityRig(t, nil)
 	h := newLifecycleHarness(t)
 	h.a.maintenanceClient = g.m

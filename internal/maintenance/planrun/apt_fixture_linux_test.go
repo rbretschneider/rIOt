@@ -108,7 +108,7 @@ func TestApt_PD_AC033_LeftOutUpdatesAreNamedInsteadOfNoneAvailable(t *testing.T)
 	}
 }
 
-func TestApt_PD_AC052_AFailedRefreshRefusesAndChangesNothing(t *testing.T) {
+func TestApt_PD_AC040_AFailedRefreshRefusesAndChangesNothing(t *testing.T) {
 	w := newAptWorld(t)
 	if err := os.Remove(filepath.Join(worldSecRepo, "Release")); err != nil {
 		t.Fatal(err)
@@ -176,7 +176,7 @@ func newCountingWorker(t *testing.T, store Store, h *countingHost) *Worker {
 
 // A stop at every command of a real run leaves dpkg and apt consistent, the locks
 // free and a record that never says "installed" (AC-077).
-func TestApt_PD_AC077_AStopAtEveryCommandLeavesAHealthyHostAndAHonestRecord(t *testing.T) {
+func TestApt_PD_AC076_AStopAtEveryCommandLeavesAHealthyHostAndAHonestRecord(t *testing.T) {
 	probe := newAptWorld(t)
 	counter := &countingHost{}
 	rec, err := newCountingWorker(t, &memStore{t: t}, counter).Run(context.Background(), request())

@@ -361,7 +361,7 @@ func TestRun_PD_AC033_NothingNamesWhatIsLeftOutInsteadOfSayingNone(t *testing.T)
 	}
 }
 
-func TestRun_PD_AC052_AFailedRefreshRefusesPutsTheListTimesBackAndTakesNoLock(t *testing.T) {
+func TestRun_PD_AC040_AFailedRefreshRefusesPutsTheListTimesBackAndTakesNoLock(t *testing.T) {
 	cases := map[string]maintenance.PlanOutput{
 		"exit 100":                  {ExitCode: 100, Stderr: "E: failed"},
 		"exit 0 with Err on stdout": {Stdout: "Err:1 file:/srv/main ./ InRelease\n  failed\nReading package lists...\n"},
@@ -390,7 +390,7 @@ func TestRun_PD_AC052_AFailedRefreshRefusesPutsTheListTimesBackAndTakesNoLock(t 
 	}
 }
 
-func TestRun_PD_AC060_AnInstallThatFailsIsFailedWithItsStepAndNeverInstalled(t *testing.T) {
+func TestRun_PD_AC029_AnInstallThatFailsIsFailedWithItsStepAndNeverInstalled(t *testing.T) {
 	w := newWorld(t)
 	w.installOK = false
 	w.installOut = maintenance.PlanOutput{ExitCode: 100, Stderr: "E: Sub-process /usr/bin/dpkg returned an error code (1)"}
@@ -410,7 +410,7 @@ func TestRun_PD_AC060_AnInstallThatFailsIsFailedWithItsStepAndNeverInstalled(t *
 	}
 }
 
-func TestRun_PD_AC061_AResultThatDiffersFromThePlanIsVerifyFailedWithTheDifference(t *testing.T) {
+func TestRun_PD_AC049_AResultThatDiffersFromThePlanIsVerifyFailedWithTheDifference(t *testing.T) {
 	w := newWorld(t)
 	w.afterInstall = rowsBefore // the command exited 0 but nothing changed
 	worker, _, _ := newWorker(t, w)
@@ -426,7 +426,7 @@ func TestRun_PD_AC061_AResultThatDiffersFromThePlanIsVerifyFailedWithTheDifferen
 	}
 }
 
-func TestRun_PD_AC062_AFailedAptCheckOrAJournalIsNotInstalled(t *testing.T) {
+func TestRun_PD_AC049_AFailedAptCheckOrAJournalIsNotInstalled(t *testing.T) {
 	for name, set := range map[string]func(*world){
 		"apt-get check fails":    func(w *world) { w.checkOut = maintenance.PlanOutput{ExitCode: 100} },
 		"the dpkg journal fills": func(w *world) { w.journal = false },
@@ -460,7 +460,7 @@ type journalAfterInstall struct{ *world }
 
 func (j *journalAfterInstall) DpkgJournalNonEmpty() (bool, error) { return j.world.installed, nil }
 
-func TestRun_PD_AC063_AnInstallThatRunsOutOfTimeIsFailedAndNotVerified(t *testing.T) {
+func TestRun_PD_AC029_AnInstallThatRunsOutOfTimeIsFailedAndNotVerified(t *testing.T) {
 	w := newWorld(t)
 	w.installOut = maintenance.PlanOutput{TimedOut: true, Interrupted: true}
 	worker, _, _ := newWorker(t, w)
@@ -488,7 +488,7 @@ func (w *world) ranAfter(first, second string) bool {
 	return false
 }
 
-func TestRun_PD_AC064_ADownloadThatFailsInstallsNothingAndSaysSo(t *testing.T) {
+func TestRun_PD_AC070_ADownloadThatFailsInstallsNothingAndSaysSo(t *testing.T) {
 	w := newWorld(t)
 	w.downloadOut = maintenance.PlanOutput{ExitCode: 100, Stderr: "E: Failed to fetch"}
 	worker, _, _ := newWorker(t, w)
@@ -507,7 +507,7 @@ func TestRun_PD_AC064_ADownloadThatFailsInstallsNothingAndSaysSo(t *testing.T) {
 	}
 }
 
-func TestRun_PD_AC057_HostileAptTextIsSanitizedAndBoundedInTheRecord(t *testing.T) {
+func TestRun_PD_AC054_HostileAptTextIsSanitizedAndBoundedInTheRecord(t *testing.T) {
 	w := newWorld(t)
 	hostile := "ok\x1b[31m red ‮evil​\x00 end\r" + strings.Repeat("A", 200000)
 	w.installOut = maintenance.PlanOutput{Stdout: hostile}
@@ -529,7 +529,7 @@ func TestRun_PD_AC057_HostileAptTextIsSanitizedAndBoundedInTheRecord(t *testing.
 	}
 }
 
-func TestRun_PD_AC070_NothingSavesNoPlanAndAQuietRecordStaysUnderItsOutputLimit(t *testing.T) {
+func TestRun_PD_AC033_NothingSavesNoPlanAndAQuietRecordStaysUnderItsOutputLimit(t *testing.T) {
 	w := newWorld(t)
 	w.secOffers = false
 	w.refresh = maintenance.PlanOutput{Stdout: strings.Repeat("Hit:1 file:/srv/main ./ InRelease\n", 5000)}
@@ -543,7 +543,7 @@ func TestRun_PD_AC070_NothingSavesNoPlanAndAQuietRecordStaysUnderItsOutputLimit(
 	}
 }
 
-func TestRun_PD_AC075_APlanThatCannotBeSavedStopsBeforeTheDownload(t *testing.T) {
+func TestRun_PD_AC070_APlanThatCannotBeSavedStopsBeforeTheDownload(t *testing.T) {
 	w := newWorld(t)
 	worker, store, _ := newWorker(t, w)
 	store.failSave = func(r maintenance.PlanRecord) error {
@@ -561,7 +561,7 @@ func TestRun_PD_AC075_APlanThatCannotBeSavedStopsBeforeTheDownload(t *testing.T)
 	}
 }
 
-func TestRun_PD_AC076_APackageCountOverTheLimitIsRefusedBeforeAnyDownload(t *testing.T) {
+func TestRun_PD_AC070_APackageCountOverTheLimitIsRefusedBeforeAnyDownload(t *testing.T) {
 	w := newWorld(t)
 	worker, _, _ := newWorker(t, w)
 	worker.PackageLimit = 1
@@ -576,7 +576,7 @@ func TestRun_PD_AC076_APackageCountOverTheLimitIsRefusedBeforeAnyDownload(t *tes
 // Kill at every step: a cancel while any command runs leaves the locks released,
 // the list times put back if the refresh was cut, the record terminal and never
 // "installed", and no package command after a cancel.
-func TestRun_PD_AC077_AStopAtEveryCommandLeavesAHonestRecordAndFreeLocks(t *testing.T) {
+func TestRun_PD_AC076_AStopAtEveryCommandLeavesAHonestRecordAndFreeLocks(t *testing.T) {
 	probe := newWorld(t)
 	worker, _, _ := newWorker(t, probe)
 	if _, err := worker.Run(context.Background(), request()); err != nil {
@@ -621,7 +621,7 @@ func TestRun_PD_AC077_AStopAtEveryCommandLeavesAHonestRecordAndFreeLocks(t *test
 	}
 }
 
-func TestRun_PD_AC078_APostRunRefreshRunsOnlyWhenTheAptConfigurationChanged(t *testing.T) {
+func TestRun_PD_AC040_APostRunRefreshRunsOnlyWhenTheAptConfigurationChanged(t *testing.T) {
 	same := newWorld(t)
 	worker, _, _ := newWorker(t, same)
 	if _, err := worker.Run(context.Background(), request()); err != nil {
@@ -651,7 +651,7 @@ func TestRun_PD_AC078_APostRunRefreshRunsOnlyWhenTheAptConfigurationChanged(t *t
 	}
 }
 
-func TestRun_PD_AC079_OnlyAVerifiedInstallOfTheOpenSectionWritesInstalled(t *testing.T) {
+func TestRun_PD_AC049_OnlyAVerifiedInstallOfTheOpenSectionWritesInstalled(t *testing.T) {
 	// The literal is assigned in one function, markInstalled, which asks the open
 	// section to confirm the *VerifiedInstall.
 	fset := token.NewFileSet()
@@ -693,7 +693,7 @@ func TestRun_PD_AC079_OnlyAVerifiedInstallOfTheOpenSectionWritesInstalled(t *tes
 	}
 }
 
-func TestRun_PD_AC080_TheWorkerUsesTheRealHostTheRealClassifierAndNoWrapper(t *testing.T) {
+func TestRun_PD_AC049_TheWorkerUsesTheRealHostTheRealClassifierAndNoWrapper(t *testing.T) {
 	worker := NewProduction(&memStore{t: t}, nil, nil, nil)
 	if _, ok := worker.Host.(*maintenance.LinuxHost); !ok {
 		t.Errorf("the production host is %T, want *maintenance.LinuxHost", worker.Host)
@@ -720,7 +720,7 @@ func TestRun_PD_AC080_TheWorkerUsesTheRealHostTheRealClassifierAndNoWrapper(t *t
 	}
 }
 
-func TestRun_PD_AC051_ARequestOfAnotherModeIsRefusedWithoutARecord(t *testing.T) {
+func TestRun_PD_AC068_ARequestOfAnotherModeIsRefusedWithoutARecord(t *testing.T) {
 	w := newWorld(t)
 	worker, store, _ := newWorker(t, w)
 	req := request()

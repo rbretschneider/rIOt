@@ -175,7 +175,7 @@ jobs:
             if [ "$passed" -lt 20 ]; then echo "::error::$image: only $passed fixtures passed"; rc=1; fi
 
             # The Security only worker: no skip is expected on either release, and the
-            # six fixtures (31, 33 twice, 52, 75 and the stop-at-every-command run)
+            # fixtures (31, 33 twice, 40, 75 and the stop-at-every-command run)
             # must all have passed. A skipped fixture here would hide a broken guard.
             plog="$RUNNER_TEMP/aptfixture/planrun-$(echo "$image" | tr ':/' '__').log"
             docker run --rm --network none -e RIOT_APT_FIXTURE=1 \
