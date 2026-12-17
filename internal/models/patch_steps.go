@@ -23,7 +23,8 @@ const (
 	PatchStepRefreshFailed = "refresh_failed"
 	// PatchStepDownloadFailed: the download did not finish. Nothing was installed.
 	PatchStepDownloadFailed = "download_failed"
-	// PatchStepInstallFailed: apt refused or failed the install. Nothing changed.
+	// PatchStepInstallFailed: the install failed, was cut short or could not be run.
+	// Packages may be partly installed; the text says so and names Repair package state.
 	PatchStepInstallFailed = "install_failed"
 	// PatchStepVerifyFailed: the result differs from the plan, or the check
 	// afterwards did not pass or did not finish.

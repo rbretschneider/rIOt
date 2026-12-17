@@ -3248,6 +3248,7 @@ PATCH-DASH-001 (slice 9: root helper, agent, server and dashboard). The device p
 - A button that cannot work says why: patching off, no apt, busy, run limit, or the old side by name (the agent must be updated, or `install.sh` re-run as root for the helper).
 - A **Repair package state** button appears only when the page suggests a repair. After it, the page says that pending updates were not installed.
 - It needs `commands.allow_patching: true`, an apt host, an agent and a helper that know version 4, and an online host. Bulk patch and automatic patching never send it.
+- After a stopped run, packages may be marked as manually installed; the result says so. Going back to v2.91.0 makes its Check now refuse until root runs `sudo find /var/lib/riot-maintenance-plan -name '*.json' -delete` (no run active); Patch everything keeps working.
 - Each apt host needs `install.sh` re-run as root once. Details, bounds and failure behaviour are in [Security only](docs/ops/os-maintenance.md#security-only-patch-dash-001-slice-9).
 
 
