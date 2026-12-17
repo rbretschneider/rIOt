@@ -426,3 +426,55 @@ All `riot_s9qa_*` containers are removed. Nothing was pushed, tagged or deployed
 1. `docs/ops/os-maintenance.md` (the "Going back a release" step 3), `README.md`, `CHANGELOG.md` and `rollback_v291_linux_test.go` `documentedStep`: delete `! -name running.json` (step 1 already requires an inactive unit), drop the sentence that the step never touches `running.json`, and drop or reword step 2. Put the code span on one line.
 2. `rollback_v291_linux_test.go`: keep a version 4 `running.json` in the fixture (add the Check now record before the unfinished run, not after it) and assert that Check now works after the step; then move `TestRollback_PD_AC071_QADefect_...` out of the `qadefects` tag.
 3. Optional: the C35 timing bound (N-2), the AC numbers of three QA tests.
+
+
+---
+
+# Round 4 (fix round 3, HEAD 7e069f4)
+
+**Date:** 2026-12-17
+**Verdict:** PASS WITH NOTES. DEF-10 and N-2 are closed, nothing red remains, no new defect. The notes are minor and listed in R4.5.
+
+## R4.1 Runs
+
+| Run | Result |
+|-----|--------|
+| Windows `go test -count=1 ./...` at 7e069f4 | EXIT=0, no FAIL |
+| `go vet ./...` windows/amd64, linux/amd64, linux/arm64, darwin/arm64; `-tags aptfixture` linux | clean |
+| Linux `-race -count=1 -timeout 40m`, golang:1.26, root, `./internal/maintenance/...` and `./cmd/riot-maintenance/...`: maintenance 310.0s, planrun 2.3s, cmd/riot-maintenance 10.5s | EXIT=0, all ok. Includes `TestRollback_PD_AC071_TheDocumentedStepIsTheOneTheTestRuns` |
+| Previous helper built from tag v2.90.0, CI pattern, bookworm-slim | 4 of 4 PASS |
+| Previous helper built from tag v2.91.0, CI pattern `^(TestRollback_PD_AC071_V291\|TestRollback_PD_AC071_QA_)`, bookworm-slim | 4 of 4 PASS, no SKIP or FAIL line |
+| planrun real apt, all `TestApt_`, quiet host, bookworm-slim and trixie-slim | 12 of 12 PASS on each |
+| C35 fixture, 10 in a row, quiet host | bookworm 10 of 10, trixie 10 of 10 |
+| C35 fixture, 10 in a row, busy host (both distros at once, a `-race` run of the maintenance packages and the Windows `go test ./...` at the same time) | bookworm 10 of 10, trixie 10 of 10 |
+| Web, agent package, slice 8 library fixtures, PostgreSQL tests, installer fixtures | not run (nothing in them changed in fix round 3; the slice 8 fixtures were skipped by instruction) |
+
+## R4.2 DEF-10 closed
+
+- The documented command is now `find /var/lib/riot-maintenance-plan -maxdepth 1 -type f -name '*.json' -exec grep -q '^{"version":4,' {} \; -delete`, run with `sudo`.
+- Identical in all four places: the ops doc (one fenced `bash` block inside step 3), README (one inline code span), CHANGELOG (one inline code span) and the `documentedStep` constant of `rollback_v291_linux_test.go`. I checked each file for the exact text: it occurs once per file; in README and CHANGELOG it is preceded and followed directly by a backtick on the same line, in the ops doc it is on one line inside a fence. No `! -name running.json` is left anywhere in the three documents.
+- `TestRollback_PD_AC071_TheDocumentedStepIsTheOneTheTestRuns` passes (Linux race run). Mutating README (exclusion put back) makes it fail (round 3 check, still valid since the test compares the same substring).
+- My formerly red test is now the normal `TestRollback_PD_AC071_QA_AnUnfinishedRunIsSettledByTheDocumentedSteps` (`rollback_qa_unfinished_linux_test.go`). The assertions are unchanged: Patch everything with the real v2.91.0 helper, the documented step, then Check now must give a refreshed record. It passes with the real v2.91.0 binary.
+- Mutation-proved with the real v2.91.0 helper in the container (the test binary rebuilt with a changed `documentedStep`):
+  - Exclusion `! -name running.json` put back: three tests fail (`..QA_TheDocumentedStepRemovesAVersion4RunningJson...`, `..QA_AnUnfinishedRunIsSettledByTheDocumentedSteps`, and the developer's `..V291After...`, which now really holds a version 4 `running.json`). So the developer's fixture is repaired: the Check now record is added before the unfinished run.
+  - The grep widened to every version (`"version":`): the Check now record and a version 3 `running.json` are deleted, and `..QA_TheDocumentedStepRemovesAVersion4...`, `..QA_TheDocumentedStepKeepsAVersion3RunningJson` and `..V291After...` fail.
+- What the step keeps and removes, as the tests assert: it removes finished Security only records and the version 4 `running.json`; it keeps Check now records, a version 3 `running.json` (new test `..QA_TheDocumentedStepKeepsAVersion3RunningJson`), `.record-*` temp files and the version 4 file of the old directory.
+- The reworded text is correct: step 1 (`systemctl is-active` prints `inactive`) is what makes deleting a `running.json` safe, and both the doc and README say so ("run it only with the unit inactive"). Step 2 now says Patch everything or Repair settles the package state, and that step 3 clears the unfinished Security only marker. That matches what I found in round 3: Patch everything does not settle a plan `running.json`, and step 3 does.
+
+## R4.3 N-2 closed
+
+`stopInstallHost` records `cancelledAt` when it cancels and the bound is `took > (slowSeconds-10)s` (15 s) counted from the cancel to the return of `worker.Run`. It no longer includes the refresh, plan and download. The fixture passed 10 of 10 on both distros on a quiet host and 10 of 10 on both on a busy host. The C35 mutant without `-o Dpkg::Use-Pty=0` still fails on bookworm (`processes are still alive after the run returned: [dpkg 329 sleep 331]`, 12.5 s), so the new bound did not weaken the test.
+
+## R4.4 CI step for v2.91.0
+
+`run_previous v2.91.0 '^(TestRollback_PD_AC071_V291|TestRollback_PD_AC071_QA_)' 4`. The tests that exist and match are exactly four: `TestRollback_PD_AC071_V291AfterASecurityOnlyRecord...`, `TestRollback_PD_AC071_QA_TheDocumentedStepRemovesAVersion4RunningJson...`, `TestRollback_PD_AC071_QA_TheDocumentedStepKeepsAVersion3RunningJson` and `TestRollback_PD_AC071_QA_AnUnfinishedRunIsSettledByTheDocumentedSteps`. Run with the CI invocation against the real v2.91.0 binary: 4 passes, no SKIP, no FAIL. A renamed or removed test lowers the count and turns the step red (the step counts top-level `--- PASS` lines against the expected number). The doc test `TheDocumentedStepIsTheOneTheTestRuns` does not match the pattern on purpose, because it needs the repository files and would skip in the test container.
+
+## R4.5 Notes (minor, not blocking)
+
+- The worktree holds two untracked files `README.md.bak` and `CHANGELOG.md.bak`, left by the edit of the docs. They must not be committed.
+- The ops doc says the step is for Check now after the rollback only; the next Security only run on the new helper archives any unfinished record by itself, so nothing needs to be done when rolling forward again.
+- The earlier minors stand: the family label wording differs from the ADD example; AC057, AC060 and AC079 test names do not follow the FRD numbering; the list-read deadline (S15) has no worker-level test because the scripted world has a single list file; A24 and A26 mutations still survive.
+
+## R4.6 Verdict rationale
+
+All tests green on Windows and Linux (including `-race`), both previous helpers pass with real binaries, both Debian releases pass all twelve real-apt fixtures, the C35 fixture is stable on a quiet and a busy host, and DEF-10 is fixed in code, documents and tests with a mutation that fails the tests when it is put back. No FRD or ADD deviation is open.
