@@ -126,8 +126,8 @@ func TestCheckNow_PD_AC026_RefusalsInTheDesignedOrder(t *testing.T) {
 		{"R3 old helper", func(g *checkRig) {
 			g.m.capabilities = func(context.Context) ([]byte, error) { return capsText("1,2"), nil }
 		}, models.RefusedHelperTooOld},
-		{"R3 unreadable helper", func(g *checkRig) {
-			g.m.capabilities = func(context.Context) ([]byte, error) { return nil, errors.New("missing") }
+		{"R3 helper that is provably absent", func(g *checkRig) {
+			g.m.capabilities = func(context.Context) ([]byte, error) { return nil, helperAnswerError{errors.New("missing")} }
 		}, models.RefusedHelperTooOld},
 		{"R1 before R4", func(g *checkRig) {
 			g.a.config.Commands.AllowPatching = false
@@ -251,23 +251,6 @@ func TestCheckNow_PD_AC040_ServiceEndsWithoutAResult(t *testing.T) {
 	assert.EqualValues(t, observeCheckAttempts, g.polls.Load(), "[AC-040] ten one-second looks, then the answer")
 }
 
-func TestCheckNow_PD_AC040_TheObserverNeverDetaches(t *testing.T) {
-	g := newCheckRig(t)
-	g.terminal = nil
-	g.m.active = func(context.Context) (bool, error) { return len(g.written) > 0, nil }
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	g.waitErr = context.DeadlineExceeded
-	r := g.run(ctx, nil)
-	assert.False(t, r.Detached, "a detached result would hold the host key until the agent restarts")
-	assert.Equal(t, models.ReasonTimeout, r.Reason)
-	h := newCheckRig(t)
-	h.terminal = nil
-	h.m.active = func(context.Context) (bool, error) { return len(h.written) > 0, nil }
-	h.waitErr = context.Canceled
-	assert.Equal(t, models.ReasonShutdown, h.run(ctx, nil).Reason)
-}
-
 func TestCheckNow_PD_AC051_AFinishedResultForTheIDIsNotRunAgain(t *testing.T) {
 	g := newCheckRig(t)
 	g.publishAfter = 0
@@ -358,4 +341,39 @@ func TestCapabilities_PD_AC038_AnswersOfEveryMixOfOldAndNewHelper(t *testing.T) 
 			assert.Equal(t, tc.supportsDPI, caps.supports("dietpi"), "a version 2 request for an extra updater still works with every helper that lists it")
 		})
 	}
+}
+
+// Covers AC-026 (ADD S6-02): a question that got no answer is a precheck failure with its own
+// words, never "too old", and nothing is written or started.
+func TestCheckNow_PD_AC026_NoAnswerFromTheHelperIsAPrecheckNotTooOld(t *testing.T) {
+	g := newCheckRig(t)
+	g.m.capabilities = func(context.Context) ([]byte, error) { return nil, errors.New("did not answer") }
+	r := g.run(context.Background(), nil)
+	assert.Equal(t, models.StepPrecheck, r.Step)
+	assert.Equal(t, "The maintenance helper did not answer in time. Nothing was refreshed. Try again later.", r.Message)
+	assert.Empty(t, g.written)
+	assert.Empty(t, g.commands)
+}
+
+// Covers AC-040, AC-038 (ADD S6-03): the observer detaches only when the agent's own context ended
+// by a stop; the 9-minute deadline of the command is a timeout and gives a result.
+func TestCheckNow_PD_AC040_TheObserverDetachesOnlyWhenTheAgentStops(t *testing.T) {
+	g := newCheckRig(t)
+	g.terminal = nil
+	g.m.active = func(context.Context) (bool, error) { return len(g.written) > 0, nil }
+	expired, cancelExpired := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancelExpired()
+	r := g.run(expired, nil)
+	assert.False(t, r.Detached, "[AC-040] the deadline of the command is no stop")
+	assert.Equal(t, models.ReasonTimeout, r.Reason)
+	assert.Equal(t, stepRefreshFailed, r.Step)
+
+	h := newCheckRig(t)
+	h.terminal = nil
+	h.m.active = func(context.Context) (bool, error) { return len(h.written) > 0, nil }
+	stopping, stop := context.WithCancel(context.Background())
+	stop()
+	res := h.run(stopping, nil)
+	assert.True(t, res.Detached, "[AC-038] a stopping agent keeps the marker and the host key and sends no result")
+	assert.Empty(t, res.Reason)
 }

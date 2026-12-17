@@ -2,8 +2,10 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
@@ -124,6 +126,10 @@ type extraState struct {
 	capsAt   time.Time
 	capsKey  string
 	capsHave bool
+	// capsAsked is when a question last got no answer; a report waits capsReportPause
+	// before it asks again.
+	capsAsked    time.Time
+	capsAskedKey string
 }
 
 // patchActionEntry ties one new patch action to the request version a helper
@@ -167,10 +173,45 @@ func derivePatchActions(table []patchActionEntry, caps helperCaps, capsOK bool) 
 	return actions
 }
 
+// capsReportPause is how long a report waits before it asks the helper again after
+// a question that got no answer. A command may always ask (once per call).
+const capsReportPause = 60 * time.Second
+
+// helperAnswerError marks a failure of the capabilities question that still is an
+// answer about the helper: it is not there, fails the trust check or cannot be
+// executed. It is kept like any other answer (PATCH-DASH-001 S6-02).
+type helperAnswerError struct{ err error }
+
+func (e helperAnswerError) Error() string { return e.err.Error() }
+func (e helperAnswerError) Unwrap() error { return e.err }
+
+// helperDidAnswer says whether the outcome of one question is an answer: the
+// helper printed its text, or exited by itself with any code, or is provably
+// absent. The 5 second limit, a signal, a cancelled caller and any other start
+// error are not answers and are never kept.
+func helperDidAnswer(err error) bool {
+	if err == nil {
+		return true
+	}
+	var marked helperAnswerError
+	if errors.As(err, &marked) {
+		return true
+	}
+	var exit *exec.ExitError
+	return errors.As(err, &exit) && exit.Exited()
+}
+
 // helperCapabilities returns the helper's --capabilities answer, reused for ten
 // minutes while the helper, the policy file and the drop-in are unchanged. It
 // runs no package manager and needs no root.
-func (a *Agent) helperCapabilities(ctx context.Context) (helperCaps, bool) {
+//
+// answered is false when no real answer exists: the question failed without one
+// and there is no earlier answer for the same file signature. Then ok is false and
+// the caller must not read it as "the helper is too old". After a question
+// without an answer the last real answer for the same signature is used, whatever
+// its age; a report asks again after capsReportPause at the earliest, a command
+// (command true) may always ask. A cancelled caller never starts the pause.
+func (a *Agent) helperCapabilities(ctx context.Context, command bool) (caps helperCaps, ok, answered bool) {
 	m := a.maintenance()
 	key := ""
 	if m.signature != nil {
@@ -179,28 +220,62 @@ func (a *Agent) helperCapabilities(ctx context.Context) (helperCaps, bool) {
 	now := a.clock().Now()
 	a.extra.mu.Lock()
 	if a.extra.capsHave && key != "" && key == a.extra.capsKey && now.Sub(a.extra.capsAt) < extraFactsTTL {
-		caps, ok := a.extra.caps, a.extra.capsOK
+		caps, ok = a.extra.caps, a.extra.capsOK
 		a.extra.mu.Unlock()
-		return caps, ok
+		return caps, ok, true
+	}
+	earlier := func() (helperCaps, bool, bool) {
+		if a.extra.capsHave && key != "" && key == a.extra.capsKey {
+			return a.extra.caps, a.extra.capsOK, true
+		}
+		return helperCaps{}, false, false
+	}
+	if !command && !a.extra.capsAsked.IsZero() && a.extra.capsAskedKey == key && now.Sub(a.extra.capsAsked) < capsReportPause {
+		caps, ok, answered = earlier()
+		a.extra.mu.Unlock()
+		return caps, ok, answered
 	}
 	a.extra.mu.Unlock()
 
-	var caps helperCaps
-	ok := false
+	var err error = errors.New("no capabilities function")
+	var out []byte
 	if m.capabilities != nil {
-		if out, err := m.capabilities(ctx); err == nil {
-			caps, ok = parseCapabilities(string(out))
-		}
+		out, err = m.capabilities(ctx)
 	}
-	if ctx.Err() != nil {
-		// A question cut by a cancelled context says nothing about the helper:
-		// do not keep its failure for ten minutes (PATCH-DASH-001 slice 6).
-		return caps, ok
+	if ctx.Err() == nil && !helperDidAnswer(err) {
+		a.extra.mu.Lock()
+		a.extra.capsAsked, a.extra.capsAskedKey = now, key
+		caps, ok, answered = earlier()
+		a.extra.mu.Unlock()
+		return caps, ok, answered
+	}
+	if ctx.Err() != nil && !helperDidAnswer(err) {
+		a.extra.mu.Lock()
+		caps, ok, answered = earlier()
+		a.extra.mu.Unlock()
+		return caps, ok, answered
+	}
+	if err == nil {
+		caps, ok = parseCapabilities(string(out))
 	}
 	a.extra.mu.Lock()
 	a.extra.caps, a.extra.capsOK, a.extra.capsAt, a.extra.capsKey, a.extra.capsHave = caps, ok, now, key, true
+	a.extra.capsAsked = time.Time{}
 	a.extra.mu.Unlock()
-	return caps, ok
+	return caps, ok, true
+}
+
+// reportableActions is what updates.patch_actions says when the helper did not
+// answer and nothing earlier is known: every action this agent can send, because
+// root decides again at each request (S6-02).
+func reportableActions(table []patchActionEntry) []string {
+	actions := []string{}
+	for _, entry := range table {
+		if entry.agentSends {
+			actions = append(actions, entry.action)
+		}
+	}
+	return actions
 }
 
 // stampPatchActions sets updates.patch_actions on an apt or dnf report: the new
@@ -211,8 +286,12 @@ func (a *Agent) stampPatchActions(ctx context.Context, info *models.UpdateInfo) 
 	var actions []string
 	switch info.PackageManager {
 	case "apt":
-		caps, ok := a.helperCapabilities(ctx)
-		actions = derivePatchActions(patchActionTable, caps, ok)
+		caps, ok, answered := a.helperCapabilities(ctx, false)
+		if answered {
+			actions = derivePatchActions(patchActionTable, caps, ok)
+		} else {
+			actions = reportableActions(patchActionTable)
+		}
 	case "dnf":
 		actions = []string{}
 	default:
@@ -242,16 +321,15 @@ func (a *Agent) extraRootFacts(ctx context.Context) extraFacts {
 	if a.extra.have && key != "" && key == a.extra.facts.key && now.Sub(a.extra.facts.at) < extraFactsTTL {
 		facts := a.extra.facts
 		a.extra.mu.Unlock()
+		// The helper answer has its own cache (helperCapabilities); a question that got no
+		// answer is never kept here either, so DietPi stays unsupported_helper for that report only.
+		facts.caps, facts.capsOK, _ = a.helperCapabilities(ctx, false)
 		return facts
 	}
 	a.extra.mu.Unlock()
 
 	facts := extraFacts{at: now, key: key}
-	if m.capabilities != nil {
-		if out, err := m.capabilities(ctx); err == nil {
-			facts.caps, facts.capsOK = parseCapabilities(string(out))
-		}
-	}
+	facts.caps, facts.capsOK, _ = a.helperCapabilities(ctx, false)
 	if m.rootPolicy != nil {
 		if data, err := m.rootPolicy(); err == nil {
 			if ids, perr := extraupd.ParsePolicy(data); perr == nil {
@@ -269,8 +347,10 @@ func (a *Agent) extraRootFacts(ctx context.Context) extraFacts {
 	if ctx.Err() != nil {
 		return facts
 	}
+	kept := facts
+	kept.caps, kept.capsOK = helperCaps{}, false
 	a.extra.mu.Lock()
-	a.extra.facts, a.extra.have = facts, true
+	a.extra.facts, a.extra.have = kept, true
 	a.extra.mu.Unlock()
 	return facts
 }

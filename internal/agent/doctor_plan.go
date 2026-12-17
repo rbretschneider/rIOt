@@ -1,25 +1,32 @@
 package agent
 
 import (
-	"errors"
-	"os"
+	"github.com/DesyncTheThird/rIOt/internal/maintenance"
 )
 
-// reportPlanRecords says whether the directory of the records of the new actions
-// exists, which root's installer creates (PATCH-DASH-001 AD-006). It only looks:
-// nothing is created or changed. Without it Check now is refused by the helper,
-// and Patch everything and Repair are not
-// affected in any way.
+// planDirUnaffected ends every warning about the records directory of the new
+// actions. It says that Patch everything and Repair are not
+// affected: they never open this directory (PATCH-DASH-001 AD-006).
+const planDirUnaffected = "Patch everything and Repair are not affected"
+
+// inspectPlanDir is the read-only check of the records directory; a test replaces it.
+var inspectPlanDir = maintenance.InspectPlanDirectoryAt
+
+// reportPlanRecords says what a read-only look at the directory of the records of
+// the new actions found, with the helper's own tests (PATCH-DASH-001 S6-06). It
+// claims only what it tested and creates and changes nothing.
 func reportPlanRecords(path string) {
-	st, err := os.Lstat(path)
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-		warn("%s does not exist: Check now is refused on this host until install.sh is re-run as root. Patch everything and Repair are not affected", path)
-	case err != nil:
-		warn("cannot look at %s as this account (%v)", path, err)
-	case !st.IsDir():
-		warn("%s is not a directory: Check now is refused on this host. Ask root to look at it", path)
+	rep := inspectPlanDir(path)
+	switch rep.State {
+	case maintenance.PlanDirUsable:
+		pass("%s is usable: owner, rights and %d records checked", path, rep.Records)
+	case maintenance.PlanDirMissing:
+		warn("%s does not exist: Check now is refused on this host until install.sh is re-run as root. %s", path, planDirUnaffected)
+	case maintenance.PlanDirInUse:
+		warn("%s is in use: a file changed while it was read; run doctor again. %s", path, planDirUnaffected)
+	case maintenance.PlanDirUnreadable:
+		warn("%s cannot be read by this account (%s); run doctor as root. %s", path, rep.Detail, planDirUnaffected)
 	default:
-		pass("%s exists (root-owned; only root writes it)", path)
+		warn("%s needs review by root, and Check now is refused until then: %s. %s", path, rep.Detail, planDirUnaffected)
 	}
 }

@@ -102,9 +102,14 @@ func TestStampPatchActions_PD_AC052_ReportsAnEmptyListNotAnAbsentOne(t *testing.
 		assert.Contains(t, encode(t, info), `"patch_actions":["check"]`, "the agent can send Check now only")
 	})
 
-	t.Run("[AC-052] apt with an unreadable helper answer sends []", func(t *testing.T) {
-		info, _ := stamp(t, "apt", nil, errors.New("helper missing"))
+	t.Run("[AC-052] apt with a helper that is provably absent sends []", func(t *testing.T) {
+		info, _ := stamp(t, "apt", nil, helperAnswerError{errors.New("helper missing")})
 		assert.Contains(t, encode(t, info), `"patch_actions":[]`)
+	})
+
+	t.Run("[AC-026] apt with a question that got no answer sends what this agent can send, because root decides again", func(t *testing.T) {
+		info, _ := stamp(t, "apt", nil, errors.New("did not answer"))
+		assert.Contains(t, encode(t, info), `"patch_actions":["check"]`)
 	})
 
 	t.Run("[AC-052] apt with a malformed helper answer sends []", func(t *testing.T) {

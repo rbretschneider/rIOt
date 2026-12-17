@@ -25,6 +25,12 @@ const (
 	stepRefreshFailed = "refresh_failed"
 )
 
+// Words of the two prechecks of Check now that are not refusals of the FRD (ADD S6-02, S6-06).
+const (
+	helperNoAnswerText = "The maintenance helper did not answer in time. Nothing was refreshed. Try again later."
+	planDirReviewText  = "The records directory of the new actions needs review by root. Run riot-agent doctor."
+)
+
 // checkPlanSeams are the effects of Check now that a test replaces. A nil member
 // reads as "not available": the run is refused or skipped, never guessed.
 type checkPlanSeams struct {
@@ -34,6 +40,7 @@ type checkPlanSeams struct {
 	runStarts    func() ([]time.Time, error)
 	runLimit     func() maintenance.RunLimit
 	aptPresent   func() bool
+	planDir      func() maintenance.PlanDirReport
 }
 
 func defaultCheckSeams() checkPlanSeams {
@@ -44,6 +51,7 @@ func defaultCheckSeams() checkPlanSeams {
 		runStarts:    maintenance.RunStartsForAgent,
 		runLimit:     maintenance.ReadRunLimit,
 		aptPresent:   func() bool { _, err := exec.LookPath("apt-get"); return runtime.GOOS == "linux" && err == nil },
+		planDir:      maintenance.InspectPlanDirectory,
 	}
 }
 
@@ -66,6 +74,9 @@ func (c checkPlanSeams) orDefault() checkPlanSeams {
 	}
 	if c.aptPresent != nil {
 		d.aptPresent = c.aptPresent
+	}
+	if c.planDir != nil {
+		d.planDir = c.planDir
 	}
 	return d
 }
@@ -92,12 +103,22 @@ func (a *Agent) executeCheckNow(cr *cmdRun) commandExecResult {
 	if !seams.aptPresent() {
 		return checkRefusal(models.RefusedNotApt, 0)
 	}
-	caps, ok := a.helperCapabilities(ctx)
+	caps, ok, answered := a.helperCapabilities(ctx, true)
+	if !answered {
+		// No answer is not "too old": nothing is written and nothing is kept (S6-02).
+		return precheckFailure(helperNoAnswerText)
+	}
 	if !ok || !helperAccepts(caps, maintenance.PlanVersionCheck) {
 		return checkRefusal(models.RefusedHelperTooOld, 0)
 	}
 	if minutes, limited := a.runLimitWait(seams); limited {
 		return checkRefusal(models.RefusedRunLimit, minutes)
+	}
+	switch seams.planDir().State {
+	case maintenance.PlanDirMissing:
+		return checkRefusal(models.RefusedHelperTooOld, 0)
+	case maintenance.PlanDirUnsafe:
+		return precheckFailure(planDirReviewText)
 	}
 	res := a.runDetachedCheck(ctx, payload, seams)
 	if !res.Detached {
@@ -158,6 +179,9 @@ func (a *Agent) runDetachedCheck(ctx context.Context, payload models.CommandPayl
 		return precheckFailure("cannot persist maintenance request: " + err.Error())
 	}
 	if _, err := a.runCommand(ctx, "sudo", "-n", "/usr/bin/systemctl", "start", "--no-block", maintenance.UnitName); err != nil {
+		if stopped(ctx) {
+			return checkDetached()
+		}
 		return precheckFailure("cannot start fixed maintenance service: " + err.Error())
 	}
 	return a.observeCheck(ctx, req.CommandID, seams)
@@ -168,10 +192,11 @@ func (a *Agent) runDetachedCheck(ctx context.Context, payload models.CommandPayl
 // as the existing observer.
 const observeCheckAttempts = 10
 
-// observeCheck polls the record of one Check now. It never detaches: the helper's
-// budget (6 minutes) is shorter than the agent's limit (9), so when the context
-// ends the helper is not working on a result anyone can still use, and a detached
-// result would hold the host key until the agent restarts.
+// observeCheck polls the record of one Check now. When the agent's own context ends
+// because the agent stops or the command is cancelled, it returns Detached: marker
+// and host key stay, no result is sent, and the next start finds the record (S6-03).
+// The 9-minute limit of the command is a deadline, not a stop: it gives
+// refresh_failed with reason timeout.
 func (a *Agent) observeCheck(ctx context.Context, id string, seams checkPlanSeams) commandExecResult {
 	m := a.maintenance()
 	for attempts := 0; ; attempts++ {
@@ -190,11 +215,10 @@ func (a *Agent) observeCheck(ctx context.Context, id string, seams checkPlanSeam
 				Message: "maintenance service ended without a validated terminal result; nothing was installed; inspect the root journal"}
 		}
 		if err := m.wait(ctx); err != nil {
-			reason := models.ReasonTimeout
-			if !errors.Is(err, context.DeadlineExceeded) {
-				reason = models.ReasonShutdown
+			if stopped(ctx) {
+				return checkDetached()
 			}
-			return commandExecResult{Status: models.ResultStatusError, Reason: reason, Step: stepRefreshFailed,
+			return commandExecResult{Status: models.ResultStatusError, Reason: models.ReasonTimeout, Step: stepRefreshFailed,
 				Message: "the check did not finish in time; nothing was installed"}
 		}
 	}
@@ -263,7 +287,11 @@ func (a *Agent) recoverCheckCommand(id string, marker inflightMarker) bool {
 	}
 	if !known {
 		if active, err := m.active(a.commandContext()); err != nil || !active {
-			return false
+			// The unit is idle: look once more for the finished record, which can have been
+			// written between the two looks, before the command is reported as restarted.
+			if _, terr := seams.planTerminal(id); terr != nil {
+				return false
+			}
 		}
 	}
 	if a.out.Has(id) {
@@ -281,8 +309,24 @@ func (a *Agent) recoverCheckCommand(id string, marker inflightMarker) bool {
 		cr.start = marker.StartedAt
 		res := a.observeCheck(cr.ctx, id, seams)
 		a.completeCommand(cr, res)
+		if res.Detached {
+			// A second stop: marker and host key stay for the next start.
+			return
+		}
 		a.locks.Unlock([]string{models.TargetKeyHost}, id)
 		a.triggerTelemetry()
 	}()
 	return true
+}
+
+// stopped reports whether the agent's own context ended for a reason other than the
+// command's deadline: a stop or a cancel, after which the helper may still finish.
+func stopped(ctx context.Context) bool {
+	err := ctx.Err()
+	return err != nil && !errors.Is(err, context.DeadlineExceeded)
+}
+
+// checkDetached keeps the in-flight marker and the host key and sends no result.
+func checkDetached() commandExecResult {
+	return commandExecResult{Detached: true, Message: "observer detached; the check continues on its own; the result will be recovered"}
 }

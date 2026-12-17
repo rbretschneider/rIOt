@@ -52,7 +52,7 @@ const capabilitiesTimeout = 5 * time.Second
 // timeout, so a test can drive it with a shell fixture instead of the helper.
 func capabilitiesAt(ctx context.Context, helper string, trust func(string, bool) error, timeout time.Duration) ([]byte, error) {
 	if err := trust(helper, true); err != nil {
-		return nil, err
+		return nil, helperAnswerError{err}
 	}
 	probe, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -63,6 +63,9 @@ func capabilitiesAt(ctx context.Context, helper string, trust func(string, bool)
 	out := &boundedWriter{limit: maxCapabilitiesBytes + 1}
 	cmd.Stdout, cmd.Stderr = out, io.Discard
 	if err := cmd.Run(); err != nil {
+		if probe.Err() == nil && ctx.Err() == nil && helperProvablyAbsent(err) {
+			return nil, helperAnswerError{err}
+		}
 		return nil, err
 	}
 	if out.exceeded || out.buf.Len() > maxCapabilitiesBytes {
@@ -111,4 +114,12 @@ func extraSignature() string {
 		parts = append(parts, fmt.Sprintf("%d:%d:%d:%d:%d", sys.Dev, sys.Ino, st.Size(), st.ModTime().UnixNano(), sys.Ctim.Nano()))
 	}
 	return strings.Join(parts, "|")
+}
+
+// helperProvablyAbsent reports a failure to start the helper that proves it cannot run: the
+// file is missing, not executable by this account, or not an executable format. Any other
+// start error (a full process table, say) proves nothing and is not an answer.
+func helperProvablyAbsent(err error) bool {
+	return errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.ENOEXEC) ||
+		errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrPermission)
 }

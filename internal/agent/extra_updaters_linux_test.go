@@ -96,3 +96,50 @@ func TestBoundedWriter_EU_SEC007_KeepsAtMostTheLimit(t *testing.T) {
 	assert.True(t, w.exceeded)
 	assert.Equal(t, "01234567", w.buf.String())
 }
+
+// Covers AC-026 (ADD S6-02): which outcomes of the question are an answer about the helper.
+func TestCapabilityProbe_PD_AC026_OnlyRealAnswersAreMarked(t *testing.T) {
+	t.Run("[AC-026] an old helper that exits 1 by itself is an answer", func(t *testing.T) {
+		p := capabilityFixture(t, "exit 1")
+		_, err := capabilitiesAt(context.Background(), p, noTrustCheck, 5*time.Second)
+		require.Error(t, err)
+		assert.True(t, helperDidAnswer(err), "an exit by itself with any code is an answer")
+	})
+	t.Run("[AC-026] a failed trust check is an answer", func(t *testing.T) {
+		p := capabilityFixture(t, "true")
+		_, err := capabilitiesAt(context.Background(), p, func(string, bool) error { return errors.New("untrusted") }, 5*time.Second)
+		assert.True(t, helperDidAnswer(err))
+	})
+	t.Run("[AC-026] a missing file is an answer", func(t *testing.T) {
+		_, err := capabilitiesAt(context.Background(), filepath.Join(t.TempDir(), "absent"), noTrustCheck, 5*time.Second)
+		require.Error(t, err)
+		assert.True(t, helperDidAnswer(err))
+	})
+	t.Run("[AC-026] a file that cannot be executed is an answer", func(t *testing.T) {
+		p := filepath.Join(t.TempDir(), "plain")
+		require.NoError(t, os.WriteFile(p, []byte("not a program\n"), 0o644))
+		_, err := capabilitiesAt(context.Background(), p, noTrustCheck, 5*time.Second)
+		require.Error(t, err)
+		assert.True(t, helperDidAnswer(err))
+	})
+	t.Run("[AC-026] the 5 second limit is not an answer", func(t *testing.T) {
+		p := capabilityFixture(t, "sleep 30")
+		_, err := capabilitiesAt(context.Background(), p, noTrustCheck, 150*time.Millisecond)
+		require.Error(t, err)
+		assert.False(t, helperDidAnswer(err))
+	})
+	t.Run("[AC-026] a signal is not an answer", func(t *testing.T) {
+		p := capabilityFixture(t, "kill -KILL $$")
+		_, err := capabilitiesAt(context.Background(), p, noTrustCheck, 5*time.Second)
+		require.Error(t, err)
+		assert.False(t, helperDidAnswer(err))
+	})
+	t.Run("[AC-026] a cancelled caller is not an answer", func(t *testing.T) {
+		p := capabilityFixture(t, "sleep 30")
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		_, err := capabilitiesAt(ctx, p, noTrustCheck, 5*time.Second)
+		require.Error(t, err)
+		assert.False(t, helperDidAnswer(err))
+	})
+}

@@ -26,7 +26,7 @@ func TestHelperCapabilities_PD_AC052_QA_HowOftenTheHelperIsStarted(t *testing.T)
 		rig.a.clk = clk
 		rig.client.capabilities = func(context.Context) ([]byte, error) {
 			rig.capCalls.Add(1)
-			return nil, errors.New("helper missing")
+			return nil, helperAnswerError{errors.New("helper missing")}
 		}
 		for i := 0; i < 5; i++ {
 			info := apt()
@@ -84,7 +84,7 @@ func TestHelperCapabilities_PD_AC052_QA_HowOftenTheHelperIsStarted(t *testing.T)
 		cancel()
 		cut := apt()
 		rig.a.stampPatchActions(cancelled, cut)
-		assert.Empty(t, *cut.PatchActions, "a cut question reports nothing for this one report")
+		assert.Equal(t, models.PatchActionList{"check"}, *cut.PatchActions, "a cut question has no answer: root decides again, so this agent lists what it can send")
 		info := apt()
 		rig.a.stampPatchActions(context.Background(), info)
 		assert.EqualValues(t, 2, rig.capCalls.Load(), "a working helper must not stay hidden for ten minutes because one question was cut")
@@ -99,13 +99,13 @@ func TestHelperCapabilities_PD_AC052_QA_HowOftenTheHelperIsStarted(t *testing.T)
 		assert.Empty(t, *info.PatchActions)
 	})
 
-	t.Run("[AC-052] the report claims one probe per host; a host with an extra updater starts the helper twice per window", func(t *testing.T) {
+	t.Run("[AC-052] the report claims one probe per host, also on a host with an extra updater", func(t *testing.T) {
 		rig := newExtraRig(t, t.TempDir(), enabledCommands())
 		rig.a.clk = newFakeClock()
 		list := []models.ExtraUpdater{{ID: "dietpi"}}
 		rig.a.stampExtraReadiness(context.Background(), list)
 		rig.a.stampPatchActions(context.Background(), apt())
-		assert.EqualValues(t, 2, rig.capCalls.Load(), "extraRootFacts and helperCapabilities cache separately")
+		assert.EqualValues(t, 1, rig.capCalls.Load(), "extraRootFacts takes its answer from helperCapabilities: one question for both")
 	})
 
 	t.Run("[AC-052] the patch_actions probe never starts a package manager or reads the policy", func(t *testing.T) {
