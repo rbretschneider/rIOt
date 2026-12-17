@@ -65,7 +65,7 @@ func TestRecentUpdateCommands_PD_AC073_QA_CancelledAndExpiredRunsDoNotHideAFailu
 	env.insertOSUpdate("a2", "dev-1", "full", "cancelled", "", -2*time.Hour)
 	env.insertOSUpdate("a3", "dev-1", "security", "expired", "", -time.Hour)
 
-	got, err := repo.RecentUpdateCommands(withDeadline(t, 30*time.Second), pgNow.Add(-10*time.Minute))
+	got, err := repo.RecentUpdateCommands(withDeadline(t, 30*time.Second), pgNow)
 	require.NoError(t, err)
 	require.NotNil(t, got["dev-1"].Run)
 	assert.Equal(t, "failed", got["dev-1"].Run.Status, "[AC-073] a later cancelled or expired run is not an outcome")
@@ -79,7 +79,7 @@ func TestRecentUpdateCommands_PD_AC039_QA_NewestCheckInTheWindowWins(t *testing.
 	env.insertRaw(rawCommand{ID: "k1", DeviceID: "dev-1", Action: "os_check_updates", Status: "succeeded", CreatedAt: pgNow.Add(-8 * time.Minute)})
 	env.insertRaw(rawCommand{ID: "k2", DeviceID: "dev-1", Action: "os_check_updates", Status: "succeeded", CreatedAt: pgNow.Add(-2 * time.Minute)})
 
-	got, err := env.repo().RecentUpdateCommands(withDeadline(t, 30*time.Second), pgNow.Add(-10*time.Minute))
+	got, err := env.repo().RecentUpdateCommands(withDeadline(t, 30*time.Second), pgNow)
 	require.NoError(t, err)
 	require.NotNil(t, got["dev-1"].CheckAt)
 	assert.True(t, got["dev-1"].CheckAt.Equal(pgNow.Add(-2*time.Minute)), "[AC-039] the wait counts from the newest check")

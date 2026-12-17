@@ -457,7 +457,7 @@ func TestCL_SEC001_ReasonEnum(t *testing.T) {
 }
 
 func TestCL_SEC008_DedupeCriticalActions(t *testing.T) {
-	for _, a := range []string{"reboot", "shutdown", "os_update", "agent_update"} {
+	for _, a := range []string{"reboot", "shutdown", "os_update", "os_check_updates", "agent_update"} {
 		if !IsDedupeCriticalAction(a) {
 			t.Errorf("%s must be dedupe-critical", a)
 		}
@@ -467,8 +467,8 @@ func TestCL_SEC008_DedupeCriticalActions(t *testing.T) {
 			t.Errorf("%q must not be dedupe-critical", a)
 		}
 	}
-	if len(DedupeCriticalActions) != 4 {
-		t.Errorf("DedupeCriticalActions has %d entries, want 4", len(DedupeCriticalActions))
+	if len(DedupeCriticalActions) != 5 {
+		t.Errorf("DedupeCriticalActions has %d entries, want 5 (Check now added by PATCH-DASH-001 slice 6)", len(DedupeCriticalActions))
 	}
 }
 

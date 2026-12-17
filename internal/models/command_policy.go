@@ -29,6 +29,7 @@ const (
 	ActionReboot            = "reboot"
 	ActionShutdown          = "shutdown"
 	ActionOSUpdate          = "os_update"
+	ActionOSCheckUpdates    = "os_check_updates" // Check now: refresh lists, install nothing (PATCH-DASH-001 AD-007)
 	ActionEnableAutoUpdates = "enable_auto_updates"
 	ActionDockerUpdate      = "docker_update"
 	ActionDockerBulkUpdate  = "docker_bulk_update"
@@ -401,7 +402,7 @@ func IsDockerTargetKey(k string) bool {
 // key: reboot, shutdown, os_update, enable_auto_updates, agent_update.
 func IsHostAction(action string) bool {
 	switch action {
-	case ActionReboot, ActionShutdown, ActionOSUpdate, ActionEnableAutoUpdates, ActionAgentUpdate:
+	case ActionReboot, ActionShutdown, ActionOSUpdate, ActionOSCheckUpdates, ActionEnableAutoUpdates, ActionAgentUpdate:
 		return true
 	}
 	return false
@@ -527,7 +528,7 @@ func SanitizeStep(s string) string {
 // precheck, reason persistence) when its seen-ID store cannot be persisted
 // (SEC C-8). Treat it as read-only.
 var DedupeCriticalActions = []string{
-	ActionReboot, ActionShutdown, ActionOSUpdate, ActionAgentUpdate,
+	ActionReboot, ActionShutdown, ActionOSUpdate, ActionOSCheckUpdates, ActionAgentUpdate,
 }
 
 // IsDedupeCriticalAction reports whether action is in DedupeCriticalActions.

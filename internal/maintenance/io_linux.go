@@ -372,11 +372,20 @@ func OpenStore() (*Store, error) {
 // that the helper's start order can be tested against a disposable directory.
 func OpenStoreAt(path string, gid int) (*Store, error) { return openStore(path, gid) }
 func openStore(path string, gid int) (*Store, error) {
-	parent, base, err := openParent(filepath.Join(path, "current.json"), -1)
+	parent, err := openStateDir(path, gid)
 	if err != nil {
 		return nil, err
 	}
-	_ = base
+	return &Store{dir: parent, path: path, gid: gid, journal: journalToStderr}, nil
+}
+
+// openStateDir opens a history directory without following links and checks that
+// it is root:gid with mode 0750. Both history directories use it.
+func openStateDir(path string, gid int) (*os.File, error) {
+	parent, _, err := openParent(filepath.Join(path, "current.json"), -1)
+	if err != nil {
+		return nil, err
+	}
 	var st unix.Stat_t
 	if err = unix.Fstat(int(parent.Fd()), &st); err != nil {
 		parent.Close()
@@ -386,7 +395,7 @@ func openStore(path string, gid int) (*Store, error) {
 		parent.Close()
 		return nil, errors.New("root state must be root:riot 0750")
 	}
-	return &Store{dir: parent, path: path, gid: gid, journal: journalToStderr}, nil
+	return parent, nil
 }
 func (s *Store) Close() error             { return s.dir.Close() }
 func (s *Store) Current() (Record, error) { return ReadRecord(filepath.Join(s.path, "current.json")) }

@@ -9,6 +9,8 @@ import (
 
 var errExtraUnsupported = errors.New("extra updaters are supported on Linux only")
 
-func extraCapabilities(context.Context) ([]byte, error) { return nil, errExtraUnsupported }
-func extraRootPolicy() ([]byte, error)                  { return nil, errExtraUnsupported }
-func extraSignature() string                            { return "" }
+func extraCapabilities(context.Context) ([]byte, error) {
+	return nil, helperAnswerError{errExtraUnsupported}
+}
+func extraRootPolicy() ([]byte, error) { return nil, errExtraUnsupported }
+func extraSignature() string           { return "" }

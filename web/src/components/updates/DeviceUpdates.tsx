@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { useFleetUpdates } from '../../hooks/useFleetUpdates'
 import { Button, ErrorPanel, QueryState, Skeleton } from '../ui'
 import { HostStateDetails } from './HostState'
+import { UpdateActions } from './UpdateActions'
 import { UpdateFilters } from './UpdateFilters'
 import { UpdatesTable } from './UpdatesTable'
 import { arrangeRows, hostState, isUpToDate, matchingRows, rowsTotal } from '../../utils/fleetUpdates'
@@ -29,6 +30,7 @@ function HostTable({ host, refreshFailed }: { host: UpdateHost; refreshFailed: b
         </p>
       )}
       <HostStateDetails host={host} />
+      <UpdateActions host={host} />
       {hostState(host) !== 'not_supported' && (
         <>
           <UpdateFilters filter={filter} hosts={[host]} onChange={setFilter} onSearch={setFilter} compact />

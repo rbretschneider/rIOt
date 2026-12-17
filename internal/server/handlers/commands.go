@@ -17,19 +17,20 @@ import (
 )
 
 var validActions = map[string]bool{
-	"docker_stop":          true,
-	"docker_restart":       true,
-	"docker_start":         true,
-	"docker_update":        true,
-	"docker_check_updates": true,
-	"reboot":               true,
-	"shutdown":             true,
-	"agent_update":         true,
-	"os_update":            true,
-	"fetch_logs":           true,
-	"enable_auto_updates":  true,
-	"docker_bulk_update":   true,
-	"run_device_probe":     true,
+	"docker_stop":               true,
+	"docker_restart":            true,
+	"docker_start":              true,
+	"docker_update":             true,
+	"docker_check_updates":      true,
+	"reboot":                    true,
+	"shutdown":                  true,
+	"agent_update":              true,
+	"os_update":                 true,
+	models.ActionOSCheckUpdates: true,
+	"fetch_logs":                true,
+	"enable_auto_updates":       true,
+	"docker_bulk_update":        true,
+	"run_device_probe":          true,
 }
 
 const manualUpdateMessage = "This device cannot update its agent itself. Update it by hand with the install script of the new release."
@@ -81,6 +82,9 @@ func (h *Handlers) SendCommand(w http.ResponseWriter, r *http.Request) {
 	// patch. An os_update body has exactly the keys action, params and confirm_host.
 	if req.Action == "os_update" && !exactTopLevelKeys(body) {
 		dockerError(w, 400, "invalid_request")
+		return
+	}
+	if req.Action == models.ActionOSCheckUpdates && !h.vetCheckNow(w, r, deviceID, body, req.Params) {
 		return
 	}
 	if req.Params == nil {

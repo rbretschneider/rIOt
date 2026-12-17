@@ -311,6 +311,7 @@ func Doctor(configPath string) {
 	// Reads only the helper's --capabilities answer; no package manager runs.
 	if runtime.GOOS == "linux" && commandExists("apt-get") {
 		reportPatchActions(&Agent{config: cfg}, runtime.GOOS, 10*time.Second)
+		reportPlanRecords(maintenance.PlanStateDir)
 	}
 
 	// ── Maintenance Run Limit (PATCH-DASH-001 AD-006, FR-066) ──
@@ -384,7 +385,7 @@ func reportPatchActions(a *Agent, goos string, timeout time.Duration) {
 	section("Patch Actions")
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	caps, ok := a.helperCapabilities(ctx)
+	caps, ok, _ := a.helperCapabilities(ctx, true)
 	if !ok {
 		warn("cannot read the maintenance helper's capabilities; the server shows no new patch action for this host. Re-run the install script as root to install the helper")
 	}
