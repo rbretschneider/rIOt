@@ -154,7 +154,13 @@ func (a *Agent) runLimitWait(seams checkPlanSeams) (minutes int, limited bool) {
 }
 
 func (a *Agent) runDetachedCheck(ctx context.Context, payload models.CommandPayload, seams checkPlanSeams) commandExecResult {
-	req := maintenance.PlanRequest{Version: maintenance.PlanVersionCheck, CommandID: payload.CommandID, Mode: maintenance.PlanModeCheck}
+	return a.runDetachedPlan(ctx, maintenance.PlanRequest{Version: maintenance.PlanVersionCheck, CommandID: payload.CommandID, Mode: maintenance.PlanModeCheck}, seams)
+}
+
+// runDetachedPlan writes one plan request (Check now or Security only), starts the
+// fixed unit and observes the record of that command. The two differ only in the
+// request and in how a record is turned into a result.
+func (a *Agent) runDetachedPlan(ctx context.Context, req maintenance.PlanRequest, seams checkPlanSeams) commandExecResult {
 	if err := maintenance.ValidatePlanRequest(req); err != nil {
 		return precheckFailure(err.Error())
 	}
@@ -163,7 +169,7 @@ func (a *Agent) runDetachedCheck(ctx context.Context, payload models.CommandPayl
 		return precheckFailure(fmt.Sprintf("safe apt maintenance unavailable: %v; run the verified root installer and riot-agent doctor", err))
 	}
 	if old, err := seams.planTerminal(req.CommandID); err == nil {
-		return mapCheckRecord(old)
+		return mapPlanRecord(old)
 	} else if !os.IsNotExist(err) {
 		return precheckFailure("cannot validate previous maintenance result: " + err.Error())
 	}
@@ -184,7 +190,7 @@ func (a *Agent) runDetachedCheck(ctx context.Context, payload models.CommandPayl
 		}
 		return precheckFailure("cannot start fixed maintenance service: " + err.Error())
 	}
-	return a.observeCheck(ctx, req.CommandID, seams)
+	return a.observePlan(ctx, req.CommandID, req.Mode, seams)
 }
 
 // observeCheckAttempts is how many one-second looks at an idle unit without a
@@ -198,30 +204,62 @@ const observeCheckAttempts = 10
 // The 9-minute limit of the command is a deadline, not a stop: it gives
 // refresh_failed with reason timeout.
 func (a *Agent) observeCheck(ctx context.Context, id string, seams checkPlanSeams) commandExecResult {
+	return a.observePlan(ctx, id, maintenance.PlanModeCheck, seams)
+}
+
+// failedStepOf is the step of a run that ended without a validated record: a
+// refresh that failed for Check now, a result that was not verified for Security
+// only, whose packages may have changed.
+func failedStepOf(mode string) string {
+	if mode == maintenance.PlanModeCheck {
+		return stepRefreshFailed
+	}
+	return models.PatchStepVerifyFailed
+}
+
+// observePlan is observeCheck for any plan mode.
+func (a *Agent) observePlan(ctx context.Context, id, mode string, seams checkPlanSeams) commandExecResult {
 	m := a.maintenance()
 	for attempts := 0; ; attempts++ {
 		rec, err := seams.planTerminal(id)
 		if err == nil {
-			return mapCheckRecord(rec)
+			return mapPlanRecord(rec)
 		} else if !os.IsNotExist(err) {
-			slog.Warn("check now: result inspection failed", "command_id", id, "error", err)
+			slog.Warn("plan run: result inspection failed", "command_id", id, "error", err)
 		}
 		if run, rerr := seams.planRunning(); rerr == nil && run.Parsed && run.Record.CommandID == id {
 			a.notifyProgress(id, models.CommandRunning, run.Record.Phase, nil)
 		}
 		active, unitErr := m.active(ctx)
 		if attempts >= observeCheckAttempts && unitErr == nil && !active {
-			return commandExecResult{Status: models.ResultStatusError, Reason: models.ReasonRestarted, Step: stepRefreshFailed,
-				Message: "maintenance service ended without a validated terminal result; nothing was installed; inspect the root journal"}
+			return commandExecResult{Status: models.ResultStatusError, Reason: models.ReasonRestarted, Step: failedStepOf(mode),
+				Message: noResultText(mode)}
 		}
 		if err := m.wait(ctx); err != nil {
 			if stopped(ctx) {
 				return checkDetached()
 			}
-			return commandExecResult{Status: models.ResultStatusError, Reason: models.ReasonTimeout, Step: stepRefreshFailed,
-				Message: "the check did not finish in time; nothing was installed"}
+			return commandExecResult{Status: models.ResultStatusError, Reason: models.ReasonTimeout, Step: failedStepOf(mode),
+				Message: timeoutText(mode)}
 		}
 	}
+}
+
+// noResultText and timeoutText say what is known when no validated result came:
+// for Check now that nothing was installed, for Security only that packages may
+// have changed.
+func noResultText(mode string) string {
+	if mode == maintenance.PlanModeCheck {
+		return "maintenance service ended without a validated terminal result; nothing was installed; inspect the root journal"
+	}
+	return "maintenance service ended without a validated terminal result; packages may have changed; use Check now, then inspect the root journal"
+}
+
+func timeoutText(mode string) string {
+	if mode == maintenance.PlanModeCheck {
+		return "the check did not finish in time; nothing was installed"
+	}
+	return "Security only did not finish in time; packages may have changed; use Check now to see what is still waiting"
 }
 
 // mapCheckRecord turns a finished record into a command result. The text of the
@@ -246,8 +284,11 @@ func mapCheckRecord(rec maintenance.PlanRecord) commandExecResult {
 }
 
 // planRunningBlocker is the part of the blocker that reads running.json of the new
-// records directory (AD-006). A parsed record blocks nothing in this slice: the
-// only mode with a running.json is check, and a refresh changes no package. A file
+// records directory (AD-006). A parsed record of Check now blocks nothing: a refresh
+// changes no package. A parsed record of an installing mode that never finished
+// blocks like an unfinished version 1 or 2 run, until a later full run has finished
+// (that run repairs what the stopped one left, and it is the recovery the message
+// names). A file
 // that cannot be parsed blocks until a version 1 or 2 run that started later has
 // finished, with its file time standing for its start, so neither an old helper
 // nor a damaged file can block the agent for good. Failing to look at the
@@ -259,8 +300,17 @@ func (a *Agent) planRunningBlocker(m *maintenanceClient, record maintenance.Reco
 		slog.Warn("check now: cannot inspect the plan records directory", "error", err)
 		return ""
 	}
-	if !run.Present || run.Parsed {
+	if !run.Present {
 		return ""
+	}
+	if run.Parsed {
+		if run.Record.Mode == maintenance.PlanModeCheck || run.Record.Terminal() {
+			return ""
+		}
+		if recordErr == nil && record.Terminal() && record.StartedAt.After(run.Record.StartedAt) {
+			return ""
+		}
+		return "a Security only run did not finish; use Patch everything to recover"
 	}
 	if recordErr == nil && record.Terminal() && record.StartedAt.After(run.Start) {
 		return ""
@@ -274,16 +324,27 @@ func (a *Agent) planRunningBlocker(m *maintenanceClient, record maintenance.Reco
 // reported instead of "restarted". Otherwise it returns false and the generic
 // recovery reports the restart. A finished result is never re-requested.
 func (a *Agent) recoverCheckCommand(id string, marker inflightMarker) bool {
+	return a.recoverPlanCommand(id, marker)
+}
+
+// recoverPlanCommand is recoverCheckCommand for any plan mode. An os_update marker
+// is recovered here only when the plan records directory knows its ID; otherwise
+// it is the old store's, and recoverMaintenanceCommand decides.
+func (a *Agent) recoverPlanCommand(id string, marker inflightMarker) bool {
 	m := a.maintenance()
 	if !m.present() {
 		return false
 	}
 	seams := m.check.orDefault()
 	known := false
-	if _, err := seams.planTerminal(id); err == nil {
-		known = true
+	mode := maintenance.PlanModeCheck
+	if rec, err := seams.planTerminal(id); err == nil {
+		known, mode = true, rec.Mode
 	} else if run, rerr := seams.planRunning(); rerr == nil && run.Parsed && run.Record.CommandID == id {
-		known = true
+		known, mode = true, run.Record.Mode
+	}
+	if !known && marker.Action != models.ActionOSCheckUpdates {
+		return false
 	}
 	if !known {
 		if active, err := m.active(a.commandContext()); err != nil || !active {
@@ -298,16 +359,16 @@ func (a *Agent) recoverCheckCommand(id string, marker inflightMarker) bool {
 		_ = a.inflight.Remove(id)
 		return true
 	}
-	if _, _, ok := a.locks.TryLockAll([]string{models.TargetKeyHost}, id, models.ActionOSCheckUpdates); !ok {
+	if _, _, ok := a.locks.TryLockAll([]string{models.TargetKeyHost}, id, marker.Action); !ok {
 		return true
 	}
 	a.cmdWG.Add(1)
 	go func() {
 		defer a.cmdWG.Done()
-		cr := a.newCmdRun(models.CommandPayload{CommandID: id, Action: models.ActionOSCheckUpdates})
+		cr := a.newCmdRun(models.CommandPayload{CommandID: id, Action: marker.Action})
 		defer cr.cancel()
 		cr.start = marker.StartedAt
-		res := a.observeCheck(cr.ctx, id, seams)
+		res := a.observePlan(cr.ctx, id, mode, seams)
 		a.completeCommand(cr, res)
 		if res.Detached {
 			// A second stop: marker and host key stay for the next start.

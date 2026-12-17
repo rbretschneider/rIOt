@@ -31,11 +31,11 @@ func (g *startRig) asPlan(onRun func(maintenance.PlanRequest)) {
 	}
 }
 
-func TestCapabilities_PD_AC038_AnnouncesVersionThreeAndTheSameTwoLines(t *testing.T) {
+func TestCapabilities_PD_AC038_AnnouncesVersionFourAndTheSameTwoLines(t *testing.T) {
 	got := capabilitiesText()
 	lines := strings.Split(strings.TrimSuffix(got, "\n"), "\n")
-	if len(lines) != 2 || lines[0] != "request-versions=1,2,3" || !strings.HasPrefix(lines[1], "extra-updaters=") || !strings.HasSuffix(got, "\n") {
-		t.Errorf("[AC-038] --capabilities must stay two lines with versions 1,2,3, got %q", got)
+	if len(lines) != 2 || lines[0] != "request-versions=1,2,3,4" || !strings.HasPrefix(lines[1], "extra-updaters=") || !strings.HasSuffix(got, "\n") {
+		t.Errorf("[AC-038] --capabilities must stay two lines with versions 1,2,3,4, got %q", got)
 	}
 }
 
@@ -107,5 +107,35 @@ func TestStart_PD_AC038_APlanRequestWithoutAPlanWorkerRefuses(t *testing.T) {
 	g.seams.runPlan = nil
 	if err := g.start(); err == nil || len(g.runner.calls) != 0 {
 		t.Errorf("[AC-038] want a refusal and no package command, got %v, %v", err, g.runner.calls)
+	}
+}
+
+// Security only (version 4) goes through the same start order as Check now: the
+// run limit and the prerequisites come first, then the request, then the worker of
+// the mode. The run counts towards the limit like any other (PATCH-DASH-001 slice 9).
+func TestStart_PD_AC043_ASecurityOnlyRequestReachesThePlanSeamAfterTheUsualChecks(t *testing.T) {
+	g := newStartRig(t)
+	var got maintenance.PlanRequest
+	g.seams.readInbox = func() (maintenance.Inbox, error) {
+		g.log("readInbox")
+		p := maintenance.PlanRequest{Version: 4, CommandID: "3db2d182-61f4-4a4a-b515-243000000004", Mode: "security_only"}
+		return maintenance.Inbox{Plan: &p}, nil
+	}
+	g.seams.runPlan = func(_ context.Context, r maintenance.PlanRequest) error {
+		g.log("runPlan")
+		got = r
+		return nil
+	}
+	if err := g.start(); err != nil {
+		t.Fatalf("[AC-043] %v", err)
+	}
+	if got.Mode != "security_only" || got.Version != 4 {
+		t.Errorf("[AC-043] the plan seam got %+v", got)
+	}
+	if want := "readLimit,prerequisites,readInbox,runPlan"; strings.Join(g.events, ",") != want {
+		t.Errorf("[AC-043] order = %s; want %s", strings.Join(g.events, ","), want)
+	}
+	if len(g.runner.calls) != 0 {
+		t.Errorf("[AC-043] the existing worker must run nothing: %v", g.runner.calls)
 	}
 }

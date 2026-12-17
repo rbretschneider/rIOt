@@ -637,6 +637,9 @@ func (a *Agent) recoverInterruptedCommands(ctx context.Context) {
 
 	for _, entry := range a.inflight.All() {
 		m := entry.Marker
+		if m.Action == models.ActionOSUpdate && a.recoverPlanCommand(entry.ID, m) {
+			continue
+		}
 		if m.Action == models.ActionOSUpdate && a.recoverMaintenanceCommand(entry.ID, m) {
 			continue
 		}

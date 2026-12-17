@@ -7,11 +7,11 @@ import (
 	"testing"
 )
 
-// The plan library (slice 8) adds no capability line; version 3 is Check now (slice 6)
-// and does not use the library (PATCH-DASH-001 ADD 4, slice 8): a later slice
-// announces the new modes, and only when they are wired.
+// The plan library (slice 8) added no capability line. Slice 9 wires Security only
+// and announces version 4 with it (PATCH-DASH-001 ADD 4): a version is announced
+// only when it is wired, and version 5 (slice 10) is not.
 func TestUnwired_PD_S8_CapabilitiesLineIsUnchanged(t *testing.T) {
-	const want = "request-versions=1,2,3\nextra-updaters=dietpi\n"
+	const want = "request-versions=1,2,3,4\nextra-updaters=dietpi\n"
 	if got := capabilitiesText(); got != want {
 		t.Errorf("[S8] --capabilities prints %q, want %q", got, want)
 	}
