@@ -29,16 +29,17 @@ type pkg struct {
 // qaWorld is a scripted host built from a list of packages.
 type qaWorld struct {
 	*world
-	pkgs      []pkg
-	aptConfig string                  // replaces the recorded apt-config dump when set
-	extraP    string                  // extra "Inst" lines in the proof, to make it differ from T
-	extraNew  int                     // how many of them are new packages (for the summary line)
-	list      string                  // replaces the generated security list when set
-	osRelease string                  // replaces the os-release text when set
-	aptVer    string                  // the installed version of apt, 3.0.4 when empty
-	lockErr   error                   // TakeLocks fails with it when set
-	jump      time.Duration           // added to the clock once the install ran
-	refresh2  *maintenance.PlanOutput // the answer of a refresh after the install, when set
+	pkgs       []pkg
+	aptConfig  string                  // replaces the recorded apt-config dump when set
+	extraP     string                  // extra "Inst" lines in the proof, to make it differ from T
+	extraNew   int                     // how many of them are new packages (for the summary line)
+	list       string                  // replaces the generated security list when set
+	osRelease  string                  // replaces the os-release text when set
+	aptVer     string                  // the installed version of apt, 3.0.4 when empty
+	lockErr    error                   // TakeLocks fails with it when set
+	jump       time.Duration           // added to the clock once the install ran
+	refresh2   *maintenance.PlanOutput // the answer of a refresh after the install, when set
+	installErr error                   // the install command cannot be started when set
 }
 
 func (q *qaWorld) Now() time.Time {
@@ -193,6 +194,9 @@ func (q *qaWorld) Run(ctx context.Context, cmd maintenance.HostCommand) (mainten
 		case strings.HasPrefix(args, "-s ") && strings.Contains(args, " install "):
 			return reply(maintenance.PlanOutput{Stdout: q.plan(func(p pkg) bool { return p.inP }, q.extraP, q.extraNew)})
 		case strings.Contains(args, "--trivial-only") && strings.Contains(args, " install "):
+			if q.installErr != nil {
+				return maintenance.PlanOutput{}, q.installErr
+			}
 			w.installed = true
 			return reply(w.installOut)
 		case strings.HasSuffix(args, " check"):
@@ -707,5 +711,53 @@ func TestRun_PD_AC040_QA_AFailedPostRunRefreshPutsTheListTimesBackAndKeepsTheRes
 				t.Errorf("[AC-040] the failed second refresh must put the list times back and not touch the stamp: restored %d touched %d", ages.restored, ages.touched)
 			}
 		})
+	}
+}
+
+// slowReads makes the commands of one step slow: the clock moves on by extra for each
+// command whose path or arguments match.
+type slowReads struct {
+	*qaWorld
+	match func(path, args string) bool
+	extra time.Duration
+}
+
+func (h *slowReads) Run(ctx context.Context, cmd maintenance.HostCommand) (maintenance.PlanOutput, error) {
+	if h.match(cmd.Path(), strings.Join(cmd.Args(), " ")) {
+		h.world.now = h.world.now.Add(h.extra)
+	}
+	return h.qaWorld.Run(ctx, cmd)
+}
+
+// Covers AC-070 and S9-11 (the step after the refresh): the reads of the state under
+// the locks share one deadline of 15 seconds. Three reads of 7 seconds each end in
+// R16 before anything is planned, downloaded or installed.
+func TestRun_PD_AC070_QA_TheReadsUnderTheLocksShareOneDeadline(t *testing.T) {
+	q := newQAWorld(t, secPkgs(1))
+	h := &slowReads{qaWorld: q, extra: 7 * time.Second, match: func(path, args string) bool {
+		return q.did(" update") && !q.world.installed && (strings.HasSuffix(path, "apt-config") || strings.HasSuffix(path, "dpkg-query") || strings.HasSuffix(path, "/dpkg"))
+	}}
+	worker, store, _ := newWorker(t, q.world)
+	worker.Host = h
+	rec, err := worker.Run(context.Background(), request())
+	if err != nil || rec.Result != maintenance.PlanResultRefused || rec.Refusal != models.RefusedPlanUnverified {
+		t.Fatalf("[AC-070] result %q refusal %q err %v\n%s", rec.Result, rec.Refusal, err, rec.Summary)
+	}
+	if q.changed() || store.final == nil {
+		t.Errorf("[AC-070] a slow state read must stop before the download: %v", q.ran)
+	}
+}
+
+// Covers AC-029 and S9-12: an install that cannot be started is failed, never installed
+// and never "nothing was installed": the text says that the install could not be run.
+func TestRun_PD_AC029_QA_AnInstallThatCannotBeStartedIsFailedAndSaysSo(t *testing.T) {
+	q := newQAWorld(t, secPkgs(1))
+	q.installErr = fmt.Errorf("fork failed")
+	rec, err, _ := q.run(t)
+	if err == nil || rec.Result != maintenance.PlanResultFailed || rec.Step != models.PatchStepInstallFailed {
+		t.Fatalf("[AC-029] result %q step %q err %v\n%s", rec.Result, rec.Step, err, rec.Summary)
+	}
+	if !strings.Contains(rec.Summary, "the install could not be run") || strings.Contains(rec.Summary, "did not finish in time") {
+		t.Errorf("[AC-029] %q", rec.Summary)
 	}
 }

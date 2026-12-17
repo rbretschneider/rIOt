@@ -206,3 +206,116 @@ FAIL: the implementation deviates from the FRD (four Major text defects) and the
 ## 13. Not run
 
 Slice 8 library fixtures, PostgreSQL tests, installer fixtures, the web lint (no script). Nothing else.
+
+
+---
+
+# Round 2 (fix round 1, commit f017412)
+
+**Date:** 2026-12-17
+**Verdict:** FAIL (one new Major defect, DEF-8, from FRD AC-049; everything the fix round was asked to close is closed)
+
+DEF-1 to DEF-7 and the security conditions C35 to C39 are fixed and tested. The round-1 report missed one more text requirement, which I found this round while comparing the ADD 6.5 table line by line: the two "failed after the install" texts. It is a deviation from FRD AC-049, so the verdict stays FAIL until it is fixed. Nothing else blocks.
+
+## R2.1 Runs
+
+| Run | Result |
+|-----|--------|
+| Windows `go test -count=1 ./...` at f017412 | EXIT=0, no FAIL |
+| Windows `go test ./internal/maintenance/planrun` with my new tests | ok |
+| `go vet ./...` windows/amd64, linux/amd64, linux/arm64, darwin/arm64; `-tags aptfixture` linux; `-tags qadefects` | clean |
+| Linux `-race -count=1 -timeout 40m`, golang:1.26, root: maintenance 352.6s, planrun, cmd/riot-maintenance, agent 1557.0s, agent/collectors 94.3s, models, server/handlers 69.9s, server/updatesview | EXIT=0, all ok |
+| Web `tsc --noEmit` | exit 0 |
+| Web vitest | 152 files, 2694 tests passed |
+| Web `vite build` | ok |
+| planrun real apt, `-test.run TestApt_`, bookworm-slim and trixie-slim, run quietly | 12 of 12 PASS on each (stop at every command 530s) |
+| Previous helper built from tag v2.90.0, bookworm-slim | 4 of 4 PASS |
+| Previous helper built from tag v2.91.0, bookworm-slim | 1 of 1 PASS |
+| Slice 8 library fixtures, PostgreSQL tests, installer fixtures, web lint (no script) | not run |
+
+Flake found: `TestApt_PD_AC076_C35_...` failed on both distros (2 of 2) when the host was heavily loaded (a `-race` run, a mutation loop and vitest ran at the same time): "dpkg: error processing package slow-a (--configure): package is in a very bad inconsistent state". It passed 6 of 6 times when run alone, three at once, or in the quiet full run. The cause is the fixture: `stopInstallHost` cancels a fixed 4 seconds after the install starts and assumes dpkg is then inside the postinst. On a slow runner dpkg can still be unpacking, and a dpkg that is killed while unpacking leaves a package that needs a reinstall, not a configure. This is a test fragility, not a product defect (Minor, N-1).
+
+## R2.2 DEF-1 to DEF-7 against the exact ADD 6.5 wording
+
+I ran the worker through the scripted world and read the real text for each case.
+
+| DEF | Wording now | Verdict |
+|-----|-------------|---------|
+| DEF-1 | `Nothing to do. No security updates are available.`; with rebuilt packages `Nothing to do. No security updates are available for the packages that could be compared.` Never beside a left-out update | Fixed. Mutations R1, R2 caught |
+| DEF-2 | `1 security update was not installed. Use Patch everything.`; with M=0 and a dropped list `A security list was not counted, so there may be more security updates. Use Patch everything.`; all held: `They are held on this host.` | Fixed. R3, R4, R10 caught. One variation: for exactly one held update it reads `It is held on this host.` (ADD says `They are held`). Accepted, Minor |
+| DEF-3 | `Installed N packages: name old -> new, ...`, ten then `and N more`; with M left out `Installed N packages. M security updates were not installed. Use Patch everything.` and the list on the second line | Fixed. R5, R6 caught |
+| DEF-4 | `Security lists from: SRC (KEY).`, `Not counted as security: SRC (signing key not named or not the distribution's).`, `Not compared: N packages are rebuilt by the Raspberry Pi repository. Use Patch everything for their updates.`, `Now marked as manually installed: NAMES.` | Fixed. R7, R9, R15 caught; the marks sentence R16 caught only by the real-apt fixture (`TestApt_PD_AC029_QA_...`), checked by building the mutant and running it on bookworm. R8 (the line with sources but no key) survives: no test for that one form, Minor |
+| DEF-5 | R11 for Security only: `Nothing was installed. This also needs: X. Use Patch everything.` | Fixed. R13 caught. R13 text also carries `Reason:`, R14 caught |
+| DEF-6 | `Not installed: held: held-b; kernel or GPU: linux-image-...` and a family member in brackets, also a current held member | Fixed. R11 caught. The example in ADD 6.5 writes `kernel/GPU` and `ZFS: zfsutils-linux (zfs-dkms is held)`; the worker writes `kernel or GPU` and `needs the rest of its family: x (detail)`. Wording differs from the example only |
+| DEF-7 | ops doc, CHANGELOG, README | Fixed: the sentences of ADD 12.4 rule 27 for slice 9 are there (reachable repositories and Can't tell, held members, DKMS and ZFS, quiet "2", Signed-By, rebuilt Raspberry Pi packages, pid -1, going back a release) |
+
+My six formerly red tests: the `qadefects` tag is removed and they run in the normal suite. The diff of `worker_qa_defects_test.go` is only the header comment; every assertion is unchanged, none weakened. In `worker_qa_test.go` the developer changed seven assertions, all to the new wording and in the direction of the ADD (prefix `Nothing to do.`, `1 security update was not installed. Use Patch everything.`, R13 prefix plus `Reason:`, and the stop text now also requires the marks sentence and no `Use Check now to see`). Not weakened.
+
+## R2.3 Judgement of the two changes to my QA tests
+
+1. `TestSecurityOnly_PD_AC063_QA_ATimeoutIsNotVerified...` replaced by `..._ADeadlineHandsTheRunBackAsDetachedAndInventsNoResult`. Justified. The old test required the agent to write a timeout result when its own wait ended while root may still be installing; the security review (S9-03) is right that this invents a result root may contradict. The new test asserts Detached, no status and no step, and mutation S5 (back to a made-up result) is caught. What still protects the user is the recovery path: a missing record gives "ended without a validated terminal result; packages may have changed; use Repair package state" (mutation S16 caught), and `TestRecoverPlanCommand_..._ARunThatEndedWithoutAResult...` in my file is unchanged and green.
+2. `failMarksHost` closes the lock descriptors of the apt-mark command it does not run. Justified and correct: the real host closes them after each command (`cmd/riot-maintenance`), the double did not, and the leaked descriptors kept the dpkg lock in the test process. The test still fails when marks are not reported (mutation R16 on bookworm).
+
+## R2.4 Security conditions C35 to C39
+
+| Condition | Real test | Fails when reverted |
+|-----------|-----------|---------------------|
+| C35 (install without a pty) | argv golden `TestPlanArgv_PD_AC060_InstallListIsExactlyTheDesignedOne`; real apt `TestApt_PD_AC076_C35_...` | S1 caught on Windows by the golden; the mutant built into the real-apt fixture fails on bookworm with `processes are still alive after the run returned: [dpkg 327 sleep 329]`. This one passes quietly on both distros; see the flake above |
+| C36 (kept-back update is "not installed", never "not part of the security set") | `TestRun_PD_AC077_S902_...`, real apt `TestApt_PD_AC077_C36_...` | S2 and R12 caught |
+| C37 (agent waits longer than the longest run; a failed wait is detached) | `TestSecurityOnly_PD_AC063_S903_TheAgentWaitsLongerThanTheLongestRun`, my deadline test | S3, S4, S5 caught |
+| C38 (marker mode; new mode recovered from plan records only; second look) | `TestRecoverInterruptedCommands_PD_AC051_S904_*` x3, `TestMarkerMode_...` | S6, S7, S8, S9 caught |
+| C39 (rollback to v2.91.0) | `TestRollback_PD_AC071_V291After...` with a real v2.91.0 binary; CI runs v2.90.0 and v2.91.0 and counts passes | Passed with real binaries. It is a documented effect (Check now needs the one root step after a Security only record), not a code fix. The test asserts both the refusal ("unknown field", directory unchanged) and the documented step |
+
+S9-06, S9-09, S9-10, S9-11, S9-12:
+
+| Item | Mutation | Result |
+|------|----------|--------|
+| S9-06 stop-before text | S10 | caught |
+| S9-09 record final only after the refresh | S11 | caught |
+| S9-10 monotonic clock | S12 | caught |
+| S9-11 early reads, one deadline | S13 | caught |
+| S9-11 reads under the locks | S14 | survived; I added `TestRun_PD_AC070_QA_TheReadsUnderTheLocksShareOneDeadline`, now caught |
+| S9-11 list reads | S15 | not exercised: the scripted world has one list file, so a shared deadline cannot be told from a per-command one; the mutant did not build either. Gap, Minor |
+| S9-12 advice Repair | S16, S17 | caught |
+| S9-12 install-not-started text | S18 | survived; I added `TestRun_PD_AC029_QA_AnInstallThatCannotBeStartedIsFailedAndSaysSo`, now caught |
+| S9-12 marks sentence on failed texts | S19 | survived: no test builds a failed run with failed marks. Gap, Minor |
+| Web: failed command never styled as success | X1 | caught |
+| Web: dialogs name the host | X2, X3 | caught |
+
+Earlier survivors A24 (quiet output not cut) and A26 (no stop check after the refresh) still survive. Both are bounds and a small window, neither changes what is installed. Documented, not blocking.
+
+## R2.5 Test names renamed to the FRD numbering
+
+Correct for AC-029, 033, 040, 049, 051, 054, 068, 070, 071, 075, 077 (checked against the FRD sentences). Still wrong: the agent tests under AC-063 (FRD AC-063 is Patch selected R17) and AC-064 (FRD AC-064 is an incomplete family), and several of my own QA tests that I named in round 1 with a local sequence (AC-057, AC-060, AC-079). AC-076 is used for stopped runs where the FRD AC-076 is R14 for an unfinished older run; close, not exact. Minor, test names only.
+
+## R2.6 New defects and findings
+
+### DEF-8 (Major): the failed-after-install texts are not those of ADD 6.5 and FRD AC-049
+
+- Code: `internal/maintenance/planrun/steps.go` `verifyFailedSummary` (line 279) and the `verr != nil` branch of `execute`.
+- FRD AC-049: "the result is failed and names the difference. And a check after the installation that does not finish in time also gives failed, with the installed packages named." ADD 6.5: `Failed: the result differs from the plan: NAMES.` and `Failed: the packages were installed, but the check afterwards did not finish. Use Repair package state.` plus the changes, or `rIOt could not read what was installed.`
+- Steps: run a host whose result differs from the plan, or whose `apt-get check` times out after the install.
+- Expected: the first text names the differing packages; the second says the packages were installed, that the check did not finish, and names them.
+- Actual: `Failed: the packages did not end as planned (1 differ). Use Repair package state, then Check now.` and `Failed: the result could not be verified. Use Repair package state, then Check now.` No names, and "the packages were installed" is never said. The names exist in `rec.Difference` and `rec.Plan` but the dashboard shows only the text. The developer's test (`worker_test.go:413`) asserts only `rec.Difference`.
+- Red tests: `worker_qa_defects2_test.go`, tag `qadefects`: `TestRun_PD_AC049_QADefect_ADifferenceFromThePlanIsNamedInTheResultText` and `..._ACheckThatDoesNotFinishNamesWhatWasInstalled`. Both fail with the texts above.
+- I should have caught this in round 1; it was not in my DEF list.
+
+### DEF-9 (Minor): the lines of a result run together on the dashboard
+
+`web/src/components/updates/UpdateActions.tsx` lines 47 and 54, `CommandProgress.tsx` line 66: `{c.result_msg}` is rendered in a `<p>` with no `whitespace-pre-line`, so the new second and third lines of a result (`Installed: ...`, `Not installed: ...`, `Security lists from: ...`) are shown as one run-on sentence. The words are right and the agent passes the newlines through (tested), but ADD 6.5 says the list is "on the second line". I did not write a test for it.
+
+### N-1 (Minor): the C35 fixture is timing dependent
+
+See R2.1. Recommended fix: wait until the postinst has written a marker file before the cancel is sent, instead of a fixed 4 seconds. No product change.
+
+## R2.7 Tests added by QA in round 2
+
+| File | Covers |
+|------|--------|
+| `internal/maintenance/planrun/worker_qa_test.go` (two tests added) | AC-070 and S9-11 reads under the locks; AC-029 install that cannot be started |
+| `internal/maintenance/planrun/worker_qa_defects2_test.go` (tag qadefects, red on purpose) | DEF-8, AC-049: `go test -tags qadefects -run QADefect ./internal/maintenance/planrun` |
+
+## R2.8 Action required
+
+1. `planrun/steps.go` `verifyFailedSummary` and the `execute` branch: write `Failed: the result differs from the plan: NAMES.` (names from the difference, at most 10, then "and N more") and, for a check that did not finish, `Failed: the packages were installed, but the check afterwards did not finish. Use Repair package state.` followed by the changes (`name old -> new`) or `rIOt could not read what was installed.` Then move the two red tests out of the `qadefects` tag.
+2. Optional (Minor): `whitespace-pre-line` on the result paragraphs (DEF-9); a marker-based cancel in the C35 fixture (N-1); a test for failed marks on a failed run (S19) and for the sources line without a key (R8); AC numbers of the agent tests.
