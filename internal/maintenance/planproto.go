@@ -31,6 +31,11 @@ const (
 	// PlanModeCheck is the mode of Check now.
 	PlanModeCheck = "check"
 
+	// PlanVersionSecurityOnly is the request and record version of Security only
+	// (slice 9); PlanModeSecurityOnly is its mode.
+	PlanVersionSecurityOnly = 4
+	PlanModeSecurityOnly    = "security_only"
+
 	// MaxPlanRecordBytes is the largest record of a new action; a record of a run
 	// that provably did nothing may be MaxPlanQuietRecordBytes at most.
 	MaxPlanRecordBytes      = 1 << 20
@@ -53,11 +58,27 @@ const (
 	PlanHistoryBytesAfterRun   = 8 << 20
 )
 
-// Results of a record of a new action. Slices 9 and 10 add installed and nothing.
+// Results of a record of a new action. Check now ends in refreshed, refused or
+// failed; Security only (and, in slice 10, Patch selected) in installed, nothing,
+// refused or failed.
 const (
 	PlanResultRefreshed = "refreshed"
 	PlanResultRefused   = "refused"
 	PlanResultFailed    = "failed"
+	PlanResultInstalled = "installed"
+	PlanResultNothing   = "nothing"
+)
+
+// Bounds of the lists of a record (ADD 5.3, AD-003).
+const (
+	// MaxPlanItems is the most packages of the plan of a record.
+	MaxPlanItems = 500
+	// MaxPlanDifference is the most packages of the difference of a record.
+	MaxPlanDifference = 100
+	// MaxLeftOutNames is the most left-out names a record keeps; the count is complete.
+	MaxLeftOutNames = 100
+	// maxPlanCount bounds the three counts of a record.
+	maxPlanCount = 1 << 20
 )
 
 // Phases of a check record.
@@ -69,7 +90,7 @@ const (
 
 // planModeVersions is the closed table of modes this helper accepts, with the
 // one request version each has.
-var planModeVersions = map[string]int{PlanModeCheck: PlanVersionCheck}
+var planModeVersions = map[string]int{PlanModeCheck: PlanVersionCheck, PlanModeSecurityOnly: PlanVersionSecurityOnly}
 
 // PlanRequest is the closed inbox request of a new action. Version 3 (check) has
 // exactly three fields.
@@ -153,11 +174,12 @@ type Inbox struct {
 }
 
 // ParseInbox reads the version number first and parses with the matching closed
-// type (AD-001). Version 3 is a plan request; everything else goes to ParseRequest
-// unchanged, so versions 1 and 2 behave byte for byte as before and any other
-// version ends as today: no record, no package command.
+// type (AD-001). Versions 3 (Check now) and 4 (Security only) are plan requests;
+// everything else goes to ParseRequest unchanged, so versions 1 and 2 behave byte
+// for byte as before and any other version, 5 included until slice 10, ends as
+// today: no record, no package command.
 func ParseInbox(data []byte) (Inbox, error) {
-	if peekVersion(data) == PlanVersionCheck {
+	if v := peekVersion(data); v == PlanVersionCheck || v == PlanVersionSecurityOnly {
 		p, err := ParsePlanRequest(data)
 		if err != nil {
 			return Inbox{}, err
@@ -206,15 +228,48 @@ type PlanRecord struct {
 	ExitCode int    `json:"exit_code"`
 	Summary  string `json:"summary,omitempty"`
 	Output   string `json:"output,omitempty"`
+
+	// The fields below belong to the installing modes (version 4 and later). A
+	// record of Check now never carries them, so its bytes are as they were.
+
+	// Step is the code of a failed run: download_failed, install_failed or
+	// verify_failed. It is the one field the design's section 5.3 does not list; the
+	// agent needs it to report a failed run without reading text (S9 deviation).
+	Step string `json:"step,omitempty"`
+	// Plan is T, saved before the download. Difference is what the result had apart
+	// from the plan, named after a failed verification.
+	Plan       []PlanItem `json:"plan,omitempty"`
+	Difference []PlanItem `json:"difference,omitempty"`
+	// LeftOut counts the security updates that were not installed, LeftOutNames
+	// keeps at most MaxLeftOutNames of their names, ListsDropped counts the lists
+	// that matched the archive but did not count, and NotCompared the installed
+	// packages rebuilt by the Raspberry Pi repository that the lists cannot be
+	// compared with.
+	LeftOutCount int      `json:"left_out,omitempty"`
+	LeftOutNames []string `json:"left_out_names,omitempty"`
+	ListsDropped int      `json:"lists_dropped,omitempty"`
+	NotCompared  int      `json:"not_compared,omitempty"`
+}
+
+// PlanItem is one package of a plan or of a difference. A plan item names the
+// package and the version it ends at (a new package has no Before); a difference
+// item may name the package alone.
+type PlanItem struct {
+	Token  string `json:"token"`
+	Arch   string `json:"arch,omitempty"`
+	Before string `json:"before,omitempty"`
+	After  string `json:"after,omitempty"`
 }
 
 // Terminal reports whether the run has ended.
 func (r PlanRecord) Terminal() bool { return r.Outcome != "running" && r.FinishedAt != nil }
 
 // Quiet reports whether the run provably did nothing to the host (class N of
-// AD-006). Check now can only end that way; a refusal of any mode does too.
+// AD-006). Check now can only end that way; a refusal of any mode does too, and so
+// does a run that found nothing to install. Everything else, a failed or
+// interrupted run included, is class P: it may have changed packages.
 func (r PlanRecord) Quiet() bool {
-	return r.Mode == PlanModeCheck || r.Result == PlanResultRefused
+	return r.Mode == PlanModeCheck || r.Result == PlanResultRefused || r.Result == PlanResultNothing
 }
 
 // OutputLimit is the longest output the record may carry.
@@ -246,6 +301,9 @@ func (r PlanRecord) Validate() error {
 	if !utf8.ValidString(r.Summary) || !utf8.ValidString(r.Output) {
 		return errors.New("invalid plan record text")
 	}
+	if err := r.validateInstallFields(); err != nil {
+		return err
+	}
 	switch r.Outcome {
 	case "running":
 		if r.FinishedAt != nil || r.Result != "" || r.Refusal != "" {
@@ -261,26 +319,51 @@ func (r PlanRecord) Validate() error {
 	}
 	switch {
 	case r.Outcome == "interrupted":
-		if r.Result != "" || r.Refusal != "" {
+		if r.Result != "" || r.Refusal != "" || r.Step != "" {
 			return errors.New("interrupted plan record has a result")
 		}
 	case r.Outcome == "success":
-		if r.Result != PlanResultRefreshed || r.Refusal != "" || r.ExitCode != 0 {
+		if r.Refusal != "" || r.ExitCode != 0 || r.Step != "" {
+			return errors.New("inconsistent plan success record")
+		}
+		switch {
+		case r.Mode == PlanModeCheck && r.Result == PlanResultRefreshed:
+		case r.Mode == PlanModeSecurityOnly && r.Result == PlanResultInstalled:
+			// An install that succeeded names what it changed, and nothing differs.
+			if len(r.Plan) == 0 || len(r.Difference) != 0 {
+				return errors.New("an installed plan record needs its plan and no difference")
+			}
+		case r.Mode == PlanModeSecurityOnly && r.Result == PlanResultNothing:
+			if len(r.Plan) != 0 || len(r.Difference) != 0 {
+				return errors.New("a plan record that installed nothing carries a plan")
+			}
+		default:
 			return errors.New("inconsistent plan success record")
 		}
 	case r.Result == PlanResultRefused:
-		if !models.IsRefusalCode(r.Refusal) {
+		if !models.IsRefusalCode(r.Refusal) || r.Step != "" {
 			return errors.New("refused plan record without a known refusal code")
+		}
+		if len(r.Plan) != 0 || len(r.Difference) != 0 {
+			return errors.New("a refused plan record carries a plan")
 		}
 	case r.Result == PlanResultFailed:
 		if r.Refusal != "" {
 			return errors.New("failed plan record carries a refusal")
+		}
+		if r.Mode == PlanModeSecurityOnly {
+			if !models.IsPatchFailureStep(r.Step) {
+				return errors.New("failed plan record without a known failure step")
+			}
+		} else if r.Step != "" {
+			return errors.New("failed plan record carries a step")
 		}
 	default:
 		return errors.New("invalid plan result")
 	}
 	return nil
 }
+
 
 func parsePlanRecord(data []byte) (PlanRecord, error) {
 	var r PlanRecord

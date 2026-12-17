@@ -25,23 +25,9 @@ import (
 // download or an install are those of a *ConfirmedTarget, which exists only after
 // the second simulation P equalled T.
 
-// Limits per command (AD-004 time table). They are the numbers of the table, kept
-// here until planbudget.go (slice 9) holds them in one place.
 // aptFingerprintBudget is the most directory entries the fingerprint looks at.
+// The limits per command (AD-004 time table) are in planbudget.go.
 const aptFingerprintBudget = 1000
-
-const (
-	limitState     = 15 * time.Second
-	limitPlan      = 2 * time.Minute
-	limitTargets   = time.Minute
-	limitList      = 30 * time.Second
-	limitNoPins    = 90 * time.Second
-	limitProof     = 2 * time.Minute
-	limitCheck     = 90 * time.Second
-	limitMarks     = 75 * time.Second
-	limitRefresh   = 5 * time.Minute
-	installReserve = 15 * time.Minute
-)
 
 // ResultDownloadFailed is the code of a download that did not complete. Nothing
 // is installed then. It is not one of the refusals R6 to R17.
