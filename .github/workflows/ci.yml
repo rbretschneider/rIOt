@@ -228,7 +228,7 @@ jobs:
             if grep -qE '^ *--- (SKIP|FAIL): ' "$log"; then echo "::error::$tag: a test skipped or failed"; rc=1; fi
           }
           run_previous v2.90.0 '^(TestRollback_PD_AC071_FullHistoryThreeOldRuns|TestRollback_PD_AC071_PreviousHelperNeverSeesARealCheckRecord|TestRollback_PD_AC071_PreviousHelperNeverSeesASecurityOnlyRecord|TestHold_PD_AC079_RunHoldCommandUsesTheShortGrace)$' 4
-          run_previous v2.91.0 '^TestRollback_PD_AC071_V291AfterASecurityOnlyRecordPatchEverythingWorksAndCheckNowNeedsTheDocumentedStep$' 1
+          run_previous v2.91.0 '^(TestRollback_PD_AC071_V291|TestRollback_PD_AC071_QA_)' 4
           exit $rc
 
   lint:

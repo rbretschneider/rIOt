@@ -167,3 +167,20 @@ Cause: QA round 2 FAIL on one Major (DEF-8) and the second security pass APPROVE
 - Previous helper from the real tags in debian:bookworm-slim: v2.90.0 4 of 4, v2.91.0 1 of 1 (the test now runs the documented step).
 - Web: `tsc` clean, vitest 152 files and 2697 tests passed, `npm run build` ok.
 - Not run: slice 8 library fixtures, PostgreSQL tests.
+
+## Fix round 3
+
+Cause: QA round 3 FAIL on DEF-10 only.
+
+- **DEF-10:** the documented rollback step no longer has `! -name running.json`. Step 1 (`systemctl is-active riot-maintenance` prints `inactive`) is what makes deleting it safe, and the grep still limits the deletion to files that start with the version 4 bytes. So the step removes the finished Security only records and the `running.json` of an unfinished Security only run, and keeps the Check now records (a `running.json` of version 3 as well) and the run-limit history. Step 2 now says that Patch everything or Repair settles the package state and that step 3 then clears the unfinished marker; the docs say the step may only be run with the unit inactive. The ops doc, README, CHANGELOG and `documentedStep` in `rollback_v291_linux_test.go` carry the identical command (`TestRollback_PD_AC071_TheDocumentedStepIsTheOneTheTestRuns` keeps them equal).
+- **Fixtures and tests:** the v2.91.0 rollback fixture now adds the Check now record before the unfinished Security only run and so really keeps a version 4 `running.json`; it asserts that the step removes it and that Check now works afterwards (`TestRollback_PD_AC071_V291AfterASecurityOnlyRecord...`). QA's red test lost its tag and was renamed with its file: `rollback_qa_unfinished_linux_test.go`, `TestRollback_PD_AC071_QA_AnUnfinishedRunIsSettledByTheDocumentedSteps`. In `rollback_qa_step_linux_test.go` the step test is now `..._TheDocumentedStepRemovesAVersion4RunningJsonAndKeepsCheckRecordsAndTheRunLimitHistory` and a new `..._TheDocumentedStepKeepsAVersion3RunningJson` was added.
+- **N-2:** the C35 fixture measures its time bound from the cancel (`cancelledAt`), not over the whole `worker.Run`; the bound is 15 s after the cancel (the script sleeps 25 s).
+- QA's AC057, AC060 and AC079 tests were left as they are: the FRD mapping is not clear. The CI step for v2.91.0 also runs QA's rollback tests now.
+
+### Test runs of fix round 3
+
+- Windows `go test -count=1 ./...`: all packages ok.
+- Linux `-race -count=1` in golang:1.26 as root for `./internal/maintenance/...` and `./cmd/riot-maintenance/...`: all ok (maintenance 117 s). This includes `TestRollback_PD_AC071_TheDocumentedStepIsTheOneTheTestRuns`, which found the repository files and passed.
+- Previous helper from the real tags in debian:bookworm-slim: v2.90.0 4 of 4; v2.91.0 4 of 4 (the v2.91.0 rollback test and QA's three step and unfinished-run tests, run with the real v2.91.0 binary). The CI step for v2.91.0 now runs `^(TestRollback_PD_AC071_V291|TestRollback_PD_AC071_QA_)` and expects 4 passes (`bash -n` checked, not run on GitHub).
+- Real apt, `planrun.test` with `-tags aptfixture`: 12 of 12 on bookworm and on trixie. C35 alone, ten in a row: 10 of 10 on bookworm and 10 of 10 on trixie.
+- Not run again this round (nothing in them changed): web, the agent package, vet matrix.
