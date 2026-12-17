@@ -44,6 +44,14 @@ func markerMode(payload models.CommandPayload) string {
 // below nothing else: the unit ends at 35 minutes.
 var newModeAgentHardMax = maintenance.PlanRunEndsByItself() + time.Minute
 
+// detachedObserveGrace is how long an installing run is observed after the agent's own
+// limit, so that its record is reported and its host key freed (S9-14). The unit ends
+// a run at 35:00 and has 90 s to stop, which is 36:30 from its start; the grace takes
+// the observation to 36:55 at the most, still below the 40:00 of the server's own
+// deadline. After it, the command is handed back as detached as before and the next
+// start of the agent recovers it.
+var detachedObserveGrace = 2 * time.Minute
+
 // executeSecurityOnly runs one os_update with mode security_only. The order is the
 // design's: the closed parameters, R1 (patching on), R4 (apt), R3 (the helper
 // accepts version 4), R18 (the run limit), the records directory, and then the

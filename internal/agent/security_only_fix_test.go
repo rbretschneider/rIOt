@@ -126,3 +126,67 @@ func TestSecurityOnly_PD_AC063_S912_TheAdviceAfterAKilledRunIsRepair(t *testing.
 		assert.NotContains(t, text, "Check now", "[AC-063] %q", text)
 	}
 }
+
+// deadlineOnce makes the first wait of the rig end with the command's deadline and
+// every later wait pass, as the clock of a real unit would.
+func deadlineOnce(g *checkRig) {
+	first := true
+	g.m.wait = func(ctx context.Context) error {
+		if first {
+			first = false
+			return context.DeadlineExceeded
+		}
+		g.polls.Add(1)
+		return ctx.Err()
+	}
+}
+
+// S9-14: a Security only run whose own agent limit passed while root finishes is
+// still observed for a short, fixed time. When root's record appears, the result is
+// reported and nothing stays detached, so the host key is freed without a restart.
+func TestSecurityOnly_PD_AC051_S914_ARecordThatAppearsAfterTheLimitIsReported(t *testing.T) {
+	g := newSecurityRig(t, nil)
+	deadlineOnce(g)
+	r := g.runSecurity(context.Background(), map[string]interface{}{"mode": "security_only"})
+	assert.False(t, r.Detached, "[AC-051] a record that appears in the look after the limit ends the command")
+	assert.Equal(t, models.ResultStatusSuccess, r.Status, r.Message)
+	assert.Equal(t, models.PatchStepInstalled, r.Step, "[AC-051] it is root's result, not a made-up one")
+}
+
+// S9-14: the unit is idle and left no record: the command is reported as ended
+// without a result, with the advice to repair, and is not detached.
+func TestSecurityOnly_PD_AC051_S914_AnIdleUnitWithoutARecordEndsTheCommandAfterTheLimit(t *testing.T) {
+	g := newSecurityRig(t, nil)
+	g.terminal = nil
+	deadlineOnce(g)
+	r := g.runSecurity(context.Background(), map[string]interface{}{"mode": "security_only"})
+	assert.False(t, r.Detached, "[AC-051] an idle unit without a record frees the command")
+	assert.Equal(t, models.ResultStatusError, r.Status)
+	assert.Contains(t, r.Message, "Repair package state", "[AC-051] and says what to do")
+}
+
+// S9-14: the look after the limit is bounded. A unit that never answers hands the
+// command back as detached once the look is over, and a stop of the agent ends it at
+// once. The bound is the one in security_only.go.
+func TestSecurityOnly_PD_AC051_S914_TheLookAfterTheLimitIsBounded(t *testing.T) {
+	assert.GreaterOrEqual(t, newModeAgentHardMax+detachedObserveGrace, maintenance.PlanUnitLimit+90*time.Second,
+		"[AC-051] the look covers the stop time of the unit")
+	assert.LessOrEqual(t, newModeAgentHardMax+detachedObserveGrace, models.ExecDeadline(models.ActionOSUpdate, 1),
+		"[AC-051] and ends before the server's own deadline")
+
+	old := detachedObserveGrace
+	detachedObserveGrace = 50 * time.Millisecond
+	defer func() { detachedObserveGrace = old }()
+	g := newSecurityRig(t, nil)
+	g.terminal = nil
+	g.m.wait = func(ctx context.Context) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	started := time.Now()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	r := g.runSecurity(ctx, map[string]interface{}{"mode": "security_only"})
+	assert.True(t, r.Detached, "[AC-051] a unit that never answers is handed back after the look")
+	assert.Less(t, time.Since(started), 5*time.Second, "[AC-051] and the look is short")
+}

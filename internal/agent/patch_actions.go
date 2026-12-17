@@ -219,6 +219,12 @@ func failedStepOf(mode string) string {
 
 // observePlan is observeCheck for any plan mode.
 func (a *Agent) observePlan(ctx context.Context, id, mode string, seams checkPlanSeams) commandExecResult {
+	return a.observePlanFrom(ctx, id, mode, seams, false)
+}
+
+// observePlanFrom is observePlan. afterDeadline is true in the second look that an
+// installing mode gets once its own limit has passed.
+func (a *Agent) observePlanFrom(ctx context.Context, id, mode string, seams checkPlanSeams, afterDeadline bool) commandExecResult {
 	m := a.maintenance()
 	for attempts := 0; ; attempts++ {
 		rec, err := seams.planTerminal(id)
@@ -239,6 +245,15 @@ func (a *Agent) observePlan(ctx context.Context, id, mode string, seams checkPla
 			// An installing run is root's: whatever ended the agent's wait, root may
 			// still finish and verify it, and its record is the result. The command is
 			// handed back as detached and recovered, as the full path does (S9-03).
+			if mode != maintenance.PlanModeCheck && !stopped(ctx) && !afterDeadline {
+				// The agent's own limit passed while the unit may still be inside its
+				// stop time. Look on for a short, fixed time: until the record appears or
+				// the unit is idle, so that the host key is freed without an agent restart
+				// (S9-14). A stop of the agent ends the look at once.
+				grace, cancel := context.WithTimeout(a.commandContext(), detachedObserveGrace)
+				defer cancel()
+				return a.observePlanFrom(grace, id, mode, seams, true)
+			}
 			if mode != maintenance.PlanModeCheck || stopped(ctx) {
 				return checkDetached()
 			}
