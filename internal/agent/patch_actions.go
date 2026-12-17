@@ -236,7 +236,10 @@ func (a *Agent) observePlan(ctx context.Context, id, mode string, seams checkPla
 				Message: noResultText(mode)}
 		}
 		if err := m.wait(ctx); err != nil {
-			if stopped(ctx) {
+			// An installing run is root's: whatever ended the agent's wait, root may
+			// still finish and verify it, and its record is the result. The command is
+			// handed back as detached and recovered, as the full path does (S9-03).
+			if mode != maintenance.PlanModeCheck || stopped(ctx) {
 				return checkDetached()
 			}
 			return commandExecResult{Status: models.ResultStatusError, Reason: models.ReasonTimeout, Step: failedStepOf(mode),
@@ -252,14 +255,14 @@ func noResultText(mode string) string {
 	if mode == maintenance.PlanModeCheck {
 		return "maintenance service ended without a validated terminal result; nothing was installed; inspect the root journal"
 	}
-	return "maintenance service ended without a validated terminal result; packages may have changed; use Check now, then inspect the root journal"
+	return "maintenance service ended without a validated terminal result; packages may have changed; use Repair package state, then inspect the root journal"
 }
 
 func timeoutText(mode string) string {
 	if mode == maintenance.PlanModeCheck {
 		return "the check did not finish in time; nothing was installed"
 	}
-	return "Security only did not finish in time; packages may have changed; use Check now to see what is still waiting"
+	return "Security only did not finish in time; packages may have changed; use Repair package state"
 }
 
 // mapCheckRecord turns a finished record into a command result. The text of the
@@ -337,22 +340,28 @@ func (a *Agent) recoverPlanCommand(id string, marker inflightMarker) bool {
 	}
 	seams := m.check.orDefault()
 	known := false
+	newMode := models.IsNewOSUpdateMode(marker.Mode)
 	mode := maintenance.PlanModeCheck
+	if newMode {
+		mode = marker.Mode
+	}
 	if rec, err := seams.planTerminal(id); err == nil {
 		known, mode = true, rec.Mode
 	} else if run, rerr := seams.planRunning(); rerr == nil && run.Parsed && run.Record.CommandID == id {
 		known, mode = true, run.Record.Mode
 	}
-	if !known && marker.Action != models.ActionOSCheckUpdates {
+	if !known && marker.Action != models.ActionOSCheckUpdates && !newMode {
 		return false
 	}
 	if !known {
 		if active, err := m.active(a.commandContext()); err != nil || !active {
 			// The unit is idle: look once more for the finished record, which can have been
 			// written between the two looks, before the command is reported as restarted.
-			if _, terr := seams.planTerminal(id); terr != nil {
+			term, terr := seams.planTerminal(id)
+			if terr != nil {
 				return false
 			}
+			mode = term.Mode
 		}
 	}
 	if a.out.Has(id) {

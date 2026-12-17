@@ -1,6 +1,8 @@
 package agent
 
 import (
+	"time"
+
 	"github.com/DesyncTheThird/rIOt/internal/maintenance"
 	"github.com/DesyncTheThird/rIOt/internal/models"
 )
@@ -23,6 +25,23 @@ func isNewModeUpdate(payload models.CommandPayload) bool {
 	mode, _ := payload.Params[models.ParamMode].(string)
 	return models.IsNewOSUpdateMode(mode)
 }
+
+// markerMode is the mode that the in-flight marker keeps for a command of a new
+// mode, and "" for every other command.
+func markerMode(payload models.CommandPayload) string {
+	if !isNewModeUpdate(payload) {
+		return ""
+	}
+	mode, _ := payload.Params[models.ParamMode].(string)
+	return mode
+}
+
+// newModeAgentHardMax is the agent's own limit of a command of a new mode. It is
+// the latest end of a run that ends by itself plus one minute, so the agent never
+// gives up on a run that root can still finish and verify (S9-03). It stays 5
+// minutes below the server's deadline of 40 minutes (models.DeadlineSlack) and
+// below nothing else: the unit ends at 35 minutes.
+var newModeAgentHardMax = maintenance.PlanRunEndsByItself() + time.Minute
 
 // executeSecurityOnly runs one os_update with mode security_only. The order is the
 // design's: the closed parameters, R1 (patching on), R4 (apt), R3 (the helper

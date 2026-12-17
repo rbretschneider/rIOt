@@ -141,17 +141,17 @@ func TestRecoverPlanCommand_PD_AC063_QA_ARunThatEndedWithoutAResultIsReportedAsN
 	assert.Empty(t, g.commands, "[AC-063] and never starts the unit")
 }
 
-// Covers AC-063 (limit of the command): a run that does not finish in time is a
-// timeout whose step is "not verified" and whose text says that packages may have
-// changed. It never claims that nothing was installed.
-func TestSecurityOnly_PD_AC063_QA_ATimeoutIsNotVerifiedAndSaysPackagesMayHaveChanged(t *testing.T) {
+// Covers AC-063 and S9-03 (limit of the command): when the agent's wait ends at its
+// deadline while root may still be installing, no result is made up. The command is
+// handed back as detached, marker and host key stay, and root's record is reported
+// when it is there (recovery). The deadline itself is longer than the longest run:
+// see TestSecurityOnly_PD_AC063_S903_TheAgentWaitsLongerThanTheLongestRun.
+func TestSecurityOnly_PD_AC063_QA_ADeadlineHandsTheRunBackAsDetachedAndInventsNoResult(t *testing.T) {
 	g := newSecurityRig(t, nil)
 	g.terminal = nil
 	g.waitErr = context.DeadlineExceeded
 	r := g.runSecurity(context.Background(), map[string]interface{}{"mode": "security_only"})
-	assert.Equal(t, models.ResultStatusError, r.Status)
-	assert.Equal(t, models.ReasonTimeout, r.Reason)
-	assert.Equal(t, models.PatchStepVerifyFailed, r.Step, "[AC-063] the step of an unverified end, not the step of Check now")
-	assert.Contains(t, r.Message, "packages may have changed")
-	assert.NotContains(t, r.Message, "nothing was installed")
+	assert.True(t, r.Detached, "[AC-063] a wait that ended while root may still install is detached")
+	assert.Empty(t, r.Status, "[AC-063] and no status is made up")
+	assert.Empty(t, r.Step, "[AC-063] and no step")
 }
