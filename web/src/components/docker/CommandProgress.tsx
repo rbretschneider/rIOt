@@ -2,16 +2,18 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { api } from '../../api/client'
 import { Badge, Button, ErrorPanel, QueryState, enumLabel } from '../ui'
 import { isTerminal, normalizeStatus } from '../../utils/commandLifecycle'
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import SelfUpdateDetails from '../SelfUpdateDetails'
 import { isSelfUpdate } from '../../utils/selfUpdate'
 import { isReinstall } from '../../utils/reinstall'
+import type { Command } from '../../types/models'
 export default function CommandProgress({
   deviceId,
   commandId,
   onTerminal,
   showActivityLink = true,
+  renderResult,
 }: {
   deviceId: string
   commandId: string
@@ -19,6 +21,9 @@ export default function CommandProgress({
   // EXPECT-001 (X-3): host and agent commands have no Docker activity entry, so the
   // activity modal hides the "View steps and output" link.
   showActivityLink?: boolean
+  // PATCH-DASH-001 slice 9: a host action may show its own result line (a notice for "installed, but
+  // something was left out") instead of the default alert. Return undefined for the default.
+  renderResult?: (command: Command) => ReactNode | undefined
 }) {
   const query = useQuery({
     queryKey: ['docker-command', deviceId, commandId],
@@ -58,7 +63,7 @@ export default function CommandProgress({
               <span>{enumLabel('commandAction', c.action)}</span>
               <Badge category="commandStatus" value={c.status} />
             </div>
-            {c.result_msg && <p role="alert">{c.result_msg}</p>}
+            {c.result_msg && (renderResult?.(c) ?? <p role="alert">{c.result_msg}</p>)}
             {normalizeStatus(c.status) === 'queued' && (
               <Button
                 variant="secondary"
