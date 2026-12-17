@@ -128,8 +128,10 @@ func TestRollback_PD_AC071_V291AfterASecurityOnlyRecordPatchEverythingWorksAndCh
 	checkID := generatedID(2104)
 	checkReq := PlanRequest{Version: PlanVersionCheck, CommandID: checkID, Mode: PlanModeCheck}
 	log, rerr := runPreviousHelper(t, prev, uid, gid, checkReq)
-	if rerr == nil || !strings.Contains(log, "unknown field") {
-		t.Fatalf("[AC-071] v2.91.0 must refuse Check now beside a record it cannot read, naming the field (err %v):\n%s", rerr, log)
+	// The directory order decides which entry v2.91.0 refuses first: a finished
+	// Security only record (unknown field) or the unfinished one (version 4).
+	if rerr == nil || !(strings.Contains(log, "unknown field") || strings.Contains(log, "unsupported plan request version or mode")) {
+		t.Fatalf("[AC-071] v2.91.0 must refuse Check now beside a record it cannot read (err %v):\n%s", rerr, log)
 	}
 	after := planDirSnapshot(t)
 	if len(after) != len(before) {
