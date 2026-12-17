@@ -26,6 +26,23 @@ import (
 //	RIOT_PREVIOUS_HELPER           path of the v2.91.0 helper binary
 //	RIOT_REQUIRE_PREVIOUS_HELPER=1 set by CI: a missing binary is a failure
 
+// documentedStep is the command of the root procedure "Going back a release" in
+// docs/ops/os-maintenance.md, step 3, without the sudo. TestRollback_PD_AC071_TheDocumentedStepIsTheOneTheTestRuns
+// keeps the doc and this constant the same.
+const documentedStep = "find /var/lib/riot-maintenance-plan -maxdepth 1 -type f -name '*.json' ! -name running.json -exec grep -q '^{\"version\":4,' {} \\; -delete"
+
+// checkKept is the id of the Check now record that the documented step must keep.
+var checkKept = generatedID(2100)
+
+func slicesIndex(list []string, want string) (int, bool) {
+	for i, s := range list {
+		if s == want {
+			return i, true
+		}
+	}
+	return -1, false
+}
+
 func runPreviousHelper(t *testing.T, prev string, uid, gid int, req any) (string, error) {
 	t.Helper()
 	request, err := json.Marshal(req)
@@ -77,9 +94,18 @@ func TestRollback_PD_AC071_V291AfterASecurityOnlyRecordPatchEverythingWorksAndCh
 	if err = plan.Begin(open); err != nil {
 		t.Fatal(err)
 	}
+	chk := PlanRecord{Version: PlanVersionCheck, CommandID: checkKept, Mode: PlanModeCheck, StartedAt: historyNow.Add(-3 * time.Hour), UpdatedAt: historyNow.Add(-3 * time.Hour), Phase: planPhaseAccepted, Outcome: "running"}
+	if err = plan.Begin(chk); err != nil {
+		t.Fatal(err)
+	}
+	chkEnd := chk.StartedAt.Add(time.Minute)
+	chk.UpdatedAt, chk.FinishedAt, chk.Phase, chk.Outcome, chk.Result, chk.Summary = chkEnd, &chkEnd, planPhaseFinished, "success", PlanResultRefreshed, "Lists refreshed, nothing installed."
+	if err = plan.Finish(chk); err != nil {
+		t.Fatal(err)
+	}
 	before := planDirSnapshot(t)
-	if len(before) != 2 {
-		t.Fatalf("[AC-071] the fixture must hold one finished record and running.json, got %v", before)
+	if len(before) != 3 {
+		t.Fatalf("[AC-071] the fixture must hold a Check now record, a Security only record and running.json, got %v", before)
 	}
 
 	out, err := exec.Command(prev, "--capabilities").Output()
@@ -115,14 +141,18 @@ func TestRollback_PD_AC071_V291AfterASecurityOnlyRecordPatchEverythingWorksAndCh
 		}
 	}
 
-	// 3. The documented step: root deletes the .json files of the directory (and no
-	// run is active). Check now then works again.
-	for _, name := range mustReadDir(t, rollbackPlanDir) {
-		if strings.HasSuffix(name, ".json") {
-			if err = os.Remove(filepath.Join(rollbackPlanDir, name)); err != nil {
-				t.Fatal(err)
-			}
-		}
+	// 3. The documented step 3 (steps 1 and 2 are checks on a real host): only the
+	// records of version 4 go; running.json and the Check now records stay.
+	out, rerr2 := exec.Command("sh", "-c", documentedStep).CombinedOutput()
+	if rerr2 != nil {
+		t.Fatalf("[AC-071] the documented step failed: %v\n%s", rerr2, out)
+	}
+	left := mustReadDir(t, rollbackPlanDir)
+	if _, kept := slicesIndex(left, checkKept+".json"); !kept {
+		t.Errorf("[AC-071] the documented step deleted a Check now record: %v", left)
+	}
+	if _, gone := slicesIndex(left, generatedID(2101)+".json"); gone {
+		t.Errorf("[AC-071] the documented step left the Security only record: %v", left)
 	}
 	if log, rerr = runPreviousHelper(t, prev, uid, gid, checkReq); rerr != nil {
 		t.Fatalf("[AC-071] Check now must work after the documented step: %v\n%s", rerr, log)
@@ -130,5 +160,20 @@ func TestRollback_PD_AC071_V291AfterASecurityOnlyRecordPatchEverythingWorksAndCh
 	data, err := os.ReadFile(filepath.Join(rollbackPlanDir, checkID+".json"))
 	if err != nil || !bytes.Contains(data, []byte(`"result":"refreshed"`)) {
 		t.Fatalf("[AC-071] no refreshed record for Check now after the documented step: %v\n%s", err, data)
+	}
+}
+
+// The ops doc, README and CHANGELOG print the command of the documented step; this
+// test keeps them the same as the command that the rollback test runs. It reads the
+// files of the repository, so it is skipped where only the test binary is present.
+func TestRollback_PD_AC071_TheDocumentedStepIsTheOneTheTestRuns(t *testing.T) {
+	for _, path := range []string{"../../docs/ops/os-maintenance.md", "../../README.md", "../../CHANGELOG.md"} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Skipf("the repository files are not here: %v", err)
+		}
+		if !strings.Contains(string(data), "sudo "+documentedStep) {
+			t.Errorf("[AC-071] %s does not print the documented step exactly as the rollback test runs it", path)
+		}
 	}
 }
