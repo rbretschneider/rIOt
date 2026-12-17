@@ -36,6 +36,7 @@ func lifecycleCheckClient(h *lifecycleHarness, rec *maintenance.PlanRecord) *mai
 			return maintenance.RunLimit{Value: 12, Origin: maintenance.RunLimitFromDefault}
 		},
 		aptPresent: func() bool { return true },
+		planDir:    func() maintenance.PlanDirReport { return maintenance.PlanDirReport{State: maintenance.PlanDirUsable} },
 	}
 	h.a.maintenanceClient = m
 	h.a.config.Commands.AllowPatching = true

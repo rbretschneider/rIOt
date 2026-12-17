@@ -53,6 +53,7 @@ func newCheckRig(t *testing.T) *checkRig {
 		runStarts:    func() ([]time.Time, error) { return g.starts, g.startErr },
 		runLimit:     func() maintenance.RunLimit { return g.limit },
 		aptPresent:   func() bool { return true },
+		planDir:      func() maintenance.PlanDirReport { return maintenance.PlanDirReport{State: maintenance.PlanDirUsable} },
 	}
 	g.m = m
 	g.a = &Agent{
