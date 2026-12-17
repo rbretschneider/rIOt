@@ -38,7 +38,9 @@ function resultLine(kind: Started['kind'], c: Command) {
       </p>
     )
   }
-  const result = securityResultKind(c.step)
+  // A step that says installed is a success only if the command itself succeeded; any other status is a
+  // failure and keeps the alert, whatever step was reported.
+  const result = normalizeStatus(c.status) === 'succeeded' ? securityResultKind(c.step) : null
   if (result === 'success') {
     return (
       <p role="status" className="break-words text-sm" data-testid="security-result" data-kind="success">
@@ -178,7 +180,7 @@ export function UpdateActions({ host }: { host: UpdateHost }) {
       )}
       <ConfirmDialog
         open={dialog === 'security'}
-        title="Install security updates?"
+        title={`Install security updates on ${host.hostname}?`}
         message={
           <>
             {SECURITY_ONLY_DIALOG.map(sentence => (
@@ -196,7 +198,7 @@ export function UpdateActions({ host }: { host: UpdateHost }) {
       />
       <ConfirmDialog
         open={dialog === 'repair'}
-        title="Repair the package state?"
+        title={`Repair the package state on ${host.hostname}?`}
         message={
           <>
             {REPAIR_DIALOG.map(sentence => (

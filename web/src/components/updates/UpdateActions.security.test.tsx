@@ -176,3 +176,35 @@ describe('[PATCH-DASH-001 AC-029] only one action runs at a time', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 })
+
+describe('[PATCH-DASH-001 AC-025] both dialogs name the server and the result follows the status', () => {
+  it('names the host in the title of the Security only dialog', async () => {
+    const user = userEvent.setup()
+    const h = ready()
+    renderWithProviders(<UpdateActions host={h} />)
+    await user.click(screen.getByRole('button', { name: 'Security only' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText(`Install security updates on ${h.hostname}?`)).toBeInTheDocument()
+  })
+
+  it('names the host in the title of the Repair dialog', async () => {
+    const user = userEvent.setup()
+    const h = ready({ repair_suggested: true })
+    renderWithProviders(<UpdateActions host={h} />)
+    await user.click(screen.getByRole('button', { name: 'Repair package state' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText(`Repair the package state on ${h.hostname}?`)).toBeInTheDocument()
+  })
+
+  it('does not style a failed command as a success even if the reported step says installed', async () => {
+    const failed = command({ status: 'failed', step: 'installed', result_msg: 'Failed: odd report.', exit_code: 1 })
+    mock.sendCommand.mockResolvedValue(failed)
+    mock.getCommand.mockResolvedValue(failed)
+    const user = userEvent.setup()
+    renderWithProviders(<UpdateActions host={ready()} />)
+    await user.click(screen.getByRole('button', { name: 'Security only' }))
+    await user.click(await screen.findByRole('button', { name: 'Install security updates' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Failed: odd report.')
+    expect(screen.queryByTestId('security-result')).toBeNull()
+  })
+})
