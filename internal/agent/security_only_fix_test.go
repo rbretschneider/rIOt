@@ -20,7 +20,7 @@ import (
 
 // S9-03, C37: the agent waits at least as long as the longest run that ends by
 // itself, and its limit leaves the server's slack below the server's deadline.
-func TestSecurityOnly_PD_AC063_S903_TheAgentWaitsLongerThanTheLongestRun(t *testing.T) {
+func TestSecurityOnly_PD_AC070_S903_TheAgentWaitsLongerThanTheLongestRun(t *testing.T) {
 	assert.GreaterOrEqual(t, newModeAgentHardMax, maintenance.PlanRunEndsByItself(),
 		"[AC-063] the agent must not give up on a run that root can still finish and verify")
 	assert.Less(t, newModeAgentHardMax, maintenance.PlanUnitLimit,
@@ -120,7 +120,7 @@ func TestMarkerMode_PD_AC051_S904_OnlyNewModesAreRecorded(t *testing.T) {
 
 // S9-12: after a run without a result the advice is Repair package state: Check now
 // is refused until a repair or Patch everything has run.
-func TestSecurityOnly_PD_AC063_S912_TheAdviceAfterAKilledRunIsRepair(t *testing.T) {
+func TestSecurityOnly_PD_AC076_S912_TheAdviceAfterAKilledRunIsRepair(t *testing.T) {
 	for _, text := range []string{noResultText(maintenance.PlanModeSecurityOnly), timeoutText(maintenance.PlanModeSecurityOnly)} {
 		assert.Contains(t, text, "Repair package state", "[AC-063] %q", text)
 		assert.NotContains(t, text, "Check now", "[AC-063] %q", text)

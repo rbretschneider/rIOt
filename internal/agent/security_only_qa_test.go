@@ -70,7 +70,7 @@ func TestSecurityOnly_PD_AC078_QA_AnUnsafeRecordsDirectoryIsReviewedByRoot(t *te
 
 // Covers AC-064: an unfinished older run blocks Security only. A repair may take the
 // recovery door; Security only never does, because it repairs nothing.
-func TestExecuteAction_PD_AC064_QA_AnUnfinishedOlderRunBlocksSecurityOnly(t *testing.T) {
+func TestExecuteAction_PD_AC076_QA_AnUnfinishedOlderRunBlocksSecurityOnly(t *testing.T) {
 	g := newSecurityRig(t, nil)
 	require.Contains(t, g.a.maintenanceBlocker(context.Background()), "did not finish", "the rig must have an unfinished older run")
 	payload := securityPayload(map[string]interface{}{"mode": "security_only"})
@@ -84,7 +84,7 @@ func TestExecuteAction_PD_AC064_QA_AnUnfinishedOlderRunBlocksSecurityOnly(t *tes
 
 // Covers AC-051 and AC-063: a marker of an os_update that the plan directory does not
 // know belongs to the old store, even while the unit is running.
-func TestRecoverPlanCommand_PD_AC063_QA_AnUnknownIDWhileTheUnitRunsIsLeftToTheOldStore(t *testing.T) {
+func TestRecoverPlanCommand_PD_AC051_QA_AnUnknownIDWhileTheUnitRunsIsLeftToTheOldStore(t *testing.T) {
 	g := newSecurityRig(t, nil)
 	g.terminal = nil
 	g.running = maintenance.PlanRunning{}
@@ -118,7 +118,7 @@ func TestRecoverInterruptedCommands_PD_AC051_QA_AMissingPlanRecordIsReportedAndN
 // Covers AC-063 (agent stop mid-run, recovery): a run that was cut has a running
 // record and no result; after the restart it is reported as not verified, with
 // "packages may have changed".
-func TestRecoverPlanCommand_PD_AC063_QA_ARunThatEndedWithoutAResultIsReportedAsNotVerified(t *testing.T) {
+func TestRecoverPlanCommand_PD_AC051_QA_ARunThatEndedWithoutAResultIsReportedAsNotVerified(t *testing.T) {
 	g := newSecurityRig(t, nil)
 	g.terminal = nil
 	start := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
@@ -146,7 +146,7 @@ func TestRecoverPlanCommand_PD_AC063_QA_ARunThatEndedWithoutAResultIsReportedAsN
 // handed back as detached, marker and host key stay, and root's record is reported
 // when it is there (recovery). The deadline itself is longer than the longest run:
 // see TestSecurityOnly_PD_AC063_S903_TheAgentWaitsLongerThanTheLongestRun.
-func TestSecurityOnly_PD_AC063_QA_ADeadlineHandsTheRunBackAsDetachedAndInventsNoResult(t *testing.T) {
+func TestSecurityOnly_PD_AC051_QA_ADeadlineHandsTheRunBackAsDetachedAndInventsNoResult(t *testing.T) {
 	g := newSecurityRig(t, nil)
 	g.terminal = nil
 	g.waitErr = context.DeadlineExceeded
