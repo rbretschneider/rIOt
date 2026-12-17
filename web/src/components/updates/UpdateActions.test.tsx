@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { renderWithProviders } from '../../test/renderWithProviders'
+import { makeTestQueryClient, renderWithProviders } from '../../test/renderWithProviders'
+import { FLEET_UPDATES_KEY } from '../../hooks/useFleetUpdates'
 import { ApiError } from '../../api/errors'
 import { host } from '../../test/fleetUpdatesFixtures'
 import { UpdateActions } from './UpdateActions'
@@ -105,5 +106,33 @@ describe('[PATCH-DASH-001 AC-041] automatic patching is named next to Check now'
   it('shows no sentence when it is off', () => {
     renderWithProviders(<UpdateActions host={available({ auto_patch: false })} />)
     expect(screen.queryByTestId('check-now-autopatch-note')).toBeNull()
+  })
+})
+
+describe('[PATCH-DASH-001 AC-025] what happens after Check now ends or is refused', () => {
+  it('asks for the fleet answer again when the server refused, so the page shows the new state', async () => {
+    const user = userEvent.setup()
+    const queryClient = makeTestQueryClient()
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    mock.sendCommand.mockRejectedValue(new ApiError(429, 'Checked recently. Try again in 3 minutes.', 'refused_check_too_soon'))
+    renderWithProviders(<UpdateActions host={available()} />, { queryClient })
+    await user.click(screen.getByRole('button', { name: 'Check now' }))
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: [FLEET_UPDATES_KEY] })
+  })
+
+  it('shows the progress of the command without a link to an activity page, and the button returns when it ended', async () => {
+    const user = userEvent.setup()
+    const queryClient = makeTestQueryClient()
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    mock.sendCommand.mockResolvedValue(command({ id: 'cmd-9' }))
+    mock.getCommand.mockResolvedValue(command({ id: 'cmd-9', status: 'succeeded', result_msg: 'Lists refreshed, nothing installed.' }))
+    renderWithProviders(<UpdateActions host={available()} />, { queryClient })
+    await user.click(screen.getByRole('button', { name: 'Check now' }))
+    expect(await screen.findByText('Lists refreshed, nothing installed.')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /View steps and output/ })).toBeNull()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Check now' })).toBeEnabled())
+    expect(mock.getCommand).toHaveBeenCalledWith('dev-a', 'cmd-9')
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: [FLEET_UPDATES_KEY] })
   })
 })
