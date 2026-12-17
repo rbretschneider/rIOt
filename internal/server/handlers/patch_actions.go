@@ -57,7 +57,7 @@ func (h *Handlers) checkNowRefusal(ctx context.Context, deviceID string) (*updat
 	host := updatesview.HostInput{DeviceID: in.DeviceID, Status: in.Status, UpdatesAt: in.UpdatesAt, Updates: in.Updates}
 	if h.commandRepo != nil {
 		var facts map[string]db.UpdateCommandFacts
-		if facts, err = h.commandRepo.RecentUpdateCommands(ctx, now.Add(-updatesview.CheckInterval)); err != nil {
+		if facts, err = h.commandRepo.RecentUpdateCommands(ctx, now); err != nil {
 			return nil, err
 		}
 		if f, ok := facts[in.DeviceID]; ok {

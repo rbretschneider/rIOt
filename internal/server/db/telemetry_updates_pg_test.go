@@ -477,7 +477,7 @@ func TestRecentUpdateCommands_PD_AC073_RunAndCheckFacts(t *testing.T) {
 	env.insertRaw(rawCommand{ID: "c4", DeviceID: "dev-3", Action: "os_update", Status: "running", CreatedAt: pgNow.Add(-time.Minute)})
 	// dev-4: nothing at all.
 
-	got, err := repo.RecentUpdateCommands(ctx, pgNow.Add(-10*time.Minute))
+	got, err := repo.RecentUpdateCommands(ctx, pgNow)
 	require.NoError(t, err)
 
 	require.Contains(t, got, "dev-1")
@@ -503,23 +503,59 @@ func TestRecentUpdateCommands_PD_AC073_ForgedRefusalOnAFullRunIsNotSkipped(t *te
 	repo := env.repo()
 	env.insertOSUpdate("f1", "dev-1", "", "failed", "refused_offline", -time.Hour)
 
-	got, err := repo.RecentUpdateCommands(withDeadline(t, 30*time.Second), pgNow.Add(-10*time.Minute))
+	got, err := repo.RecentUpdateCommands(withDeadline(t, 30*time.Second), pgNow)
 	require.NoError(t, err)
 	require.NotNil(t, got["dev-1"].Run, "[AC-073] a full run cannot take itself out of view with a refusal step")
 	assert.Equal(t, "full", got["dev-1"].Run.Mode, "[AC-073] a run without a mode key is a full run")
 }
 
-func TestRecentUpdateCommands_PD_AC039_WindowEdge(t *testing.T) {
+// Covers AC-039 (ADD S6-04): rows are read from the last 70 minutes (30 queue, 15 run,
+// 10 window, 15 margin), the edge included on the outside only.
+func TestRecentUpdateCommands_PD_AC039_LookbackEdge(t *testing.T) {
 	env := newPGEnv(t, 0)
 	env.seedDevice("dev-1")
+	env.seedDevice("dev-2")
 	repo := env.repo()
-	env.insertRaw(rawCommand{ID: "e1", DeviceID: "dev-1", Action: "os_check_updates", Status: "succeeded", CreatedAt: pgNow.Add(-10 * time.Minute)})
+	env.insertRaw(rawCommand{ID: "e1", DeviceID: "dev-1", Action: "os_check_updates", Status: "succeeded", CreatedAt: pgNow.Add(-70*time.Minute + time.Second)})
+	env.insertRaw(rawCommand{ID: "e2", DeviceID: "dev-2", Action: "os_check_updates", Status: "succeeded", CreatedAt: pgNow.Add(-70 * time.Minute)})
 
-	got, err := repo.RecentUpdateCommands(withDeadline(t, 30*time.Second), pgNow.Add(-10*time.Minute))
+	got, err := repo.RecentUpdateCommands(withDeadline(t, 30*time.Second), pgNow)
 	require.NoError(t, err)
-	assert.NotContains(t, got, "dev-1", "[AC-039] a check exactly 10 minutes old no longer limits the next one")
+	assert.Contains(t, got, "dev-1", "[AC-039] a row one second inside the 70 minutes is read")
+	assert.NotContains(t, got, "dev-2", "[AC-039] a row exactly 70 minutes old is not read")
+}
 
-	got, err = repo.RecentUpdateCommands(context.Background(), pgNow.Add(-10*time.Minute-time.Second))
+// Covers AC-039 (ADD S6-04): the facts of the Check now window by status. A finished one counts from
+// its end, an unfinished one ends now, a timed out one counts, cancelled and expired ones do not, and
+// the step an agent reports is not read.
+func TestRecentUpdateCommands_PD_AC039_StatusAndEnd(t *testing.T) {
+	env := newPGEnv(t, 0)
+	for _, id := range []string{"dev-q", "dev-r", "dev-t", "dev-x", "dev-e", "dev-f"} {
+		env.seedDevice(id)
+	}
+	repo := env.repo()
+	mk := func(id, dev, status string, created time.Duration) {
+		env.insertRaw(rawCommand{ID: id, DeviceID: dev, Action: "os_check_updates", Status: status, CreatedAt: pgNow.Add(created)})
+	}
+	mk("q1", "dev-q", "queued", -25*time.Minute)
+	mk("r1", "dev-r", "running", -5*time.Minute)
+	mk("t1", "dev-t", "timed_out", -20*time.Minute)
+	env.Exec(`UPDATE commands SET finished_at = $2 WHERE id = $1`, "t1", pgNow.Add(-4*time.Minute))
+	mk("x1", "dev-x", "cancelled", -time.Minute)
+	mk("e1", "dev-e", "expired", -time.Minute)
+	mk("f1", "dev-f", "failed", -40*time.Minute)
+	env.Exec(`UPDATE commands SET step = 'refused_run_limit', finished_at = $2 WHERE id = $1`, "f1", pgNow.Add(-9*time.Minute-59*time.Second))
+
+	got, err := repo.RecentUpdateCommands(withDeadline(t, 30*time.Second), pgNow)
 	require.NoError(t, err)
-	assert.Contains(t, got, "dev-1", "[AC-039] one second inside the window it does")
+	for _, id := range []string{"dev-q", "dev-r"} {
+		require.NotNil(t, got[id].CheckAt, id)
+		assert.True(t, got[id].CheckAt.Equal(pgNow), "[AC-039] an unfinished check (%s) ends now, so it blocks for the whole window", id)
+	}
+	require.NotNil(t, got["dev-t"].CheckAt)
+	assert.True(t, got["dev-t"].CheckAt.Equal(pgNow.Add(-4*time.Minute)), "[AC-039] a timed out check counts from finished_at")
+	assert.NotContains(t, got, "dev-x", "[AC-039] a cancelled check does not count")
+	assert.NotContains(t, got, "dev-e", "[AC-039] an expired check does not count")
+	require.NotNil(t, got["dev-f"].CheckAt)
+	assert.True(t, got["dev-f"].CheckAt.Equal(pgNow.Add(-9*time.Minute-59*time.Second)), "[AC-039] an attempt refused by the agent counts, from its end, whatever step it reports")
 }

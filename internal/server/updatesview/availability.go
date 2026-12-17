@@ -61,8 +61,8 @@ type ActionInput struct {
 	// AllowPatching is the agent's own commands.allow_patching, nil when it does
 	// not report it. Only an explicit false refuses (R1).
 	AllowPatching *bool
-	// LastCheckAt is when the newest Check now that ran or may run was created,
-	// nil when there is none inside CheckInterval.
+	// LastCheckAt is when the newest Check now that ran or may run ended (now for an unfinished one),
+	// nil when there is none in the lookback window.
 	LastCheckAt *time.Time
 }
 
@@ -91,7 +91,9 @@ func actionFor(in ActionInput, action string, now time.Time) Action {
 	case in.AllowPatching != nil && !*in.AllowPatching:
 		return refuse(CodePatchingOff, messagePatchingOff)
 	}
-	if action == models.PatchActionCheck && in.LastCheckAt != nil {
+	// A last end that lies CheckInterval or more ahead of this clock comes from a clock that was
+	// set back; it must not block for hours. Root enforces its own rule either way (AD-007).
+	if action == models.PatchActionCheck && in.LastCheckAt != nil && in.LastCheckAt.Sub(now) < CheckInterval {
 		if wait := in.LastCheckAt.Add(CheckInterval).Sub(now); wait > 0 {
 			seconds := int((wait + time.Second - 1) / time.Second)
 			minutes := (seconds + 59) / 60

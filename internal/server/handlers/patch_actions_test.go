@@ -190,3 +190,38 @@ func TestSendCommand_PD_AC038_CheckNowForAnUnknownDeviceIs404(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, rec.Code)
 	assert.Equal(t, "device_not_found", errorCode(t, rec))
 }
+
+// Covers AC-039 (ADD S6-04): the window counts from the END of the last check, so a check that waited
+// in the queue does not open the button before root's own window has passed.
+func TestSendCommand_PD_AC039_CheckNowCountsFromTheEndOfTheLastOne(t *testing.T) {
+	seed := func(f *checkNowFixture, created time.Duration, status string, end *time.Duration) {
+		c := &models.Command{ID: "old-" + strconv.Itoa(len(f.repo.Commands)), DeviceID: "dev-1", Action: models.ActionOSCheckUpdates,
+			Status: status, CreatedAt: updatesNow.Add(-created)}
+		if end != nil {
+			at := updatesNow.Add(-*end)
+			c.FinishedAt, c.UpdatedAt = &at, at
+		}
+		f.repo.Seed(c)
+	}
+	dur := func(d time.Duration) *time.Duration { return &d }
+	for _, tc := range []struct {
+		name string
+		made time.Duration
+		st   string
+		end  *time.Duration
+		want int
+	}{
+		{"created 40 minutes ago, ended 9:59 ago", 40 * time.Minute, "succeeded", dur(10*time.Minute - time.Second), http.StatusTooManyRequests},
+		{"created 40 minutes ago, ended 10:00 ago", 40 * time.Minute, "succeeded", dur(10 * time.Minute), http.StatusCreated},
+		{"queued", 20 * time.Minute, "queued", nil, http.StatusTooManyRequests},
+		{"dispatched", 20 * time.Minute, "dispatched", nil, http.StatusTooManyRequests},
+		{"running", 20 * time.Minute, "running", nil, http.StatusTooManyRequests},
+		{"timed out a minute ago", 20 * time.Minute, "timed_out", dur(time.Minute), http.StatusTooManyRequests},
+	} {
+		t.Run("[AC-039] "+tc.name, func(t *testing.T) {
+			f := newCheckNowFixture(t, checkReadyUpdates(), "online")
+			seed(f, tc.made, tc.st, tc.end)
+			assert.Equal(t, tc.want, postCommand(t, f.h, checkBody).Code)
+		})
+	}
+}

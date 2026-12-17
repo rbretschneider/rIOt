@@ -223,10 +223,12 @@ type CommandRepository interface {
 	OSUpdateCooldownActive(ctx context.Context, deviceID string, since time.Time) (bool, error)
 	// RecentUpdateCommands returns, per device, the two facts the fleet updates
 	// answer needs: the newest finished os_update that counts for "Repair package
-	// state", and the newest Check now created after checkSince that ran or may
+	// state", and the end of the newest Check now that counts for the 10-minute rule (an
+	// unfinished one ends now; cancelled and expired ones do not count; rows of the last
+	// CheckLookback are read), that ran or may
 	// run. Devices with neither are absent. One lookup per device and fact; no
 	// output or result text is read (PATCH-DASH-001 AD-009).
-	RecentUpdateCommands(ctx context.Context, checkSince time.Time) (map[string]UpdateCommandFacts, error)
+	RecentUpdateCommands(ctx context.Context, now time.Time) (map[string]UpdateCommandFacts, error)
 	// ClaimQueued atomically moves up to limit queued, unexpired commands of the
 	// device to dispatched (heartbeat delivery), ordered by created_at.
 	ClaimQueued(ctx context.Context, deviceID string, now time.Time, limit int) ([]models.Command, error)
@@ -248,8 +250,8 @@ type UpdateCommandFacts struct {
 	// state": refused runs of the new modes are skipped, except the one refused
 	// because the package state is broken. nil when there is none.
 	Run *UpdateRunFact
-	// CheckAt is the creation time of the newest Check now inside the window
-	// that was not refused, cancelled or expired. nil when there is none.
+	// CheckAt is when the newest Check now ended (now, when it is unfinished): the window
+	// of 10 minutes starts there. Cancelled and expired ones do not count. nil when there is none.
 	CheckAt *time.Time
 }
 
