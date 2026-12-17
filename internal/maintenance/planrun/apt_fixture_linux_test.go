@@ -42,7 +42,7 @@ func requireLocksFree(t *testing.T) {
 func onlySecA(t *testing.T, w *aptWorld) {
 	t.Helper()
 	native := strings.TrimSpace(w.run("dpkg", "--print-architecture"))
-	w.publish(worldSecRepo, "Debian", "Debian-Security", "stable-security", w.codename()+"-security", native, []offer{{"sec-a", "2", "all", "sec"}})
+	w.publish(worldSecRepo, "Debian", "Debian-Security", "stable-security", w.codename()+"-security", native, []offer{{"sec-a", "2", "all", "sec", ""}})
 	w.run("apt-get", "-o", "Acquire::Retries=0", "update")
 }
 

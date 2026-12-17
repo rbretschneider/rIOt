@@ -53,6 +53,8 @@ type aptWorld struct {
 type offer struct {
 	name, version, arch string
 	repo                string
+	// postinst, if set, is the maintainer script of the package.
+	postinst string
 }
 
 var (
@@ -92,16 +94,16 @@ func newAptWorld(t *testing.T) *aptWorld {
 	}
 	t.Cleanup(w.cleanup)
 
-	installed := []offer{{"sec-a", "1", "all", ""}, {"plain-b", "1", "all", ""}, {"zfs-dkms", "1", "all", ""},
-		{"grub-fix", "1", "all", ""}, {"shim-fix", "1", "all", ""}}
+	installed := []offer{{"sec-a", "1", "all", "", ""}, {"plain-b", "1", "all", "", ""}, {"zfs-dkms", "1", "all", "", ""},
+		{"grub-fix", "1", "all", "", ""}, {"shim-fix", "1", "all", "", ""}}
 	var v1 []string
 	for _, p := range installed {
 		v1 = append(v1, w.build(p))
 	}
 	w.run("dpkg", append([]string{"-i", "--force-architecture"}, v1...)...)
 
-	main := []offer{{"plain-b", "2", "all", "main"}, {"zfs-dkms", "2", "all", "main"}, {"grub-fix", "2", "all", "main"}, {"shim-fix", "2", "all", "main"}}
-	sec := []offer{{"sec-a", "2", "all", "sec"}, {"zfs-dkms", "2", "all", "sec"}, {"grub-fix", "2", "all", "sec"}}
+	main := []offer{{"plain-b", "2", "all", "main", ""}, {"zfs-dkms", "2", "all", "main", ""}, {"grub-fix", "2", "all", "main", ""}, {"shim-fix", "2", "all", "main", ""}}
+	sec := []offer{{"sec-a", "2", "all", "sec", ""}, {"zfs-dkms", "2", "all", "sec", ""}, {"grub-fix", "2", "all", "sec", ""}}
 	codename := w.codename()
 	w.publish(worldMainRepo, "Debian", "Debian", "stable", codename, native, main)
 	w.publish(worldSecRepo, "Debian", "Debian-Security", "stable-security", codename+"-security", native, sec)
@@ -149,7 +151,7 @@ func (w *aptWorld) build(p offer) string {
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	key := fmt.Sprintf("%s_%s_%s_%s.deb", p.name, p.version, p.arch, p.repo)
+	key := fmt.Sprintf("%s_%s_%s_%s_%x.deb", p.name, p.version, p.arch, p.repo, sha256.Sum256([]byte(p.postinst)))
 	if _, err := os.Stat(filepath.Join(cached, key)); err == nil {
 		return filepath.Join(cached, key)
 	}
@@ -160,6 +162,11 @@ func (w *aptWorld) build(p offer) string {
 	control := fmt.Sprintf("Package: %s\nVersion: %s\nArchitecture: %s\nMaintainer: rIOt fixture <fixture@example.invalid>\nDescription: disposable fixture\n", p.name, p.version, p.arch)
 	if err := os.WriteFile(filepath.Join(dir, "DEBIAN", "control"), []byte(control), 0o644); err != nil {
 		w.t.Fatal(err)
+	}
+	if p.postinst != "" {
+		if err := os.WriteFile(filepath.Join(dir, "DEBIAN", "postinst"), []byte(p.postinst), 0o755); err != nil {
+			w.t.Fatal(err)
+		}
 	}
 	if p.repo != "" {
 		marker := filepath.Join(dir, "usr", "share", "riot-s9")
@@ -217,13 +224,14 @@ func (w *aptWorld) cleanup() {
 	_ = os.Remove(worldSourcesFile)
 	_ = os.Remove(worldPrefsFile)
 	_ = os.Remove("/var/lib/dpkg/updates/0001")
-	for _, name := range []string{"grub-fix", "shim-fix", "sec-a", "plain-b", "zfs-dkms"} {
+	for _, name := range []string{"grub-fix", "shim-fix", "sec-a", "plain-b", "zfs-dkms", "slow-a"} {
 		_, _ = w.try("dpkg", "--purge", "--force-all", name)
 	}
 	_ = os.RemoveAll(worldMainRepo)
 	_ = os.RemoveAll(worldSecRepo)
 	_ = os.Remove("/var/lib/apt/extended_states")
 	_ = os.Remove(worldDpkgConf)
+	_ = os.Remove(slowSkipFile)
 	entries, _ := os.ReadDir(w.debs)
 	for _, e := range entries {
 		name := e.Name()
@@ -262,4 +270,52 @@ func (w *aptWorld) healthy() error {
 		return fmt.Errorf("dpkg's journal holds %d entries", len(entries))
 	}
 	return nil
+}
+
+// slowSkipFile makes the postinst of slow-a return at once. Without it the script
+// sleeps for slowSeconds, long enough for a test to stop the install while dpkg runs it.
+const (
+	slowSkipFile = "/var/tmp/riot-s9-skip-slow"
+	slowSeconds  = 25
+)
+
+const slowPostinst = "#!/bin/sh\nif [ -e " + slowSkipFile + " ]; then exit 0; fi\nsleep 25\nexit 0\n"
+
+// addSlow installs slow-a 1 and makes slow-a 2, whose postinst sleeps, the only
+// package the security repository offers. Security only then has exactly one target
+// and its install takes slowSeconds.
+func (w *aptWorld) addSlow() {
+	w.t.Helper()
+	native := strings.TrimSpace(w.run("dpkg", "--print-architecture"))
+	w.run("dpkg", "-i", "--force-architecture", w.build(offer{"slow-a", "1", "all", "", ""}))
+	w.publish(worldSecRepo, "Debian", "Debian-Security", "stable-security", w.codename()+"-security", native,
+		[]offer{{"slow-a", "2", "all", "sec", slowPostinst}})
+	w.run("apt-get", "-o", "Acquire::Retries=0", "update")
+}
+
+// aliveProcesses names the processes of the package tools and of the scripts they
+// run that are still alive, from /proc.
+func aliveProcesses() []string {
+	var out []string
+	entries, _ := os.ReadDir("/proc")
+	self := fmt.Sprint(os.Getpid())
+	for _, e := range entries {
+		if e.Name() == self || e.Name() == "" || e.Name()[0] < '0' || e.Name()[0] > '9' {
+			continue
+		}
+		comm, err := os.ReadFile(filepath.Join("/proc", e.Name(), "comm"))
+		if err != nil {
+			continue
+		}
+		name := strings.TrimSpace(string(comm))
+		switch name {
+		case "dpkg", "apt-get", "apt", "sleep", "postinst":
+			stat, _ := os.ReadFile(filepath.Join("/proc", e.Name(), "stat"))
+			if strings.Contains(string(stat), ") Z ") {
+				continue // a zombie is gone; only its parent has not collected it
+			}
+			out = append(out, name+" "+e.Name())
+		}
+	}
+	return out
 }
