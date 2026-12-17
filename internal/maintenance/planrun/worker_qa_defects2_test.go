@@ -1,13 +1,9 @@
-//go:build qadefects
 
 package planrun
 
-// Added by QA Engineer (PATCH-DASH-001 slice 9, round 2). These tests are RED on
-// purpose: they state what FRD AC-049 and ADD 6.5 require of a failed verification and
-// the worker does not do. They sit behind the build tag qadefects so that the normal
-// run stays green. Run them with:
-//   go test -tags qadefects -run QADefect ./internal/maintenance/planrun
-// DEF-8 is the number in docs/qa/PATCH-DASH-001-s9-qa-report.md (round 2).
+// Added by QA Engineer (PATCH-DASH-001 slice 9, round 2). They state what FRD AC-049 and
+// ADD 6.5 require of a failed verification. DEF-8 is the number in
+// docs/qa/PATCH-DASH-001-s9-qa-report.md (round 2).
 
 import (
 	"context"

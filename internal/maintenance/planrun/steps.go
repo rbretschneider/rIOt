@@ -194,7 +194,7 @@ func (r *run) execute(ctx context.Context) (maintenance.PlanRecord, error) {
 			names = diff.Names
 		}
 		step = models.PatchStepVerifyFailed
-		summary := verifyFailedSummary(len(names))
+		summary := verifyFailedSummary(verr, r.rec.Plan)
 		if !attempt.Output.Succeeded() {
 			step, summary = models.PatchStepInstallFailed, installFailedSummary
 		}
@@ -203,7 +203,7 @@ func (r *run) execute(ctx context.Context) (maintenance.PlanRecord, error) {
 		r.rec.Summary = installedSummary(r.rec.Plan, facts)
 	default:
 		step = models.PatchStepVerifyFailed
-		r.setFailed(step, verifyFailedSummary(0)+marksSentence(facts), nil, nil)
+		r.setFailed(step, "Failed: the result could not be verified. "+repairAdvice+marksSentence(facts), nil, nil)
 	}
 	r.closeSection()
 	r.postRefresh(ctx, fpBefore, fpBeforeErr)
@@ -276,11 +276,26 @@ const (
 	patchEverything = "Use Patch everything."
 )
 
-func verifyFailedSummary(n int) string {
-	if n > 0 {
-		return "Failed: the packages did not end as planned (" + itoa(n) + " differ). Use Repair package state, then Check now."
+const checkUnfinishedHead = "Failed: the packages were installed, but the check afterwards did not finish. " + repairAdvice
+
+const repairAdvice = "Use Repair package state."
+
+// verifyFailedSummary is the text of a failed proof after an install that ended well
+// (ADD 6.5, FRD AC-049). verr is what Verify returned; plan is what was installed.
+// A result that differs names the packages; a check that did not finish says that the
+// packages were installed and lists the changes, or says that they could not be read.
+func verifyFailedSummary(verr error, plan []maintenance.PlanItem) string {
+	var diff *maintenance.InstallDifference
+	if !errors.As(verr, &diff) {
+		return checkUnfinishedHead + "\nrIOt could not read what was installed."
 	}
-	return "Failed: the result could not be verified. Use Repair package state, then Check now."
+	if len(diff.Names) > 0 {
+		return "Failed: the result differs from the plan: " + models.ListNames(diff.Names) + ". " + repairAdvice
+	}
+	if diff.CheckUnfinished {
+		return checkUnfinishedHead + "\nInstalled: " + changeList(plan) + "."
+	}
+	return "Failed: the result differs from the plan: apt reports that the package state is not sound. " + repairAdvice
 }
 
 // resultFacts is what the texts of a result need to know, all of it from the
@@ -323,7 +338,7 @@ func plural(n int, one, many string) string {
 // that a dropped list gives.
 var reasonText = map[string]string{
 	maintenance.LeftOutHeld:      "held",
-	maintenance.LeftOutKernelGPU: "kernel or GPU",
+	maintenance.LeftOutKernelGPU: "kernel/GPU",
 	maintenance.LeftOutFamily:    "needs the rest of its family",
 	maintenance.LeftOutUncounted: "from a list that is not counted as security",
 	maintenance.LeftOutOther:     "kept back by apt or held back by a pin",
@@ -395,8 +410,6 @@ func notInstalledSentence(f resultFacts) string {
 	}
 	s := plural(m, "security update was", "security updates were") + " not installed. "
 	switch {
-	case allHeld(f.left) && m == 1:
-		return s + "It is held on this host."
 	case allHeld(f.left):
 		return s + "They are held on this host."
 	}

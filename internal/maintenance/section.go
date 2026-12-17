@@ -241,6 +241,10 @@ type VerifiedInstall struct {
 type InstallDifference struct {
 	Names  []string
 	Detail string
+	// CheckUnfinished is true when apt's check after the install did not run to an
+	// end (it timed out, was stopped or could not be started). Names stays empty if
+	// nothing else differs: the packages were installed, the proof was not finished.
+	CheckUnfinished bool
 }
 
 func (d *InstallDifference) Error() string {
@@ -879,11 +883,12 @@ func (s *Section) Verify(ctx context.Context, a *InstallAttempt) (*VerifiedInsta
 		detail = append(detail, "dpkg's journal is not empty")
 	}
 	chk, cerr := ranOK(s.run(ctx, checkCommand(), quick(limitCheck), nil))
+	unfinished := cerr != nil || chk.TimedOut || chk.Interrupted
 	if cerr != nil || !chk.Succeeded() || chk.StdoutCut || chk.StderrCut {
 		detail = append(detail, "apt-get check failed")
 	}
 	if len(detail) > 0 {
-		return nil, &InstallDifference{Names: sortedUnique(diff), Detail: strings.Join(detail, "; ")}
+		return nil, &InstallDifference{Names: sortedUnique(diff), Detail: strings.Join(detail, "; "), CheckUnfinished: unfinished}
 	}
 	return &VerifiedInstall{sec: s}, nil
 }

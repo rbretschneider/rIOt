@@ -683,7 +683,7 @@ func TestRun_PD_AC032_QA_OnlyTheNormalPackageIsInstalledTheHeldAndTheKernelAreNa
 	if rec.LeftOutCount != 2 || strings.Join(rec.LeftOutNames, " ") != "held-b linux-image-6.1.0-1-amd64" {
 		t.Errorf("[AC-032] left out %d %v", rec.LeftOutCount, rec.LeftOutNames)
 	}
-	if !strings.Contains(rec.Summary, "held: held-b") || !strings.Contains(rec.Summary, "kernel or GPU: linux-image-6.1.0-1-amd64") {
+	if !strings.Contains(rec.Summary, "held: held-b") || !strings.Contains(rec.Summary, "kernel/GPU: linux-image-6.1.0-1-amd64") {
 		t.Errorf("[AC-032] each reason must be named with its package: %q", rec.Summary)
 	}
 }
