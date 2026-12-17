@@ -305,7 +305,7 @@ func bulkPatchMode(body io.Reader) (string, bool) {
 	if mode == "" {
 		return models.OSUpdateModeFull, true
 	}
-	if !models.IsOSUpdateMode(mode) {
+	if !models.IsOSUpdateMode(mode) || models.IsNewOSUpdateMode(mode) {
 		return "", false
 	}
 	return mode, true

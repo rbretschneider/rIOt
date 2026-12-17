@@ -43,6 +43,15 @@ func writeRefusal(w http.ResponseWriter, a updatesview.Action) {
 // started, errNoSuchDevice for an unknown device, and any read error as is: a
 // fault answers 500, it never lets a command through unchecked.
 func (h *Handlers) checkNowRefusal(ctx context.Context, deviceID string) (*updatesview.Action, error) {
+	return h.actionRefusal(ctx, deviceID, func(a updatesview.Actions) updatesview.Action { return a.Check })
+}
+
+// securityOnlyRefusal is checkNowRefusal for Security only.
+func (h *Handlers) securityOnlyRefusal(ctx context.Context, deviceID string) (*updatesview.Action, error) {
+	return h.actionRefusal(ctx, deviceID, func(a updatesview.Actions) updatesview.Action { return a.SecurityOnly })
+}
+
+func (h *Handlers) actionRefusal(ctx context.Context, deviceID string, pick func(updatesview.Actions) updatesview.Action) (*updatesview.Action, error) {
 	ctx, cancel := context.WithTimeout(ctx, fleetUpdatesTimeout)
 	defer cancel()
 	now := h.clock()
@@ -64,11 +73,11 @@ func (h *Handlers) checkNowRefusal(ctx context.Context, deviceID string) (*updat
 			host.LastCheckAt = f.CheckAt
 		}
 	}
-	check := updatesview.ComputeActions(updatesview.ActionInputFor(host), now).Check
-	if check.Available {
+	decided := pick(updatesview.ComputeActions(updatesview.ActionInputFor(host), now))
+	if decided.Available {
 		return nil, nil
 	}
-	return &check, nil
+	return &decided, nil
 }
 
 // vetCheckNow handles everything a Check now request needs before it is
@@ -87,6 +96,31 @@ func (h *Handlers) vetCheckNow(w http.ResponseWriter, r *http.Request, deviceID 
 		return false
 	case err != nil:
 		slog.Error("check now: cannot decide", "device_id", deviceID, "error", err.Error())
+		http.Error(w, `{"error":"failed to create command"}`, http.StatusInternalServerError)
+		return false
+	case refusal != nil:
+		writeRefusal(w, *refusal)
+		return false
+	}
+	return true
+}
+
+// vetSecurityOnly handles everything a Security only request needs before it is
+// dispatched, as vetCheckNow does for Check now. The body has exactly the keys
+// action, params and confirm_host, and the params are exactly {"mode":"security_only"}:
+// no reboot, extra-updater or package key (the agent refuses them too).
+func (h *Handlers) vetSecurityOnly(w http.ResponseWriter, r *http.Request, deviceID string, body []byte, params map[string]interface{}) bool {
+	if !exactTopLevelKeys(body) || len(params) != 1 || params[models.ParamMode] != models.OSUpdateModeSecurityOnly {
+		dockerError(w, http.StatusBadRequest, "invalid_request")
+		return false
+	}
+	refusal, err := h.securityOnlyRefusal(r.Context(), deviceID)
+	switch {
+	case errors.Is(err, errNoSuchDevice):
+		dockerError(w, http.StatusNotFound, "device_not_found")
+		return false
+	case err != nil:
+		slog.Error("security only: cannot decide", "device_id", deviceID, "error", err.Error())
 		http.Error(w, `{"error":"failed to create command"}`, http.StatusInternalServerError)
 		return false
 	case refusal != nil:

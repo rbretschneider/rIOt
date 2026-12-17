@@ -142,3 +142,14 @@ func stripCase(s string) string {
 	}
 	return string(out)
 }
+
+// PATCH-DASH-001 slice 9 (AD-008): Security only runs no extra updater, so a host
+// with an enabled updater still gets the plain deadline and no stamp.
+func TestDispatch_PD_AC029_SecurityOnlyIsNeverExtended(t *testing.T) {
+	h := newHarness(t)
+	h.telemetryWith(models.ExtraReadinessEnabled)
+	cmd := h.dispatchOS(map[string]interface{}{"mode": "security_only"})
+	assert.NotContains(t, cmd.Params, models.ParamExtraUpdaterBudget, "[AC-029] no budget key for a new mode")
+	assert.Equal(t, models.ExecDeadlineSeconds(models.ActionOSUpdate, 0), cmd.ExecDeadlineS, "[AC-029] the deadline stays the plain 40 minutes")
+	assert.Equal(t, map[string]interface{}{"mode": "security_only"}, map[string]interface{}(cmd.Params))
+}
