@@ -207,4 +207,44 @@ describe('[PATCH-DASH-001 AC-025] both dialogs name the server and the result fo
     expect(await screen.findByRole('alert')).toHaveTextContent('Failed: odd report.')
     expect(screen.queryByTestId('security-result')).toBeNull()
   })
+
+  // AC-029 / ADD 6.5: the lines of a result (changes, not installed, sources) are lines on the page.
+  describe('a result of several lines keeps its line breaks', () => {
+    const finished = (step: string, message: string, status = 'succeeded') =>
+      command({ status, step, result_msg: message, exit_code: status === 'succeeded' ? 0 : 1 })
+    const lines = 'Installed 1 package. 1 security update was not installed. Use Patch everything.\nInstalled: sec-a 1 -> 2.'
+
+    it('for a success', async () => {
+      const done = finished('installed', lines)
+      mock.sendCommand.mockResolvedValue(done)
+      mock.getCommand.mockResolvedValue(done)
+      const user = userEvent.setup()
+      renderWithProviders(<UpdateActions host={ready()} />)
+      await user.click(screen.getByRole('button', { name: 'Security only' }))
+      await user.click(await screen.findByRole('button', { name: 'Install security updates' }))
+      expect(await screen.findByTestId('security-result')).toHaveClass('whitespace-pre-line')
+    })
+
+    it('for a notice', async () => {
+      const done = finished('installed_left_out', lines)
+      mock.sendCommand.mockResolvedValue(done)
+      mock.getCommand.mockResolvedValue(done)
+      const user = userEvent.setup()
+      renderWithProviders(<UpdateActions host={ready()} />)
+      await user.click(screen.getByRole('button', { name: 'Security only' }))
+      await user.click(await screen.findByRole('button', { name: 'Install security updates' }))
+      expect(await screen.findByTestId('security-result')).toHaveClass('whitespace-pre-line')
+    })
+
+    it('for a failure', async () => {
+      const failed = finished('verify_failed', 'Failed: the result differs from the plan: sec-a.\nInstalled: sec-a 1 -> 2.', 'failed')
+      mock.sendCommand.mockResolvedValue(failed)
+      mock.getCommand.mockResolvedValue(failed)
+      const user = userEvent.setup()
+      renderWithProviders(<UpdateActions host={ready()} />)
+      await user.click(screen.getByRole('button', { name: 'Security only' }))
+      await user.click(await screen.findByRole('button', { name: 'Install security updates' }))
+      expect(await screen.findByRole('alert')).toHaveClass('whitespace-pre-line')
+    })
+  })
 })

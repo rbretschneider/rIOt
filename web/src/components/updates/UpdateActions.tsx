@@ -25,7 +25,7 @@ import type { Command, UpdateHost } from '../../types/models'
 
 type Started = { kind: 'check' | 'security' | 'repair'; id: string }
 
-const NOTICE_CLASS = 'break-words rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-sm text-warn-fg'
+const NOTICE_CLASS = 'break-words whitespace-pre-line rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-sm text-warn-fg'
 
 /** The result line of a host action, or undefined for the default alert (a failure stays an alert). */
 function resultLine(kind: Started['kind'], c: Command) {
@@ -33,7 +33,7 @@ function resultLine(kind: Started['kind'], c: Command) {
   if (kind === 'repair') {
     if (normalizeStatus(c.status) !== 'succeeded') return undefined
     return (
-      <p role="status" className="break-words text-sm" data-testid="repair-result">
+      <p role="status" className="break-words whitespace-pre-line text-sm" data-testid="repair-result">
         {c.result_msg} {REPAIR_NOT_UPDATED_NOTE}
       </p>
     )
@@ -43,7 +43,7 @@ function resultLine(kind: Started['kind'], c: Command) {
   const result = normalizeStatus(c.status) === 'succeeded' ? securityResultKind(c.step) : null
   if (result === 'success') {
     return (
-      <p role="status" className="break-words text-sm" data-testid="security-result" data-kind="success">
+      <p role="status" className="break-words whitespace-pre-line text-sm" data-testid="security-result" data-kind="success">
         {c.result_msg}
       </p>
     )

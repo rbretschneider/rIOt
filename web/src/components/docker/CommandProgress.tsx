@@ -63,7 +63,7 @@ export default function CommandProgress({
               <span>{enumLabel('commandAction', c.action)}</span>
               <Badge category="commandStatus" value={c.status} />
             </div>
-            {c.result_msg && (renderResult?.(c) ?? <p role="alert">{c.result_msg}</p>)}
+            {c.result_msg && (renderResult?.(c) ?? <p role="alert" className="whitespace-pre-line">{c.result_msg}</p>)}
             {normalizeStatus(c.status) === 'queued' && (
               <Button
                 variant="secondary"
