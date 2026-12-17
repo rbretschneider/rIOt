@@ -1,11 +1,9 @@
-//go:build linux && qadefects
+//go:build linux
 
 package maintenance
 
-// Added by QA Engineer (PATCH-DASH-001 slice 9, round 3). RED on purpose, behind the tag
-// qadefects. Build with go test -c -tags qadefects ./internal/maintenance and run it in
-// the disposable rollback container with RIOT_PREVIOUS_HELPER set to a v2.91.0 helper
-// and -test.run QADefect.
+// Added by QA Engineer (PATCH-DASH-001 slice 9, round 3); DEF-10 of the QA report. It needs
+// the disposable rollback container with RIOT_PREVIOUS_HELPER set to a v2.91.0 helper.
 
 import (
 	"bytes"
@@ -15,12 +13,10 @@ import (
 	"time"
 )
 
-// Covers AC-071 and S9-15 (DEF-10, RED on purpose): a Security only run that never finished
-// leaves running.json. The documented procedure says: step 2, Patch everything first, then
-// step 3. Run exactly so with the real v2.91.0 helper, Check now is still refused naming
-// running.json, because Patch everything does not settle a plan running.json and step 3
-// keeps it. After the documented steps Check now must work.
-func TestRollback_PD_AC071_QADefect_AnUnfinishedRunIsSettledByTheDocumentedSteps(t *testing.T) {
+// Covers AC-071 and S9-15 (DEF-10): a Security only run that never finished leaves a version 4
+// running.json. After the documented steps 2 and 3 with the real v2.91.0 helper, Check now
+// must work, so step 3 must remove that file.
+func TestRollback_PD_AC071_QA_AnUnfinishedRunIsSettledByTheDocumentedSteps(t *testing.T) {
 	prev, uid, gid := rollbackFixture(t, false)
 	for _, dir := range []string{StateDir, rollbackPlanDir} {
 		for _, name := range mustReadDir(t, dir) {

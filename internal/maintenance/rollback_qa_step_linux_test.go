@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-func TestRollback_PD_AC071_QA_TheDocumentedStepKeepsRunningJsonCheckRecordsAndTheRunLimitHistory(t *testing.T) {
+func TestRollback_PD_AC071_QA_TheDocumentedStepRemovesAVersion4RunningJsonAndKeepsCheckRecordsAndTheRunLimitHistory(t *testing.T) {
 	_, _, gid := rollbackFixture(t, false)
 	for _, dir := range []string{StateDir, rollbackPlanDir} {
 		for _, name := range mustReadDir(t, dir) {
@@ -81,8 +81,8 @@ func TestRollback_PD_AC071_QA_TheDocumentedStepKeepsRunningJsonCheckRecordsAndTh
 	}
 
 	after := planDirSnapshot(t)
-	if _, ok := after["running.json"]; !ok {
-		t.Errorf("[AC-071] the documented step deleted running.json; the run it belongs to loses its result")
+	if _, ok := after["running.json"]; ok {
+		t.Errorf("[AC-071] the documented step must remove the version 4 running.json of an unfinished Security only run")
 	}
 	if _, ok := after[generatedID(3003)+".json"]; !ok {
 		t.Errorf("[AC-071] the documented step deleted a Check now record whose text contains the searched bytes")
@@ -99,7 +99,7 @@ func TestRollback_PD_AC071_QA_TheDocumentedStepKeepsRunningJsonCheckRecordsAndTh
 		t.Errorf("[AC-071] the run limit history of the old directory was touched: %v", rerr)
 	}
 	for name, data := range before {
-		if strings.HasPrefix(string(data), `{"version":4,`) && strings.HasSuffix(name, ".json") && name != "running.json" {
+		if strings.HasPrefix(string(data), `{"version":4,`) && strings.HasSuffix(name, ".json") {
 			if _, ok := after[name]; ok {
 				t.Errorf("[AC-071] %s starts with the version 4 bytes and was not deleted", name)
 			}
@@ -110,4 +110,35 @@ func TestRollback_PD_AC071_QA_TheDocumentedStepKeepsRunningJsonCheckRecordsAndTh
 func execSh(script string) (string, error) {
 	out, err := exec.Command("sh", "-c", script).CombinedOutput()
 	return string(out), err
+}
+
+// Covers AC-071 and S9-15: a running.json of version 3 (an unfinished Check now) is not
+// a Security only file and stays.
+func TestRollback_PD_AC071_QA_TheDocumentedStepKeepsAVersion3RunningJson(t *testing.T) {
+	_, _, gid := rollbackFixture(t, false)
+	for _, dir := range []string{StateDir, rollbackPlanDir} {
+		for _, name := range mustReadDir(t, dir) {
+			if err := os.Remove(filepath.Join(dir, name)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	plan, err := OpenPlanStoreAt(rollbackPlanDir, gid, existingDirHas(StateDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer plan.Close()
+	plan.journal = nil
+	rec := PlanRecord{Version: PlanVersionCheck, CommandID: generatedID(3011), Mode: PlanModeCheck, StartedAt: historyNow.Add(-time.Hour), UpdatedAt: historyNow.Add(-time.Hour), Phase: planPhaseAccepted, Outcome: "running"}
+	if err = plan.Begin(rec); err != nil {
+		t.Fatal(err)
+	}
+	before := planDirSnapshot(t)
+	if out, rerr := execSh(documentedStep); rerr != nil {
+		t.Fatalf("[AC-071] the documented step failed: %v\n%s", rerr, out)
+	}
+	after := planDirSnapshot(t)
+	if got, ok := after["running.json"]; !ok || !bytes.Equal(got, before["running.json"]) {
+		t.Errorf("[AC-071] the documented step touched the running.json of a Check now run")
+	}
 }

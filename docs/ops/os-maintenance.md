@@ -689,13 +689,13 @@ Security only installs the pending updates that a security source offers, as far
 - **Going back a release.** After a Security only run, the previous helper (v2.91.0, the release that has Check now) already has the records directory of the new actions and reads each file in it strictly. It does not know the fields of a Security only record, so it refuses Check now with `plan history entry ... is not usable: json: unknown field "plan"` (or another field) and writes no record, on every try. **Patch everything and Repair keep working**; so does the agent. To make Check now work again, root deletes the Security only records and nothing else, in this order:
 
   1. `systemctl is-active riot-maintenance` must print `inactive`. If it prints `active`, wait until the run has ended; deleting the files of a running run loses its result.
-  2. If the last Security only run on the device page was stopped or did not finish, run Patch everything or Repair package state from the page first, wait for it to end, and check step 1 again.
+  2. If the last Security only run on the device page was stopped or did not finish, run Patch everything or Repair package state from the page first, to settle the package state, wait for it to end, and check step 1 again. Step 3 then clears the unfinished Security only marker (`running.json` of version 4) as well.
   3. Delete the records of version 4 (Security only) at the top level of the directory:
 
-     `sudo find /var/lib/riot-maintenance-plan -maxdepth 1 -type f -name '*.json' ! -name running.json -exec grep -q '^{"version":4,' {} \; -delete
+     `sudo find /var/lib/riot-maintenance-plan -maxdepth 1 -type f -name '*.json' -exec grep -q '^{"version":4,' {} \; -delete
 `
 
-     It never touches `running.json`, the records of Check now (version 3) or the history that the run limit counts. Nothing else needs to be done. No script or binary is needed. A helper from before v2.91.0 does not use the directory and is not affected. CI runs the real v2.91.0 helper through this sequence.
+     It deletes only files that start with the version 4 bytes, so the records of Check now (version 3), a `running.json` of Check now and the history that the run limit counts stay. Run it only with the unit inactive (step 1): it also deletes the `running.json` of an unfinished Security only run, and that is only safe when no run is writing it. Nothing else needs to be done. No script or binary is needed. A helper from before v2.91.0 does not use the directory and is not affected. CI runs the real v2.91.0 helper through this sequence.
 - **Operator steps.** Re-run `install.sh` as root on each apt host once, so the new helper is installed. Automatic patching still sends only `full`; Check now is not affected.
 
 ## Validation gate and remaining operational risks

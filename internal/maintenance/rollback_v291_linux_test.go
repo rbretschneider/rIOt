@@ -29,7 +29,7 @@ import (
 // documentedStep is the command of the root procedure "Going back a release" in
 // docs/ops/os-maintenance.md, step 3, without the sudo. TestRollback_PD_AC071_TheDocumentedStepIsTheOneTheTestRuns
 // keeps the doc and this constant the same.
-const documentedStep = "find /var/lib/riot-maintenance-plan -maxdepth 1 -type f -name '*.json' ! -name running.json -exec grep -q '^{\"version\":4,' {} \\; -delete"
+const documentedStep = "find /var/lib/riot-maintenance-plan -maxdepth 1 -type f -name '*.json' -exec grep -q '^{\"version\":4,' {} \\; -delete"
 
 // checkKept is the id of the Check now record that the documented step must keep.
 var checkKept = generatedID(2100)
@@ -80,6 +80,15 @@ func TestRollback_PD_AC071_V291AfterASecurityOnlyRecordPatchEverythingWorksAndCh
 	}
 	defer plan.Close()
 	plan.journal = nil
+	chk := PlanRecord{Version: PlanVersionCheck, CommandID: checkKept, Mode: PlanModeCheck, StartedAt: historyNow.Add(-3 * time.Hour), UpdatedAt: historyNow.Add(-3 * time.Hour), Phase: planPhaseAccepted, Outcome: "running"}
+	if err = plan.Begin(chk); err != nil {
+		t.Fatal(err)
+	}
+	chkEnd := chk.StartedAt.Add(time.Minute)
+	chk.UpdatedAt, chk.FinishedAt, chk.Phase, chk.Outcome, chk.Result, chk.Summary = chkEnd, &chkEnd, planPhaseFinished, "success", PlanResultRefreshed, "Lists refreshed, nothing installed."
+	if err = plan.Finish(chk); err != nil {
+		t.Fatal(err)
+	}
 	done := PlanRecord{Version: PlanVersionSecurityOnly, CommandID: generatedID(2101), Mode: PlanModeSecurityOnly, StartedAt: historyNow.Add(-2 * time.Hour), UpdatedAt: historyNow.Add(-2 * time.Hour), Phase: planPhaseAccepted, Outcome: "running"}
 	if err = plan.Begin(done); err != nil {
 		t.Fatal(err)
@@ -92,15 +101,6 @@ func TestRollback_PD_AC071_V291AfterASecurityOnlyRecordPatchEverythingWorksAndCh
 	}
 	open := PlanRecord{Version: PlanVersionSecurityOnly, CommandID: generatedID(2102), Mode: PlanModeSecurityOnly, StartedAt: historyNow.Add(-time.Hour), UpdatedAt: historyNow.Add(-time.Hour), Phase: "install", Outcome: "running"}
 	if err = plan.Begin(open); err != nil {
-		t.Fatal(err)
-	}
-	chk := PlanRecord{Version: PlanVersionCheck, CommandID: checkKept, Mode: PlanModeCheck, StartedAt: historyNow.Add(-3 * time.Hour), UpdatedAt: historyNow.Add(-3 * time.Hour), Phase: planPhaseAccepted, Outcome: "running"}
-	if err = plan.Begin(chk); err != nil {
-		t.Fatal(err)
-	}
-	chkEnd := chk.StartedAt.Add(time.Minute)
-	chk.UpdatedAt, chk.FinishedAt, chk.Phase, chk.Outcome, chk.Result, chk.Summary = chkEnd, &chkEnd, planPhaseFinished, "success", PlanResultRefreshed, "Lists refreshed, nothing installed."
-	if err = plan.Finish(chk); err != nil {
 		t.Fatal(err)
 	}
 	before := planDirSnapshot(t)
@@ -142,7 +142,8 @@ func TestRollback_PD_AC071_V291AfterASecurityOnlyRecordPatchEverythingWorksAndCh
 	}
 
 	// 3. The documented step 3 (steps 1 and 2 are checks on a real host): only the
-	// records of version 4 go; running.json and the Check now records stay.
+	// files of version 4 go (the finished record and the unfinished run's running.json);
+	// the Check now record stays.
 	out, rerr2 := exec.Command("sh", "-c", documentedStep).CombinedOutput()
 	if rerr2 != nil {
 		t.Fatalf("[AC-071] the documented step failed: %v\n%s", rerr2, out)
@@ -150,6 +151,9 @@ func TestRollback_PD_AC071_V291AfterASecurityOnlyRecordPatchEverythingWorksAndCh
 	left := mustReadDir(t, rollbackPlanDir)
 	if _, kept := slicesIndex(left, checkKept+".json"); !kept {
 		t.Errorf("[AC-071] the documented step deleted a Check now record: %v", left)
+	}
+	if _, still := slicesIndex(left, "running.json"); still {
+		t.Errorf("[AC-071] the documented step left the version 4 running.json: %v", left)
 	}
 	if _, gone := slicesIndex(left, generatedID(2101)+".json"); gone {
 		t.Errorf("[AC-071] the documented step left the Security only record: %v", left)
