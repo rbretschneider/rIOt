@@ -43,17 +43,17 @@ No new sudoers line, dependency or migration. Requests, records and commands of 
 
 ## Version mixes
 
-New agent + old helper: R3 helper too old (or R2 for an empty list). Old agent + new helper: the agent sends nothing new; the server reads no marker and says "agent too old". New server + old agent: same. Old server + new agent: ignores the new fields. Old helper after a rollback: never sees a plan record (own directory); proven by the previous-helper test.
+New agent + old helper: R3 helper too old (or R2 for an empty list). Old agent + new helper: the agent sends nothing new; the server reads no marker and says "agent too old". New server + old agent: same. Old server + new agent: ignores the new fields. Old helper after a rollback: v2.90.0 never sees a plan record (it has no such directory), proven by the previous-helper test. v2.91.0 has the directory and reads it strictly, so it refuses Check now beside a Security only record until root deletes the records; Patch everything keeps working (fix round 1, S9-05).
 
 ## Deviations from the ADD (architect review)
 
 1. Record fields `Step` and `LeftOutNames` are added to the plan record (ADD 5.3 has no step field); the step comes from fields only. The Go field is `LeftOutCount` (json `left_out`) to avoid a name clash with the library type.
 2. The marker `agent_security_only` in `patch_actions`, added only when the helper answered with a non-empty list; it is never an action. Needed to tell which side is old (R2 against R3).
-3. `Verify` is skipped for an install that timed out or was interrupted, to keep the 33:45 budget; the result is then `verify_failed`, never `installed`.
+3. `Verify` is skipped for an install that timed out or was interrupted, to keep the 33:45 budget; the result is then `install_failed` (the install step did not end well), never `installed` and never `verify_failed`. A run whose verify ran and failed is `verify_failed`.
 4. After an agent or service stop, no apt command is started.
 5. `CommandProgress` (shared) got an optional `renderResult` prop.
 6. The `limit*` constants moved from `section.go` to `planbudget.go`.
-7. An os_update recovery marker for a Security only command whose plan record is missing falls to the old recovery path (edge case, no installs happen there).
+7. CHANGED in fix round 1 (S9-04): the in-flight marker records the mode. A Security only marker is recovered only from the plan store; a marker without a mode looks in both stores once more before it reports. The old recovery path is never used for a Security only command.
 
 ## Existing assertions changed, and why
 
@@ -80,3 +80,62 @@ New agent + old helper: R3 helper too old (or R2 for an empty list). Old agent +
 - Probe: a host with a held or pinned member of a family; a refresh that fails halfway; a stop of the agent or `riot-maintenance` mid-install (check `dpkg --audit`, locks, `running.json`).
 - The first run after `install.sh` is the first time root installs from its own plan: watch it on one host before the fleet.
 - Not provable here: a real kernel package install, real network mirrors, an actual systemd stop at 35 min.
+
+## Fix round 1
+
+Cause: QA verdict FAIL on the texts (`docs/qa/PATCH-DASH-001-s9-qa-report.md`, section 12) and the security review APPROVED WITH CONDITIONS (`docs/security/PATCH-DASH-001-s9-code-review.md`, S9-01 to S9-13, conditions C35 to C39). Commits are `[PATCH-DASH-001] fix:`, `test:` and `docs:` on top of the merge of main.
+
+### QA defects
+
+| Item | Change | Test |
+|---|---|---|
+| DEF-1 nothing to do | "Nothing to do. No security updates are available." only when proven; "...for the packages that could be compared." for rebuilt Pi packages | `TestRun_PD_AC033_QADefect_ProvenNoneReadsNothingToDo`, fixture `TestApt_PD_AC033_AfterTheInstallNothingIsLeftAndNoneIsProven` |
+| DEF-2 left out, way out | "M security updates were not installed. Use Patch everything." (held: "They are held on this host."); with M = 0 and a dropped list: "A security list was not counted, so there may be more security updates. Use Patch everything." | `TestRun_PD_AC077_QADefect_LeftOutResultsSayHowToInstallThem`, `TestRun_PD_AC077_ADD65_HeldUpdatesAreHeldOnThisHost` |
+| DEF-3 version lines | "name old -> new", ten, then "and N more" | `TestRun_PD_AC029_QADefect_InstalledResultListsVersionChanges`, `TestRun_PD_AC029_DEF3_MoreThanTenChangesEndWithAndNMore` |
+| DEF-4 sources line, key sentence, reason for "not counted" | "Security lists from: SRC (KEY)." from `SecurityLists.Sources()`; the key sentence; "Not counted as security: SRC (reason)." | `TestRun_PD_AC033_QADefect_ResultNamesTheSecurityListSources`, `TestResultText_PD_AC033_ADD65_DroppedListAndSourceLines` |
+| DEF-5 R11 | `models.RefusalMessageSecurityOnly`: "Nothing was installed. This also needs: X. Use Patch everything." (no "Select them too"); R13 appends the bounded reason | `TestRun_PD_AC045_QADefect_SecurityOnlyR11DoesNotTellToSelect`, the R13 prefix test in `worker_qa_test.go` |
+| DEF-6 family Detail, held member | the left-out text names the blocker in brackets ("zfs: zfs-dkms held"), also for a current held member | `TestRun_PD_AC075_QADefect_ACurrentHeldMemberIsNamed` |
+| DEF-7 false claims in docs and report | ops doc, CHANGELOG, README and this report corrected (source/signature claim, "a kill puts the list times back", rollback claim, deviations 3 and 7) | review of the diff |
+
+The six red tests of `worker_qa_defects_test.go` lost their `qadefects` build tag and run in the normal suite. Developer assertions on the old wording changed narrowly (`worker_test.go`, `worker_qa_test.go`).
+
+### Security review
+
+| Item | Change | Test |
+|---|---|---|
+| S9-01 + C35 | the install command of the new modes carries `-o Dpkg::Use-Pty=0` (`installFront` in `planargv.go`); argv golden, `planCommandAllowed` and the table note of the ops doc updated; v1/v2 argv unchanged (the `full` path keeps the issue, a separate story) | golden in `planargv_test.go`, `qa_plan_more_test.go`; real apt `TestApt_PD_AC076_C35_AStoppedInstallLeavesNoDpkgAliveAndRepairWorksAtOnce`. Without the option the same fixture fails ("dpkg 845 sleep 847" alive after the run returned), with it it passes on bookworm and trixie |
+| S9-02 + C36 | a left-out item that a counted list offers is a security update not installed, with its reason (kept back by apt or held back by a pin, held, needs its family); never "not part of the security set" | `TestRun_PD_AC077_S902_AKeptBackSecurityUpdateIsNamedAsNotInstalled`; real apt `TestApt_PD_AC077_C36_APinnedSecurityUpdateIsNamedAsNotInstalled` |
+| S9-03 + C37 | agent limit for a new-mode update is `PlanRunEndsByItself()` + 1 min = 34:55 (`newModeAgentHardMax`); an error of the wait for any non-check mode returns Detached and recovers from root's record, never a made-up result | `TestSecurityOnly_PD_AC063_S903_TheAgentWaitsLongerThanTheLongestRun` (ties the numbers), `TestSecurityOnly_PD_AC063_QA_ADeadlineHandsTheRunBackAsDetachedAndInventsNoResult` (replaces the old timeout-result test on purpose) |
+| S9-04 + C38 (deviation 7 changed) | `inflightMarker.Mode` (additive, `omitempty`); a security_only marker is recovered from the plan store only; a marker without a mode looks in both stores once more | `TestRecoverInterruptedCommands_PD_AC051_S904_*` (three tests), `TestMarkerMode_PD_AC051_S904_OnlyNewModesAreRecorded` |
+| S9-05 + C39 | no change to v2.91.0 is possible, so documented: ops doc "Going back a release", CHANGELOG and README name the effect on Check now and the one root step; CI pins v2.91.0 as well (v2.90.0 kept, both counted so that a renamed test cannot go green by matching nothing) | `TestRollback_PD_AC071_V291AfterASecurityOnlyRecordPatchEverythingWorksAndCheckNowNeedsTheDocumentedStep` (real v2.91.0 binary: announces 1,2,3; Patch everything works; Check now refused with "unknown field" and the directory unchanged; works after the documented step) |
+| S9-06 | the stopped-before-install text says nothing about marks; the text after an install started names them | `TestRun_PD_AC077_S906_AStopBeforeTheInstallSaysNothingAboutMarks`, `TestRun_PD_AC076_QA_*` stop tests |
+| S9-07, S9-08 | the sources line, key sentence and version changes (as DEF-3 and DEF-4) | `TestResultText_PD_AC033_ADD65_DroppedListAndSourceLines`, `TestRun_PD_AC029_DEF3_MoreThanTenChangesEndWithAndNMore` |
+| S9-09 | `execute` order: result, close section, refresh, then the record is final | same test |
+| S9-10 | `now()` keeps the monotonic reading; only record timestamps are converted to UTC | `TestRun_PD_AC070_S910_TheRunClockKeepsTheMonotonicReading` |
+| S9-11 | one deadline per step: the early reads share `limitState`, the list reads `limitList` (R13 "the lists were not read in time"); the 14:45 ceiling stays true | `TestRun_PD_AC070_S911_TheEarlyReadsShareOneDeadline`, the budget table test |
+| S9-12 | marks sentence on failed texts, install-could-not-start text, R13 detail in the Summary, dialogs name the host, a result is styled by status and step, advice after a killed run is Repair | `TestSecurityOnly_PD_AC063_S912_TheAdviceAfterAKilledRunIsRepair`, three tests in `UpdateActions.security.test.tsx` |
+| S9-13 | comments of `patch_steps.go`, `security_only.go` and the docs sentences of ADD 12.4 rule 27 corrected or added to the ops doc | review of the diff |
+
+The tests of the Security only worker, agent and web changes were renamed to the FRD numbering (AC-029 results, AC-033 none proven, AC-040 refresh failure, AC-049 plan differs, AC-051 restart, AC-054 plain text, AC-068 closed parameters, AC-070 time, AC-071 previous helper, AC-075 family, AC-076 interrupted run, AC-077 first line). The bracket tags inside messages of older tests were not changed.
+
+### Found while running the fixtures
+
+The real-apt fixture host `failMarksHost` (QA file `apt_fixture_qa_linux_test.go`) returned without running the apt-mark command and so never closed the lock descriptors that the section had duplicated for it; the test process kept the dpkg lock and every later fixture failed in its set-up. The double now closes the descriptors. This is a test fix only: the shipping host (`cmd/riot-maintenance`) closes them after each command.
+
+### Deviation list after fix round 1
+
+Deviations 1 to 6 as before. Deviation 3: the result for a cut install is `install_failed`, not `verify_failed`. Deviation 7: changed (see S9-04). New: the install command of the new modes has an extra option (S9-01, decided by the architect); the previous-helper CI step now runs two releases.
+
+### Not done
+
+- The `full` path keeps the pty problem of S9-01 (rule 7 of the ADD forbids changing the v1/v2 argv); it is for a separate story.
+- Slice 8 library fixtures were not run here (GitHub ran them green).
+
+### Test runs of fix round 1
+
+- Windows `go test -count=1 ./...`: all packages ok. `go vet ./...` for linux amd64, linux arm64, darwin arm64 and linux amd64 with `-tags aptfixture`: clean.
+- Linux `-race -count=1 -timeout 40m` in golang:1.26 (linux/amd64) for `./internal/maintenance/...`, `./cmd/riot-maintenance/...`, `./internal/agent/...`, `./internal/models/...`: as root all ok (maintenance 203 s, agent 677 s); as uid 1000 all ok (agent 605 s).
+- Real apt, `planrun.test` with `-tags aptfixture`: 12 of 12 passed on bookworm (apt 2.6) and on trixie (apt 3.0), including C35 and C36 and the stop at every command.
+- Previous helper, real binaries built from the tags: v2.90.0 (4 tests) and v2.91.0 (the new rollback test) passed in debian:bookworm-slim. CI runs both and counts the passes.
+- Web: `tsc` clean, vitest 152 files and 2694 tests passed, `npm run build` ok.
+- Not run: slice 8 library fixtures (GitHub ran them green), PostgreSQL tests (no query changed).
