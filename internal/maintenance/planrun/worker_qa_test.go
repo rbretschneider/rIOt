@@ -30,14 +30,15 @@ type pkg struct {
 type qaWorld struct {
 	*world
 	pkgs      []pkg
-	aptConfig string        // replaces the recorded apt-config dump when set
-	extraP    string        // extra "Inst" lines in the proof, to make it differ from T
-	extraNew  int           // how many of them are new packages (for the summary line)
-	list      string        // replaces the generated security list when set
-	osRelease string        // replaces the os-release text when set
-	aptVer    string        // the installed version of apt, 3.0.4 when empty
-	lockErr   error         // TakeLocks fails with it when set
-	jump      time.Duration // added to the clock once the install ran
+	aptConfig string                  // replaces the recorded apt-config dump when set
+	extraP    string                  // extra "Inst" lines in the proof, to make it differ from T
+	extraNew  int                     // how many of them are new packages (for the summary line)
+	list      string                  // replaces the generated security list when set
+	osRelease string                  // replaces the os-release text when set
+	aptVer    string                  // the installed version of apt, 3.0.4 when empty
+	lockErr   error                   // TakeLocks fails with it when set
+	jump      time.Duration           // added to the clock once the install ran
+	refresh2  *maintenance.PlanOutput // the answer of a refresh after the install, when set
 }
 
 func (q *qaWorld) Now() time.Time {
@@ -179,6 +180,9 @@ func (q *qaWorld) Run(ctx context.Context, cmd maintenance.HostCommand) (mainten
 	case strings.HasSuffix(path, "apt-get"):
 		switch {
 		case strings.HasSuffix(args, " update"):
+			if w.installed && q.refresh2 != nil {
+				return reply(*q.refresh2)
+			}
 			return reply(w.refresh)
 		case strings.HasSuffix(args, "dist-upgrade"):
 			return reply(maintenance.PlanOutput{Stdout: q.plan(nil, "", 0)})
@@ -271,6 +275,9 @@ func TestRun_PD_AC057_QA_LeftOutNamesStopAtOneHundredAndTheCountIsExact(t *testi
 			}
 			if store.final == nil {
 				t.Error("[AC-057] the record was not accepted by the store")
+			}
+			if got := strings.Count(rec.Summary, "linux-image-"); got != models.MaxRefusalNames || !strings.Contains(rec.Summary, fmt.Sprintf("and %d more", n-models.MaxRefusalNames)) {
+				t.Errorf("[AC-057] a message lists at most %d names, then \"and N more\": %d names in %q", models.MaxRefusalNames, got, rec.Summary)
 			}
 			if strings.Contains(rec.Summary, "No security updates are available") {
 				t.Errorf("[AC-077] %d left out must never read as none available: %q", n, rec.Summary)
@@ -674,5 +681,31 @@ func TestRun_PD_AC032_QA_OnlyTheNormalPackageIsInstalledTheHeldAndTheKernelAreNa
 	}
 	if !strings.Contains(rec.Summary, "held: held-b") || !strings.Contains(rec.Summary, "kernel or GPU: linux-image-6.1.0-1-amd64") {
 		t.Errorf("[AC-032] each reason must be named with its package: %q", rec.Summary)
+	}
+}
+
+// Covers AC-040 and AC-052 (refresh fails halfway, after the run): the second refresh is
+// strict too. A failure puts the list times back and the run stays installed.
+func TestRun_PD_AC040_QA_AFailedPostRunRefreshPutsTheListTimesBackAndKeepsTheResult(t *testing.T) {
+	for name, out := range map[string]maintenance.PlanOutput{
+		"exit 100":                  {ExitCode: 100, Stderr: "E: failed"},
+		"exit 0 with Err on stdout": {Stdout: "Err:1 file:/srv/main ./ InRelease\n  failed\n"},
+		"exit 0 with a warning":     {Stderr: "W: Failed to fetch file:/srv/main\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			q := newQAWorld(t, secPkgs(1))
+			q.fpAfterInstall = "fp2"
+			bad := out
+			q.refresh2 = &bad
+			worker, _, ages := newWorker(t, q.world)
+			worker.Host = q
+			rec, err := worker.Run(context.Background(), request())
+			if err != nil || rec.Result != maintenance.PlanResultInstalled {
+				t.Fatalf("[AC-040] result %q err %v\n%s", rec.Result, err, rec.Summary)
+			}
+			if ages.restored != 1 || ages.touched != 1 {
+				t.Errorf("[AC-040] the failed second refresh must put the list times back and not touch the stamp: restored %d touched %d", ages.restored, ages.touched)
+			}
+		})
 	}
 }
