@@ -16,32 +16,13 @@ func (c *DiskCollector) Collect(ctx context.Context) (interface{}, error) {
 	info := &models.DiskInfo{}
 
 	// Collect all mount points (all=true) so FUSE-based pools like
-	// fuse.mergerfs are included. Filter out virtual/pseudo filesystems
-	// and deduplicate by mount point.
-	skipFS := map[string]bool{
-		"tmpfs": true, "devtmpfs": true, "sysfs": true, "proc": true,
-		"devpts": true, "securityfs": true, "cgroup": true, "cgroup2": true,
-		"pstore": true, "debugfs": true, "tracefs": true, "configfs": true,
-		"fusectl": true, "mqueue": true, "hugetlbfs": true, "binfmt_misc": true,
-		"autofs": true, "efivarfs": true, "ramfs": true, "overlay": true,
-		"nsfs": true, "fuse.lxcfs": true, "fuse.gvfsd-fuse": true,
-	}
-	netFS := map[string]bool{
-		"nfs": true, "nfs4": true, "cifs": true, "smb": true,
-		"sshfs": true, "fuse.sshfs": true,
-	}
+	// fuse.mergerfs are included. SkipPartition filters out virtual/pseudo
+	// and read-only filesystems; deduplicate by mount point.
 	seen := make(map[string]bool)
 	partitions, err := disk.PartitionsWithContext(ctx, true)
 	if err == nil {
 		for _, p := range partitions {
-			if skipFS[p.Fstype] || seen[p.Mountpoint] {
-				continue
-			}
-			if strings.HasPrefix(p.Mountpoint, "/proc") ||
-				strings.HasPrefix(p.Mountpoint, "/sys") ||
-				strings.HasPrefix(p.Mountpoint, "/dev") ||
-				strings.HasPrefix(p.Mountpoint, "/run/lock") ||
-				strings.HasPrefix(p.Mountpoint, "/snap/") {
+			if SkipPartition(p) || seen[p.Mountpoint] {
 				continue
 			}
 			usage, err := disk.UsageWithContext(ctx, p.Mountpoint)
@@ -58,7 +39,7 @@ func (c *DiskCollector) Collect(ctx context.Context) (interface{}, error) {
 				FreeGB:         float64(usage.Free) / 1024 / 1024 / 1024,
 				UsagePercent:   usage.UsedPercent,
 				MountOptions:   strings.Join(p.Opts, ","),
-				IsNetworkMount: netFS[p.Fstype],
+				IsNetworkMount: IsNetworkFS(p.Fstype),
 				IsPool:         models.IsPoolFilesystem(p.Fstype, p.Device),
 			})
 		}
@@ -75,4 +56,44 @@ func (c *DiskCollector) Collect(ctx context.Context) (interface{}, error) {
 	}
 
 	return info, nil
+}
+
+// pseudoFS lists virtual filesystems that never hold user data. devfs is the
+// macOS/BSD /dev; autofs covers macOS "map auto_home" style automounts.
+var pseudoFS = map[string]bool{
+	"tmpfs": true, "devtmpfs": true, "devfs": true, "sysfs": true, "proc": true,
+	"devpts": true, "securityfs": true, "cgroup": true, "cgroup2": true,
+	"pstore": true, "debugfs": true, "tracefs": true, "configfs": true,
+	"fusectl": true, "mqueue": true, "hugetlbfs": true, "binfmt_misc": true,
+	"autofs": true, "efivarfs": true, "ramfs": true, "overlay": true,
+	"nsfs": true, "fuse.lxcfs": true, "fuse.gvfsd-fuse": true, "squashfs": true,
+}
+
+var networkFS = map[string]bool{
+	"nfs": true, "nfs4": true, "cifs": true, "smb": true, "smbfs": true,
+	"sshfs": true, "fuse.sshfs": true,
+}
+
+// IsNetworkFS reports whether fstype is a network filesystem.
+func IsNetworkFS(fstype string) bool { return networkFS[fstype] }
+
+// SkipPartition reports whether a partition should be left out of disk
+// reporting and disk-usage alerts: pseudo filesystems, kernel mount trees,
+// and read-only mounts (macOS simulator runtimes, snaps, ISO images), which
+// are full by design and can never be filled further.
+func SkipPartition(p disk.PartitionStat) bool {
+	if pseudoFS[p.Fstype] {
+		return true
+	}
+	for _, prefix := range []string{"/proc", "/sys", "/dev", "/run/lock", "/snap/"} {
+		if strings.HasPrefix(p.Mountpoint, prefix) {
+			return true
+		}
+	}
+	for _, opt := range p.Opts {
+		if opt == "ro" {
+			return true
+		}
+	}
+	return false
 }
