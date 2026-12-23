@@ -20,7 +20,10 @@ func closedSetViolations() map[string]map[string]interface{} {
 		"boolean mode":                {"mode": true},
 		"unknown mode":                {"mode": "nonsense"},
 		"empty mode":                  {"mode": ""},
-		"mode of a later slice":       {"mode": "security_only"},
+		"mode of a later slice":       {"mode": "selected_later"},
+		"security_only with a reboot key":   {"mode": "security_only", "reboot_if_required": false},
+		"security_only with extras key":     {"mode": "security_only", "exclude_extra_updaters": false},
+		"security_only with packages":       {"mode": "security_only", "packages": []interface{}{"curl"}},
 		"selected without a package":  {"mode": "selected"},
 		"unknown key without a mode":  {"moed": "repair"},
 		"unknown key with a mode":     {"mode": "full", "force": true},
@@ -99,18 +102,39 @@ func TestCheckOSUpdateParams_PD_AC068_TodaysShapesPass(t *testing.T) {
 }
 
 func TestCheckOSUpdateParams_PD_AC068_PackagesNeedSelectedMode(t *testing.T) {
-	// No slice lists "selected" yet, so the rule is pinned through the mode list:
-	// the combination is refused until a later slice adds the mode on purpose.
-	assert.False(t, IsOSUpdateMode(OSUpdateModeSelected), "[AC-068] selected is not in the closed list of today")
-	assert.False(t, IsOSUpdateMode(OSUpdateModeSecurityOnly), "[AC-068] security_only is not in the closed list of today")
-	assert.Equal(t, []string{"full", "security", "repair"}, OSUpdateModes, "[AC-068] the closed list is exactly today's three modes")
+	// Slice 9 lists security_only; selected (slice 10) is still not in the list, so
+	// the packages key stays refused.
+	assert.False(t, IsOSUpdateMode(OSUpdateModeSelected), "[AC-068] selected is not in the closed list until slice 10")
+	assert.True(t, IsOSUpdateMode(OSUpdateModeSecurityOnly), "[AC-068] security_only is in the closed list since slice 9")
+	assert.Equal(t, []string{"full", "security", "repair", "security_only"}, OSUpdateModes, "[AC-068] the closed list is the three old modes and security_only")
 }
 
 func TestIsOSUpdateMode_PD_AC068_ExactMatchOnly(t *testing.T) {
-	for _, mode := range []string{"full", "security", "repair"} {
+	for _, mode := range []string{"full", "security", "repair", "security_only"} {
 		assert.True(t, IsOSUpdateMode(mode), "[AC-068] %s is a known mode", mode)
 	}
-	for _, mode := range []string{"", "FULL", "Full", " full", "full ", "fullx", "security_only"} {
+	for _, mode := range []string{"", "FULL", "Full", " full", "full ", "fullx", "selected", "Security_Only"} {
 		assert.False(t, IsOSUpdateMode(mode), "[AC-068] %q is not a known mode", mode)
+	}
+}
+
+func TestCheckOSUpdateParams_PD_AC068_SecurityOnlyIsClosedAndTakesNoKeyButMode(t *testing.T) {
+	assert.NoError(t, CheckOSUpdateParams(map[string]interface{}{"mode": "security_only"}, false), "[AC-068] the client request is mode alone")
+	assert.NoError(t, CheckOSUpdateParams(map[string]interface{}{"mode": "security_only"}, true), "[AC-068] and so is the agent's")
+	for _, key := range []string{"reboot_if_required", "exclude_extra_updaters", "include_reboot_class", "extra_updater_budget"} {
+		for _, value := range []interface{}{true, false} {
+			assert.Error(t, CheckOSUpdateParams(map[string]interface{}{"mode": "security_only", key: value}, true),
+				"[AC-068] security_only with %s=%v must be refused, whatever the value", key, value)
+		}
+	}
+	assert.True(t, IsNewOSUpdateMode("security_only") && IsNewOSUpdateMode("selected") && !IsNewOSUpdateMode("full"), "[AC-068] the new modes are exactly these two")
+}
+
+func TestPatchSteps_PD_AC060_FailureStepsAreClosed(t *testing.T) {
+	for _, s := range []string{PatchStepDownloadFailed, PatchStepInstallFailed, PatchStepVerifyFailed} {
+		assert.True(t, IsPatchFailureStep(s), "[AC-060] %s is a failure step", s)
+	}
+	for _, s := range []string{"", "installed", "refused_busy", "nothing_to_do", "verify", "Install_Failed"} {
+		assert.False(t, IsPatchFailureStep(s), "[AC-060] %q is not a failure step", s)
 	}
 }

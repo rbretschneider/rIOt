@@ -66,6 +66,16 @@ func (h *Handlers) SendCommand(w http.ResponseWriter, r *http.Request) {
 	if req.Action == models.ActionOSCheckUpdates && !h.vetCheckNow(w, r, deviceID, body, req.Params) {
 		return
 	}
+	newMode := false
+	if req.Action == "os_update" {
+		mode, _ := req.Params[models.ParamMode].(string)
+		if newMode = models.IsNewOSUpdateMode(mode); newMode && (mode != models.OSUpdateModeSecurityOnly || !h.vetSecurityOnly(w, r, deviceID, body, req.Params)) {
+			if mode != models.OSUpdateModeSecurityOnly {
+				dockerError(w, http.StatusBadRequest, "invalid_request")
+			}
+			return
+		}
+	}
 	if req.Params == nil {
 		req.Params = make(map[string]interface{})
 	}
@@ -74,7 +84,7 @@ func (h *Handlers) SendCommand(w http.ResponseWriter, r *http.Request) {
 	// since PATCH-FLOW-001 (BR-003 amends PATCH-GATE BR-005), from a validated
 	// reboot_if_required=true on a manual run. Enforced at the API boundary
 	// rather than trusting UI callers; nothing is trusted from the request body.
-	if req.Action == "os_update" {
+	if req.Action == "os_update" && !newMode {
 		rejection, err := h.applyManualOSUpdateAuth(r.Context(), deviceID, req.Params)
 		if err != nil {
 			http.Error(w, `{"error":"failed to create command"}`, http.StatusInternalServerError)

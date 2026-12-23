@@ -84,11 +84,11 @@ func TestHelperCapabilities_PD_AC052_QA_HowOftenTheHelperIsStarted(t *testing.T)
 		cancel()
 		cut := apt()
 		rig.a.stampPatchActions(cancelled, cut)
-		assert.Equal(t, models.PatchActionList{"check"}, *cut.PatchActions, "a cut question has no answer: root decides again, so this agent lists what it can send")
+		assert.Equal(t, models.PatchActionList{"check", "security_only"}, *cut.PatchActions, "a cut question has no answer: root decides again, so this agent lists what it can send")
 		info := apt()
 		rig.a.stampPatchActions(context.Background(), info)
 		assert.EqualValues(t, 2, rig.capCalls.Load(), "a working helper must not stay hidden for ten minutes because one question was cut")
-		assert.Equal(t, models.PatchActionList{"check"}, *info.PatchActions)
+		assert.Equal(t, models.PatchActionList{"check", "security_only"}, *info.PatchActions)
 	})
 
 	t.Run("[AC-052] an empty answer is unreadable and reports []", func(t *testing.T) {
@@ -139,7 +139,7 @@ func TestDerivePatchActions_PD_AC052_QA_HostileCapabilityAnswers(t *testing.T) {
 			if ok {
 				// A parsable answer may list 3; only then is "check" legal.
 				for _, a := range got {
-					assert.Contains(t, []string{"check", "security_only", "selected"}, a)
+					assert.Contains(t, []string{"check", "security_only", "selected", "agent_security_only"}, a)
 				}
 				return
 			}
@@ -147,13 +147,13 @@ func TestDerivePatchActions_PD_AC052_QA_HostileCapabilityAnswers(t *testing.T) {
 		})
 	}
 
-	t.Run("[AC-052] the shipped table lists only the action that code sends", func(t *testing.T) {
+	t.Run("[AC-052] the shipped table lists only the actions that code sends", func(t *testing.T) {
 		for _, entry := range patchActionTable {
-			assert.Equal(t, entry.action == "check", entry.agentSends, entry.action)
+			assert.Equal(t, entry.action == "check" || entry.action == "security_only", entry.agentSends, entry.action)
 		}
 		caps, ok := parseCapabilities("request-versions=1,2,3,4,5\nextra-updaters=dietpi\n")
 		require.True(t, ok)
-		assert.Equal(t, []string{"check"}, derivePatchActions(patchActionTable, caps, ok))
+		assert.Equal(t, []string{"check", "security_only"}, derivePatchActions(patchActionTable, caps, ok))
 	})
 }
 

@@ -143,10 +143,12 @@ jobs:
               "$image" /t/riot-maintenance.test -test.v -test.count=1 -test.run '^TestApt_'
           done
       - name: Real apt plan library fixtures
-        # PATCH-DASH-001 slice 8. The same containers and the same guards as above,
-        # for the fixtures that need the private steps of internal/maintenance.
+        # PATCH-DASH-001 slices 8 and 9. The same containers and the same guards as above,
+        # for the fixtures that need the private steps of internal/maintenance (slice 8) and
+        # for the Security only worker, which runs over real apt (slice 9, package planrun).
         run: |
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -tags aptfixture -o "$RUNNER_TEMP/aptfixture/maintenance.test" ./internal/maintenance
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -tags aptfixture -o "$RUNNER_TEMP/aptfixture/planrun.test" ./internal/maintenance/planrun
           # GitHub's default shell has no pipefail: without it, tee hides a failed run.
           set -o pipefail
           # Both releases always run, and the step fails at the end if either failed.
@@ -171,29 +173,63 @@ jobs:
             done
             passed=$(grep -cE '^--- PASS: ' "$log" || true)
             if [ "$passed" -lt 20 ]; then echo "::error::$image: only $passed fixtures passed"; rc=1; fi
+
+            # The Security only worker: no skip is expected on either release, and the
+            # fixtures (31, 33 twice, 40, 75, 76 stop at every command, C35, C36)
+            # must all have passed. A skipped fixture here would hide a broken guard.
+            plog="$RUNNER_TEMP/aptfixture/planrun-$(echo "$image" | tr ':/' '__').log"
+            docker run --rm --network none -e RIOT_APT_FIXTURE=1 \
+              --mount type=bind,src="$RUNNER_TEMP/aptfixture",dst=/t,readonly \
+              "$image" /t/planrun.test -test.v -test.count=1 -test.timeout 25m -test.run '^TestApt_' 2>&1 | tee "$plog" || rc=1
+            for name in $(grep -E '^ *--- SKIP: ' "$plog" | sed -E 's/^ *--- SKIP: ([^ ]+).*/\1/' | sort -u); do
+              echo "::error::$image: unexpected skip of $name in the Security only fixtures"; rc=1
+            done
+            pp=$(grep -cE '^--- PASS: TestApt_' "$plog" || true)
+            if [ "$pp" -lt 8 ]; then echo "::error::$image: only $pp Security only fixtures passed"; rc=1; fi
           done
           exit $rc
       - name: Previous helper against the worst-case history
-        # PATCH-DASH-001 C25 / AC-071. The helper of the previous release must still
-        # complete three full runs after the new code has left its history at 28
-        # records and 10 MiB. The tag is pinned here and only here; move it when a
-        # release changes what the old helper can read. The test fails, and does not
-        # skip, if the binary or the container is missing (RIOT_REQUIRE_PREVIOUS_HELPER).
-        # The same container runs the hold grace test, which replaces apt-mark with a
-        # stand-in that records when it gets SIGTERM (RIOT_REPLACE_APT_TOOLS).
-        timeout-minutes: 6
-        env:
-          PREVIOUS_HELPER_TAG: v2.90.0
+        # PATCH-DASH-001 C25 / AC-071 and S9-05 / C39. Two releases are run, each as
+        # its real binary, built from its tag in a container without network:
+        #  - v2.90.0, the last release without the records directory of the new
+        #    actions. It must still complete three full runs after the new code has
+        #    left its history at 28 records and 10 MiB, and never sees a new record.
+        #  - v2.91.0, the release that is deployed today. It has the directory and
+        #    reads it strictly, so after a Security only record it refuses Check now
+        #    until root deletes the .json files of the directory; Patch everything
+        #    keeps working (docs/ops/os-maintenance.md, "Going back a release").
+        # Move a tag here, and only here, when a release changes what an old helper
+        # can read. A test fails, and does not skip, if the binary or the container is
+        # missing (RIOT_REQUIRE_PREVIOUS_HELPER). The container of v2.90.0 also runs
+        # the hold grace test, which replaces apt-mark with a stand-in that records
+        # when it gets SIGTERM (RIOT_REPLACE_APT_TOOLS). Each run must show the number
+        # of passes it expects: a renamed test would otherwise match nothing and stay
+        # green.
+        timeout-minutes: 8
         run: |
-          git fetch --no-tags --depth=1 origin "refs/tags/$PREVIOUS_HELPER_TAG:refs/tags/$PREVIOUS_HELPER_TAG"
-          mkdir "$RUNNER_TEMP/previous-src" "$RUNNER_TEMP/rollback"
-          git archive "$PREVIOUS_HELPER_TAG" | tar -x -C "$RUNNER_TEMP/previous-src"
-          (cd "$RUNNER_TEMP/previous-src" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o "$RUNNER_TEMP/rollback/riot-maintenance-previous" ./cmd/riot-maintenance)
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o "$RUNNER_TEMP/rollback/maintenance.test" ./internal/maintenance
-          docker run --rm --network none \
-            -e RIOT_PREVIOUS_HELPER=/t/riot-maintenance-previous -e RIOT_REQUIRE_PREVIOUS_HELPER=1 -e RIOT_REPLACE_APT_TOOLS=1 \
-            --mount type=bind,src="$RUNNER_TEMP/rollback",dst=/t,readonly \
-            debian:bookworm-slim /t/maintenance.test -test.v -test.count=1 -test.run '^(TestRollback_PD_AC071_FullHistoryThreeOldRuns|TestRollback_PD_AC071_PreviousHelperNeverSeesARealCheckRecord|TestHold_PD_AC079_RunHoldCommandUsesTheShortGrace)$'
+          set -o pipefail
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o "$RUNNER_TEMP/maintenance.test" ./internal/maintenance
+          rc=0
+          run_previous() {
+            tag="$1"; pattern="$2"; expected="$3"
+            git fetch --no-tags --depth=1 origin "refs/tags/$tag:refs/tags/$tag"
+            src="$RUNNER_TEMP/previous-src-$tag"; dir="$RUNNER_TEMP/rollback-$tag"
+            mkdir "$src" "$dir"
+            git archive "$tag" | tar -x -C "$src"
+            (cd "$src" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o "$dir/riot-maintenance-previous" ./cmd/riot-maintenance)
+            cp "$RUNNER_TEMP/maintenance.test" "$dir/maintenance.test"
+            log="$RUNNER_TEMP/previous-$tag.log"
+            docker run --rm --network none \
+              -e RIOT_PREVIOUS_HELPER=/t/riot-maintenance-previous -e RIOT_REQUIRE_PREVIOUS_HELPER=1 -e RIOT_REPLACE_APT_TOOLS=1 \
+              --mount type=bind,src="$dir",dst=/t,readonly \
+              debian:bookworm-slim /t/maintenance.test -test.v -test.count=1 -test.run "$pattern" 2>&1 | tee "$log" || rc=1
+            passed=$(grep -cE '^--- PASS: ' "$log" || true)
+            if [ "$passed" -ne "$expected" ]; then echo "::error::$tag: $passed tests passed, expected $expected"; rc=1; fi
+            if grep -qE '^ *--- (SKIP|FAIL): ' "$log"; then echo "::error::$tag: a test skipped or failed"; rc=1; fi
+          }
+          run_previous v2.90.0 '^(TestRollback_PD_AC071_FullHistoryThreeOldRuns|TestRollback_PD_AC071_PreviousHelperNeverSeesARealCheckRecord|TestRollback_PD_AC071_PreviousHelperNeverSeesASecurityOnlyRecord|TestHold_PD_AC079_RunHoldCommandUsesTheShortGrace)$' 4
+          run_previous v2.91.0 '^(TestRollback_PD_AC071_V291|TestRollback_PD_AC071_QA_)' 4
+          exit $rc
 
   lint:
     runs-on: ubuntu-latest

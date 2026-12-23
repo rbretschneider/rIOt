@@ -869,6 +869,13 @@ const (
 	PatchActionSecurityOnly = "security_only"
 	PatchActionSelected     = "selected"
 
+	// PatchActionAgentSecurityOnly says that this agent has the code to send
+	// Security only, whatever its helper accepts. It is listed only when the helper
+	// does not accept the request yet, so the server can tell an old agent (no
+	// marker) from an old helper (marker, no action) and name the right one to
+	// update. It is a marker and never an action (PATCH-DASH-001 slice 9).
+	PatchActionAgentSecurityOnly = "agent_security_only"
+
 	// MaxUpdateRows is the most package rows kept per report.
 	MaxUpdateRows = 1000
 	// MaxUpdateTextRunes is the most characters kept of a name, version or source.
@@ -886,6 +893,8 @@ var knownPatchActions = map[string]bool{
 	PatchActionCheck:        true,
 	PatchActionSecurityOnly: true,
 	PatchActionSelected:     true,
+
+	PatchActionAgentSecurityOnly: true,
 }
 
 // PatchActionList is updates.patch_actions. Its decoder never fails, so a

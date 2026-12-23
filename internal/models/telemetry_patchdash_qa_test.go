@@ -76,8 +76,8 @@ func TestPatchActionList_PD_AC052_QA_DuplicatesAndOrder(t *testing.T) {
 		assert.Equal(t, PatchActionList{"check", "security_only"}, *info.PatchActions)
 	})
 
-	t.Run("[AC-052] the list cannot reach the cap of 8, because only three actions exist", func(t *testing.T) {
-		assert.Len(t, knownPatchActions, 3, "if a fourth action is added, MaxPatchActions needs a test of its own")
+	t.Run("[AC-052] the list cannot reach the cap of 8, because only three actions and one marker exist", func(t *testing.T) {
+		assert.Len(t, knownPatchActions, 4, "three actions and the agent_security_only marker; a fifth entry needs a test of its own for MaxPatchActions")
 	})
 }
 
@@ -93,4 +93,11 @@ func TestLimitReported_PD_AC001_QA_SecurityValueSurvivesOnlyAsYesOrNo(t *testing
 		got = append(got, row.Security)
 	}
 	assert.Equal(t, []string{"yes", "no", "", "", ""}, got)
+}
+
+func TestPatchActionList_PD_AC052_TheAgentSecurityOnlyMarkerSurvivesTheDecoder(t *testing.T) {
+	var list PatchActionList
+	require.NoError(t, json.Unmarshal([]byte(`["check","agent_security_only","agent_security_only","agent_selected"]`), &list))
+	assert.Equal(t, PatchActionList{"check", "agent_security_only"}, list, "[AC-052] the marker is kept once, an unknown marker is dropped")
+	assert.NotEqual(t, PatchActionSecurityOnly, PatchActionAgentSecurityOnly, "[AC-052] the marker is not the action")
 }

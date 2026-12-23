@@ -316,6 +316,10 @@ type inflightMarker struct {
 	// after the run, so a result recovered after an agent restart still states
 	// the authorization (PATCH-FLOW-001 AD-005).
 	RebootIfRequired bool `json:"reboot_if_required,omitempty"`
+	// Mode is the os_update mode of a command of one of the new patch actions
+	// (security_only). Recovery reads such a command from the plan records only
+	// and never from the old store (S9-04). It is empty for every other command.
+	Mode string `json:"mode,omitempty"`
 	// ExtraEvents records which extra-updater events were already sent for this
 	// command ("dietpi:start", "dietpi:end"), so a restart cannot send a third.
 	// At most maxExtraEvents entries (EXTRA-UPD-001 FR-045, NFR-002).

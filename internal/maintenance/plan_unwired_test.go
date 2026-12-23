@@ -13,10 +13,12 @@ import (
 	"github.com/google/uuid"
 )
 
-// Slice 8 builds the plan library and wires nothing (PATCH-DASH-001 ADD 4, slice
-// 8). These tests are the proof: the request and its modes are unchanged, the
-// old command check refuses every new command, and no file that existed before
-// the slice mentions anything the slice added.
+// Slice 8 built the plan library and wired nothing; slice 9 wires it into exactly
+// one place, the worker package internal/maintenance/planrun (PATCH-DASH-001 ADD 4,
+// slices 8 and 9). These tests are the proof that it stays that way: the old
+// request and its modes are unchanged, the old command check refuses every new
+// command, version 5 and the packages field stay refused until slice 10, and
+// nothing but the worker package mentions anything the library added.
 
 // planLibraryFiles are the files of the slice. Every exported name declared in
 // them is part of the library.
@@ -25,6 +27,7 @@ var planLibraryFiles = []string{
 	"aptlock_linux.go", "aptlock_other.go", "reader_linux.go", "reader_other.go",
 	"dpkgjournal_linux.go", "dpkgjournal_other.go",
 	"aptconfig.go", "pins.go", "section.go", "section_linux.go", "section_other.go",
+	"plansupport.go",
 }
 
 func libraryNames(t *testing.T) map[string]string {
@@ -87,6 +90,11 @@ func goFilesOf(t *testing.T, dir string) []string {
 	return out
 }
 
+// workerDir is the one directory that may use the library: the worker of the
+// installing modes (slice 9). It lies below this package's directory, so the scan
+// of the package skips it by name, and only it.
+const workerDir = "planrun"
+
 func TestUnwired_PD_S8_NothingThatExistedBeforeUsesTheLibrary(t *testing.T) {
 	lib := libraryNames(t)
 	isLibraryFile := map[string]bool{}
@@ -96,9 +104,13 @@ func TestUnwired_PD_S8_NothingThatExistedBeforeUsesTheLibrary(t *testing.T) {
 	var offenders []string
 	fset := token.NewFileSet()
 	// Inside the package: any identifier equal to a library name, except in the
-	// library's own files. Outside it: a selector on the package's import.
+	// library's own files and in the worker directory. Outside it: a selector on
+	// the package's import.
 	for _, path := range goFilesOf(t, ".") {
-		if isLibraryFile[filepath.Base(path)] {
+		if isLibraryFile[filepath.Base(path)] && filepath.Dir(path) == "." {
+			continue
+		}
+		if rel, _ := filepath.Rel(".", path); strings.HasPrefix(filepath.ToSlash(rel), workerDir+"/") {
 			continue
 		}
 		f, err := parser.ParseFile(fset, path, nil, 0)
@@ -133,6 +145,9 @@ func TestUnwired_PD_S8_NothingThatExistedBeforeUsesTheLibrary(t *testing.T) {
 		for _, path := range goFilesOf(t, filepath.Join(root, sub)) {
 			if rel, _ := filepath.Rel(".", path); !strings.HasPrefix(rel, "..") {
 				continue // the package itself, scanned above
+			}
+			if strings.Contains(filepath.ToSlash(path), "internal/maintenance/"+workerDir+"/") {
+				continue // the one worker that may use the library (slice 9)
 			}
 			f, err := parser.ParseFile(fset, path, nil, 0)
 			if err != nil {
@@ -196,6 +211,87 @@ func TestUnwired_PD_S8_RequestVersionsAndModesAreUnchanged(t *testing.T) {
 	}
 	if _, err := ParseRequest([]byte(`{"version":3,"command_id":"` + id + `","mode":"check","include_reboot_class":false}`)); err == nil {
 		t.Error("[S8] a version 3 check request must be refused")
+	}
+	if _, err := ParseRequest([]byte(`{"version":4,"command_id":"` + id + `","mode":"security_only"}`)); err == nil {
+		t.Error("[S9] the old request parser must refuse version 4: only ParseInbox knows it")
+	}
+}
+
+// Slice 9 announces version 4 and nothing else: version 5 and the packages field
+// belong to slice 10 and stay refused (ADD 12.1, AD-001).
+func TestUnwired_PD_S9_VersionFiveAndPackagesStayRefused(t *testing.T) {
+	id := uuid.NewString()
+	refused := map[string]string{
+		"version 5 selected":                 `{"version":5,"command_id":"` + id + `","mode":"selected","packages":["curl"]}`,
+		"version 5 selected without names":   `{"version":5,"command_id":"` + id + `","mode":"selected"}`,
+		"version 5 security_only":            `{"version":5,"command_id":"` + id + `","mode":"security_only"}`,
+		"version 4 selected":                 `{"version":4,"command_id":"` + id + `","mode":"selected"}`,
+		"version 4 with packages":            `{"version":4,"command_id":"` + id + `","mode":"security_only","packages":["curl"]}`,
+		"version 4 with a reboot flag":       `{"version":4,"command_id":"` + id + `","mode":"security_only","include_reboot_class":false}`,
+		"version 4 with another mode":        `{"version":4,"command_id":"` + id + `","mode":"check"}`,
+		"version 3 with the new mode":        `{"version":3,"command_id":"` + id + `","mode":"security_only"}`,
+		"version 6":                          `{"version":6,"command_id":"` + id + `","mode":"security_only"}`,
+		"version 4 without a mode":           `{"version":4,"command_id":"` + id + `"}`,
+		"version 4 with a repeated mode key": `{"version":4,"command_id":"` + id + `","mode":"security_only","mode":"security_only"}`,
+		"version 4 with trailing data":       `{"version":4,"command_id":"` + id + `","mode":"security_only"}{}`,
+	}
+	for name, body := range refused {
+		if in, err := ParseInbox([]byte(body)); err == nil {
+			t.Errorf("[S9] %s was accepted: %+v", name, in)
+		}
+	}
+	in, err := ParseInbox([]byte(`{"version":4,"command_id":"` + id + `","mode":"security_only"}`))
+	if err != nil || in.Plan == nil || in.Request != nil || in.Plan.Mode != PlanModeSecurityOnly || in.Plan.Version != 4 {
+		t.Errorf("[S9] a version 4 security_only request must parse as a plan request: %+v, %v", in, err)
+	}
+	if _, ok := planModeVersions["selected"]; ok {
+		t.Error("[S9] selected must not be a plan mode before slice 10")
+	}
+}
+
+// The scan above exempts the worker directory. This test keeps that exemption
+// honest: the directory exists, holds the worker, and really uses the library, so
+// the exemption is not a hole that something else could hide in.
+func TestUnwired_PD_S9_TheWorkerDirectoryIsTheOnlyUser(t *testing.T) {
+	entries, err := os.ReadDir(workerDir)
+	if err != nil {
+		t.Fatalf("[S9] the worker directory %s is missing: %v", workerDir, err)
+	}
+	var sources []string
+	for _, e := range entries {
+		if e.IsDir() {
+			t.Errorf("[S9] %s/%s: the worker directory has no subdirectory, which the scan could not tell apart", workerDir, e.Name())
+		}
+		if strings.HasSuffix(e.Name(), ".go") && !strings.HasSuffix(e.Name(), "_test.go") {
+			sources = append(sources, filepath.Join(workerDir, e.Name()))
+		}
+	}
+	if len(sources) == 0 {
+		t.Fatalf("[S9] no worker source in %s", workerDir)
+	}
+	fset := token.NewFileSet()
+	used := map[string]bool{}
+	lib := libraryNames(t)
+	for _, path := range sources {
+		f, err := parser.ParseFile(fset, path, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			if sel, ok := n.(*ast.SelectorExpr); ok {
+				if x, ok := sel.X.(*ast.Ident); ok && x.Name == "maintenance" {
+					if _, isLib := lib[sel.Sel.Name]; isLib {
+						used[sel.Sel.Name] = true
+					}
+				}
+			}
+			return true
+		})
+	}
+	for _, step := range []string{"EarlyCheck", "RefreshLists", "OpenSection", "NewLinuxHost"} {
+		if !used[step] {
+			t.Errorf("[S9] the worker does not use maintenance.%s", step)
+		}
 	}
 }
 

@@ -95,6 +95,16 @@ func RefusalMessage(code string, minutes int, names []string) string {
 	return msg
 }
 
+// RefusalMessageSecurityOnly is RefusalMessage for a Security only run. There is
+// nothing to select there, so R11 ends with "Use Patch everything." only (FRD
+// section 6, QA DEF-5).
+func RefusalMessageSecurityOnly(code string, minutes int, names []string) string {
+	if code == RefusedNeedsOthers {
+		return "Nothing was installed. This also needs: " + ListNames(names) + ". Use Patch everything."
+	}
+	return RefusalMessage(code, minutes, names)
+}
+
 // ListNames joins at most MaxRefusalNames names, then "and N more".
 func ListNames(names []string) string {
 	if len(names) <= MaxRefusalNames {

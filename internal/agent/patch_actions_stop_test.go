@@ -90,10 +90,10 @@ func TestHelperCapabilities_PD_AC026_ATimeoutThenAHealthyHelperNeverReportsTooOl
 		return capsText("1,2,3"), nil
 	}
 	first := stampApt(rig.a, context.Background())
-	assert.Equal(t, models.PatchActionList{"check"}, *first.PatchActions, "[AC-026] no answer: root decides again, so the report lists what this agent sends")
+	assert.Equal(t, models.PatchActionList{"check", "security_only"}, *first.PatchActions, "[AC-026] no answer: root decides again, so the report lists what this agent sends")
 	clk.Advance(capsReportPause)
 	second := stampApt(rig.a, context.Background())
-	assert.Equal(t, models.PatchActionList{"check"}, *second.PatchActions)
+	assert.Equal(t, models.PatchActionList{"check", "agent_security_only"}, *second.PatchActions)
 	assert.Equal(t, 2, asks, "[AC-026] the next report after 60 s asks again")
 }
 
@@ -116,7 +116,7 @@ func TestHelperCapabilities_PD_AC026_ATimeoutAfterARealAnswerKeepsTheAnswer(t *t
 	assert.Empty(t, *info.PatchActions, "[AC-026] the last real answer for the same signature is used, whatever its age")
 	rig.sig = "another-file"
 	info = stampApt(rig.a, context.Background())
-	assert.Equal(t, models.PatchActionList{"check"}, *info.PatchActions, "[AC-026] an answer for another file signature does not match")
+	assert.Equal(t, models.PatchActionList{"check", "security_only"}, *info.PatchActions, "[AC-026] an answer for another file signature does not match")
 }
 
 func TestHelperCapabilities_PD_AC026_TenReportsInSixtySecondsAskOnce(t *testing.T) {
@@ -152,7 +152,7 @@ func TestHelperCapabilities_PD_AC026_AnEmptySignatureNeverMatchesAnEarlierAnswer
 	stampApt(rig.a, context.Background())
 	fail = true
 	info := stampApt(rig.a, context.Background())
-	assert.Equal(t, models.PatchActionList{"check"}, *info.PatchActions, "[AC-026] with no signature an earlier answer cannot be trusted to be for this file")
+	assert.Equal(t, models.PatchActionList{"check", "security_only"}, *info.PatchActions, "[AC-026] with no signature an earlier answer cannot be trusted to be for this file")
 }
 
 func TestExtraRootFacts_PD_AC026_ANoAnswerHidesNothingForLongAndIsNotKept(t *testing.T) {
