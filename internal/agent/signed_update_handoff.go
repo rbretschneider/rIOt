@@ -24,6 +24,9 @@ type updateHandoff struct {
 	FromVersion string `json:"from_version,omitempty"`
 	ToVersion   string `json:"to_version,omitempty"`
 	Reported    bool   `json:"reported,omitempty"`
+	// Launcher marks a hand-off made for riot-launcher (AGENT-UPDATE-001); it is
+	// omitted on Linux, so a Linux hand-off keeps its exact content.
+	Launcher bool `json:"launcher,omitempty"`
 }
 
 func (a *Agent) signedHandoffFile() *atomicJSONFile {
@@ -66,6 +69,10 @@ func matchingSignedStatus(h updateHandoff, s maintenance.UpdateStatus) bool {
 // accepted is an acknowledgement, not completion. The independent helper may
 // still fail before stopping us, so keep watching without restarting ourselves.
 func (a *Agent) watchSignedHandoff(h updateHandoff) {
+	if a.su.launcher != nil { // macOS and Windows: the launcher gives the result
+		a.watchManagedHandoff(h)
+		return
+	}
 	a.cmdWG.Add(1)
 	go func() {
 		defer a.cmdWG.Done()
@@ -146,7 +153,7 @@ func (a *Agent) finishSignedHandoff(h updateHandoff, success bool, message strin
 func (a *Agent) recoverAutomaticSignedHandoff() {
 	var h updateHandoff
 	found, err := a.signedHandoffFile().Load(&h)
-	if err != nil || !found || h.Reported || h.CommandID != "" {
+	if err != nil || !found || h.Reported || h.CommandID != "" || a.dropLegacyHandoff(h) {
 		return
 	}
 	if a.locks != nil {

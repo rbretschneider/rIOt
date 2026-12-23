@@ -159,6 +159,7 @@ func (a *Agent) register(ctx context.Context) error {
 		Tags:            a.config.Agent.Tags,
 		DeviceID:        persistedID,
 		HardwareProfile: hwProfile,
+		SelfUpdate:      a.selfUpdateReport(),
 	}
 
 	resp, err := a.client.Register(ctx, reg)
@@ -170,6 +171,7 @@ func (a *Agent) register(ctx context.Context) error {
 		return err
 	}
 
+	a.confirmLauncher()
 	slog.Info("registered with server",
 		"device_id", resp.DeviceID,
 		"short_id", resp.ShortID,

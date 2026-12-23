@@ -93,7 +93,9 @@ func TestMaintenanceReleaseChecksums(t *testing.T) {
 		}
 		dir := t.TempDir()
 		platforms := []string{"linux-amd64", "linux-386", "linux-arm64", "linux-armv7", "linux-armv6", "darwin-amd64", "darwin-arm64", "windows-amd64.exe"}
-		assets := []string{"install.sh", "riot-maintenance.service"}
+		assets := []string{"install.sh", "riot-maintenance.service",
+			// AGENT-UPDATE-001: launchers and installer scripts. They must come after every agent.
+			"riot-launcher-darwin-amd64", "riot-launcher-darwin-arm64", "riot-launcher-windows-amd64.exe", "install-macos.sh", "install-windows.ps1"}
 		for _, suffix := range platforms {
 			assets = append(assets, "riot-agent-"+suffix)
 			if strings.HasPrefix(suffix, "linux-") {

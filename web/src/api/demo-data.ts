@@ -100,7 +100,10 @@ export function getDevices(): Device[] {
     docker_auto_update_container_count: 0,
     auto_patch: false,
     has_auto_update: false,
-    os_family: 'linux',
+    // desktop-dev shows the "Manual update" state (AGENT-UPDATE-001).
+    os_family: d.hostname === 'desktop-dev' ? 'windows' : 'linux',
+    manual_update: d.hostname === 'desktop-dev',
+    manual_update_reason: d.hostname === 'desktop-dev' ? 'no_launcher' : '',
     os_name: `${d.os.name} ${d.os.version}`,
     hardware_profile: { ...d.hw, cpu_threads: d.hw.cpu_threads ?? d.hw.cpu_cores },
     last_heartbeat: d.status === 'offline' ? ago(3 * DAY) : ago((i + 1) * 15_000),
@@ -864,7 +867,7 @@ export function getAgentVersions() {
   return [
     { version: '0.9.2', count: 6 },
     { version: '0.9.1', count: 1 },
-    { version: '0.9.0', count: 1 },
+    { version: '0.9.0', count: 1, manual: 1 },
   ]
 }
 

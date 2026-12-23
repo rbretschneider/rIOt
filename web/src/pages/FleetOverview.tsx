@@ -18,6 +18,7 @@ import PatchBadge from '../components/PatchBadge'
 import RebootClassBadge from '../components/RebootClassBadge'
 import SetupGuide from '../components/SetupGuide'
 import { UpdateTiles } from '../components/updates/UpdateTiles'
+import { bulkUpdateMessage, updatableCount } from '../utils/manualUpdate'
 import { Button, Card, ConfirmDialog, Modal, PageHeader, QueryState, RelativeTime, Skeleton, useToast } from '../components/ui'
 
 type SortKey = 'hostname' | 'status' | 'arch' | 'last_heartbeat' | 'short_id' | 'agent_version' | 'os_family'
@@ -79,17 +80,20 @@ export default function FleetOverview() {
     if (!latestVersion) return []
     return agentVersions.filter(v => v.version !== 'dev' && v.version !== 'unknown' && isVersionOlder(v.version, latestVersion))
   }, [agentVersions, latestVersion])
-  const outdatedCount = outdatedVersions.reduce((n, v) => n + v.count, 0)
+  // AGENT-UPDATE-001: devices that cannot update themselves are not offered the button.
+  const outdatedCount = outdatedVersions.reduce((n, v) => n + updatableCount(v), 0)
+  const manualOutdatedCount = outdatedVersions.reduce((n, v) => n + (v.manual ?? 0), 0)
 
   const bulkUpdateMutation = useMutation({
     mutationFn: async () => {
-      let totalSent = 0, totalSkipped = 0
+      let totalSent = 0, totalSkipped = 0, totalManual = 0
       for (const v of outdatedVersions) {
         const result = await api.bulkUpdateAgents(v.version)
         totalSent += result.sent
         totalSkipped += result.skipped
+        totalManual += result.manual ?? 0
       }
-      return { sent: totalSent, skipped: totalSkipped }
+      return { sent: totalSent, skipped: totalSkipped, manual: totalManual }
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['agent-versions'] })
@@ -246,6 +250,11 @@ export default function FleetOverview() {
               {blockedIds.size} blocked
             </button>
           )}
+          {manualOutdatedCount > 0 && (
+            <span className="text-sm text-text-muted whitespace-nowrap" data-testid="manual-update-count">
+              {manualOutdatedCount} manual update
+            </span>
+          )}
           {outdatedCount > 0 && (
             <button
               onClick={() => setShowUpdateConfirm(true)}
@@ -367,6 +376,9 @@ export default function FleetOverview() {
                         {isAgentOutdated(d.agent_version) && (
                           <span className="ml-1.5 text-xs italic text-gray-500" title={`Latest: ${latestVersion}`}>(outdated)</span>
                         )}
+                        {d.manual_update && (
+                          <span className="ml-1.5 text-xs text-text-muted">(manual update)</span>
+                        )}
                       </span>
                     ) : (
                       <span className="text-gray-600">-</span>
@@ -450,7 +462,7 @@ export default function FleetOverview() {
         onConfirm={() => bulkUpdateMutation.mutateAsync()}
         successToast={result => ({
           title: 'Agent update dispatched',
-          message: `${result.sent} sent${result.skipped > 0 ? `, ${result.skipped} skipped (offline)` : ''}`,
+          message: bulkUpdateMessage(result),
         })}
         onClose={() => setShowUpdateConfirm(false)}
       />

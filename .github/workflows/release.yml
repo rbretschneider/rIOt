@@ -5,9 +5,10 @@ on:
     tags:
       - 'v*'
 
+# Read-only by default (AGENT-UPDATE-001 SEC-009). Only the two jobs that
+# publish ask for more, and the end-to-end jobs get nothing beyond reading.
 permissions:
-  contents: write
-  packages: write
+  contents: read
 
 env:
   REGISTRY: ghcr.io
@@ -39,6 +40,9 @@ jobs:
   docker:
     needs: test
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v4
 
@@ -79,10 +83,22 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  # Cross-compile agent binaries and create a GitHub Release
-  agent-binaries:
+  # End-to-end self-update tests on macOS and Windows. They always run in a
+  # release, and agent-binaries (the release job) needs them. The called
+  # workflow gets a read-only token and no secrets (SEC-009).
+  e2e:
     needs: test
+    uses: ./.github/workflows/e2e-selfupdate.yml
+    permissions:
+      contents: read
+
+  # Cross-compile agent binaries and create a GitHub Release. This job builds
+  # everything itself: it takes no artifact and no cache from the test jobs.
+  agent-binaries:
+    needs: [test, e2e]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -90,6 +106,7 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version: '1.24'
+          cache: false
 
       - name: Extract version from tag
         id: version
@@ -142,10 +159,32 @@ jobs:
           build darwin arm64
           build windows amd64
 
-      - name: Copy install script to dist
+      # AGENT-UPDATE-001: the launcher for the systems that have no systemd. The
+      # release key is the committed one (no -X override), and -trimpath is never
+      # used: the agent reads the embedded version from the build information.
+      - name: Build launchers
+        run: |
+          VERSION=${{ steps.version.outputs.version }}
+          for target in darwin-amd64 darwin-arm64 windows-amd64; do
+            os=${target%%-*}; arch=${target#*-}; ext=""
+            [ "$os" = "windows" ] && ext=".exe"
+            echo "Building riot-launcher-${target}${ext}"
+            env GOOS="$os" GOARCH="$arch" CGO_ENABLED=0 \
+              go build -ldflags "-s -w -X main.version=${VERSION}" \
+              -o "dist/riot-launcher-${target}${ext}" ./cmd/riot-launcher
+          done
+
+      - name: Copy install scripts to dist
         run: |
           cp scripts/install.sh dist/install.sh
           cp scripts/riot-maintenance.service dist/riot-maintenance.service
+          cp scripts/install-macos.sh dist/install-macos.sh
+          cp scripts/install-windows.ps1 dist/install-windows.ps1
+
+      # Stamps the version and the launcher hashes into the two new scripts,
+      # after the launchers are final and before the checksums are made.
+      - name: Stamp installer scripts
+        run: bash scripts/stamp-installers.sh dist "${{ steps.version.outputs.version }}"
 
       - name: Generate checksums
         working-directory: dist
@@ -157,8 +196,16 @@ jobs:
         # them read the helper's checksum and reject their own binary. v2.64+
         # agents match the exact basename and verify the signature over the
         # whole file, so line order is irrelevant to them.
+        # AGENT-UPDATE-001: the launchers and the two installer scripts come LAST,
+        # so no legacy lookup by platform suffix can pick a launcher.
         run: |
-          sha256sum riot-agent-linux-* riot-agent-darwin-* riot-agent-windows-* install.sh riot-maintenance.service riot-agent-apply-* riot-maintenance-linux-* > checksums.txt
+          sha256sum riot-agent-linux-* riot-agent-darwin-* riot-agent-windows-* install.sh riot-maintenance.service riot-agent-apply-* riot-maintenance-linux-* riot-launcher-darwin-amd64 riot-launcher-darwin-arm64 riot-launcher-windows-amd64.exe install-macos.sh install-windows.ps1 > checksums.txt
+
+      # SEC-009: before signing, read the build information of every binary. A
+      # build with a test key, a missing or doubled version, or a stamp that does
+      # not match the final launcher fails the release.
+      - name: Assert release builds
+        run: bash scripts/assert-release-build.sh dist "${{ steps.version.outputs.version }}"
 
       # The signing key is read only from this step's environment by
       # cmd/riot-signer, which prints nothing derived from it.
@@ -183,5 +230,8 @@ jobs:
             dist/riot-maintenance-*
             dist/riot-maintenance.service
             dist/install.sh
+            dist/riot-launcher-*
+            dist/install-macos.sh
+            dist/install-windows.ps1
             dist/checksums.txt
             dist/checksums.txt.sig

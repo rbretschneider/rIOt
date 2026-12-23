@@ -54,9 +54,10 @@ func (r *DeviceRepo) Create(ctx context.Context, d *models.Device) error {
 		return ErrDeviceLimit
 	}
 	_, err = tx.Exec(ctx,
-		`INSERT INTO devices (id, short_id, hostname, arch, agent_version, primary_ip, status, location, tags, hardware_profile, created_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+		`INSERT INTO devices (id, short_id, hostname, arch, agent_version, primary_ip, status, location, tags, hardware_profile, created_at, updated_at, self_update, self_update_reason)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
 		d.ID, d.ShortID, d.Hostname, d.Arch, d.AgentVersion, d.PrimaryIP, d.Status, d.Location, tagsJSON, hwJSON, d.CreatedAt, d.UpdatedAt,
+		d.SelfUpdate, d.SelfUpdateReason,
 	)
 	if err != nil {
 		return err
@@ -69,9 +70,10 @@ func (r *DeviceRepo) Update(ctx context.Context, d *models.Device) error {
 	hwJSON, _ := json.Marshal(d.HardwareProfile)
 	_, err := r.db.Pool.Exec(ctx,
 		`UPDATE devices SET hostname=$2, arch=$3, agent_version=$4, primary_ip=$5, status=$6, location=$7, tags=$8, hardware_profile=$9,
-		 last_heartbeat=$10, last_telemetry=$11, updated_at=$12 WHERE id=$1`,
+		 last_heartbeat=$10, last_telemetry=$11, updated_at=$12, self_update=$13, self_update_reason=$14 WHERE id=$1`,
 		d.ID, d.Hostname, d.Arch, d.AgentVersion, d.PrimaryIP, d.Status, d.Location, tagsJSON, hwJSON,
 		d.LastHeartbeat, d.LastTelemetry, time.Now().UTC(),
+		d.SelfUpdate, d.SelfUpdateReason,
 	)
 	return err
 }
@@ -80,13 +82,14 @@ func (r *DeviceRepo) GetByID(ctx context.Context, id string) (*models.Device, er
 	d := &models.Device{}
 	var tagsJSON, hwJSON []byte
 	err := r.db.Pool.QueryRow(ctx,
-		`SELECT id, short_id, hostname, arch, agent_version, primary_ip, status, location, tags, docker_available, docker_container_count, docker_auto_update_container_count, auto_patch, os_family, os_name, hardware_profile,
+		`SELECT id, short_id, hostname, arch, agent_version, primary_ip, status, location, tags, docker_available, docker_container_count, docker_auto_update_container_count, auto_patch, os_family, os_name, self_update, self_update_reason, hardware_profile,
 		 last_heartbeat, last_telemetry, created_at, updated_at FROM devices WHERE id=$1`, id,
-	).Scan(&d.ID, &d.ShortID, &d.Hostname, &d.Arch, &d.AgentVersion, &d.PrimaryIP, &d.Status, &d.Location, &tagsJSON, &d.DockerAvailable, &d.DockerContainerCount, &d.DockerAutoUpdateContainerCount, &d.AutoPatch, &d.OSFamily, &d.OSName, &hwJSON,
+	).Scan(&d.ID, &d.ShortID, &d.Hostname, &d.Arch, &d.AgentVersion, &d.PrimaryIP, &d.Status, &d.Location, &tagsJSON, &d.DockerAvailable, &d.DockerContainerCount, &d.DockerAutoUpdateContainerCount, &d.AutoPatch, &d.OSFamily, &d.OSName, &d.SelfUpdate, &d.SelfUpdateReason, &hwJSON,
 		&d.LastHeartbeat, &d.LastTelemetry, &d.CreatedAt, &d.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
+	d.ComputeManualUpdate()
 	json.Unmarshal(tagsJSON, &d.Tags)
 	if len(hwJSON) > 0 {
 		d.HardwareProfile = &models.HardwareProfile{}
@@ -97,7 +100,7 @@ func (r *DeviceRepo) GetByID(ctx context.Context, id string) (*models.Device, er
 
 func (r *DeviceRepo) List(ctx context.Context) ([]models.Device, error) {
 	rows, err := r.db.Pool.Query(ctx,
-		`SELECT id, short_id, hostname, arch, agent_version, primary_ip, status, location, tags, docker_available, docker_container_count, docker_auto_update_container_count, auto_patch, os_family, os_name, hardware_profile,
+		`SELECT id, short_id, hostname, arch, agent_version, primary_ip, status, location, tags, docker_available, docker_container_count, docker_auto_update_container_count, auto_patch, os_family, os_name, self_update, self_update_reason, hardware_profile,
 		 last_heartbeat, last_telemetry, created_at, updated_at FROM devices ORDER BY hostname`)
 	if err != nil {
 		return nil, err
@@ -108,10 +111,11 @@ func (r *DeviceRepo) List(ctx context.Context) ([]models.Device, error) {
 	for rows.Next() {
 		var d models.Device
 		var tagsJSON, hwJSON []byte
-		if err := rows.Scan(&d.ID, &d.ShortID, &d.Hostname, &d.Arch, &d.AgentVersion, &d.PrimaryIP, &d.Status, &d.Location, &tagsJSON, &d.DockerAvailable, &d.DockerContainerCount, &d.DockerAutoUpdateContainerCount, &d.AutoPatch, &d.OSFamily, &d.OSName, &hwJSON,
+		if err := rows.Scan(&d.ID, &d.ShortID, &d.Hostname, &d.Arch, &d.AgentVersion, &d.PrimaryIP, &d.Status, &d.Location, &tagsJSON, &d.DockerAvailable, &d.DockerContainerCount, &d.DockerAutoUpdateContainerCount, &d.AutoPatch, &d.OSFamily, &d.OSName, &d.SelfUpdate, &d.SelfUpdateReason, &hwJSON,
 			&d.LastHeartbeat, &d.LastTelemetry, &d.CreatedAt, &d.UpdatedAt); err != nil {
 			return nil, err
 		}
+		d.ComputeManualUpdate()
 		json.Unmarshal(tagsJSON, &d.Tags)
 		if len(hwJSON) > 0 {
 			d.HardwareProfile = &models.HardwareProfile{}
@@ -194,12 +198,15 @@ func (r *DeviceRepo) Summary(ctx context.Context) (*models.FleetSummary, error) 
 type AgentVersionCount struct {
 	Version string `json:"version"`
 	Count   int    `json:"count"`
+	// Manual is how many of them cannot update themselves (AGENT-UPDATE-001).
+	Manual int `json:"manual"`
 }
 
 // AgentVersionSummary returns device counts grouped by agent_version.
 func (r *DeviceRepo) AgentVersionSummary(ctx context.Context) ([]AgentVersionCount, error) {
 	rows, err := r.db.Pool.Query(ctx,
-		`SELECT COALESCE(agent_version, 'unknown') AS version, COUNT(*) AS count
+		`SELECT COALESCE(agent_version, 'unknown') AS version, COUNT(*) AS count,
+		 COUNT(*) FILTER (WHERE ` + manualUpdateSQL + `) AS manual
 		 FROM devices GROUP BY COALESCE(agent_version, 'unknown') ORDER BY count DESC`)
 	if err != nil {
 		return nil, err
@@ -209,7 +216,7 @@ func (r *DeviceRepo) AgentVersionSummary(ctx context.Context) ([]AgentVersionCou
 	result := []AgentVersionCount{}
 	for rows.Next() {
 		var v AgentVersionCount
-		if err := rows.Scan(&v.Version, &v.Count); err != nil {
+		if err := rows.Scan(&v.Version, &v.Count, &v.Manual); err != nil {
 			return nil, err
 		}
 		result = append(result, v)
@@ -219,7 +226,7 @@ func (r *DeviceRepo) AgentVersionSummary(ctx context.Context) ([]AgentVersionCou
 
 // ListByVersion returns devices with a specific agent_version.
 func (r *DeviceRepo) ListByVersion(ctx context.Context, version string) ([]models.Device, error) {
-	query := `SELECT id, short_id, hostname, arch, agent_version, primary_ip, status, location, tags, docker_available, docker_container_count, docker_auto_update_container_count, auto_patch, os_family, os_name, hardware_profile,
+	query := `SELECT id, short_id, hostname, arch, agent_version, primary_ip, status, location, tags, docker_available, docker_container_count, docker_auto_update_container_count, auto_patch, os_family, os_name, self_update, self_update_reason, hardware_profile,
 		 last_heartbeat, last_telemetry, created_at, updated_at FROM devices WHERE COALESCE(agent_version, 'unknown') = $1 ORDER BY hostname`
 	rows, err := r.db.Pool.Query(ctx, query, version)
 	if err != nil {
@@ -231,10 +238,11 @@ func (r *DeviceRepo) ListByVersion(ctx context.Context, version string) ([]model
 	for rows.Next() {
 		var d models.Device
 		var tagsJSON, hwJSON []byte
-		if err := rows.Scan(&d.ID, &d.ShortID, &d.Hostname, &d.Arch, &d.AgentVersion, &d.PrimaryIP, &d.Status, &d.Location, &tagsJSON, &d.DockerAvailable, &d.DockerContainerCount, &d.DockerAutoUpdateContainerCount, &d.AutoPatch, &d.OSFamily, &d.OSName, &hwJSON,
+		if err := rows.Scan(&d.ID, &d.ShortID, &d.Hostname, &d.Arch, &d.AgentVersion, &d.PrimaryIP, &d.Status, &d.Location, &tagsJSON, &d.DockerAvailable, &d.DockerContainerCount, &d.DockerAutoUpdateContainerCount, &d.AutoPatch, &d.OSFamily, &d.OSName, &d.SelfUpdate, &d.SelfUpdateReason, &hwJSON,
 			&d.LastHeartbeat, &d.LastTelemetry, &d.CreatedAt, &d.UpdatedAt); err != nil {
 			return nil, err
 		}
+		d.ComputeManualUpdate()
 		json.Unmarshal(tagsJSON, &d.Tags)
 		if len(hwJSON) > 0 {
 			d.HardwareProfile = &models.HardwareProfile{}
@@ -316,3 +324,7 @@ func (r *DeviceRepo) GetAutoPatch(ctx context.Context, id string) (bool, error) 
 	err := r.db.Pool.QueryRow(ctx, `SELECT auto_patch FROM devices WHERE id=$1`, id).Scan(&enabled)
 	return enabled, err
 }
+
+// manualUpdateSQL is models.ManualUpdate as a WHERE condition; a Postgres test
+// keeps the two in step.
+const manualUpdateSQL = `(self_update = 'no' OR (self_update = '' AND os_family IN ('macos','windows')))`

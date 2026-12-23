@@ -112,7 +112,11 @@ func (a *Agent) executeAction(cr *cmdRun) commandExecResult {
 			if (payload.Action == models.ActionAgentUpdate || payload.Action == models.ActionAgentUninstall) && strings.HasPrefix(key, models.TargetKeyDockerPrefix) {
 				return commandExecResult{Status: models.ResultStatusError, Step: models.StepPrecheck, Reason: models.ReasonConflict, Message: fmt.Sprintf("docker update in progress for %s (command %s); refusing agent restart", lockLabel(key), holder.CmdID)}
 			}
-			return conflictResult(key, holder)
+			// With a launcher an uninstall ends a running update instead of waiting
+			// for its trial: the launcher handles it before any trial step.
+			if payload.Action != models.ActionAgentUninstall || !a.launcherManaged() || !cr.takeOverUpdate() {
+				return conflictResult(key, holder)
+			}
 		}
 		if payload.Action == models.ActionAgentUpdate || payload.Action == models.ActionAgentUninstall {
 			if key, holder, held := a.locks.HeldWithPrefix(models.TargetKeyDockerPrefix); held {
@@ -951,6 +955,16 @@ func TruncateOutputSmart(s string, maxBytes int) string {
 
 // handleUninstall initiates agent self-removal from the host.
 func (a *Agent) handleUninstall() (string, string) {
+	if a.su.launcher != nil { // macOS and Windows
+		if a.launcherManaged() {
+			return a.handleManagedUninstall()
+		}
+		go func() {
+			time.Sleep(1 * time.Second)
+			a.performUnmanagedUninstall()
+		}()
+		return "success", "uninstall initiated"
+	}
 	go func() {
 		time.Sleep(1 * time.Second) // let the result message flush
 		a.performUninstall()
@@ -1097,9 +1111,16 @@ func (a *Agent) handleTriggerUpdate(ctx context.Context) (string, string) {
 	if a.version == "dev" {
 		return "error", "cannot auto-update dev builds"
 	}
+	if a.su.launcher != nil && !a.launcherManaged() { // macOS and Windows without a launcher
+		return "error", manualUpdateMessage
+	}
 
 	if a.config.Agent.AutoUpdate != nil && !*a.config.Agent.AutoUpdate {
 		return "error", "auto-update disabled by agent config"
+	}
+
+	if a.su.launcher != nil { // macOS and Windows
+		return a.handleManagedUpdate(ctx)
 	}
 
 	goarm := ""

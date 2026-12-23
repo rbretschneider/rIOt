@@ -35,6 +35,9 @@ build-agent-all: build-agent-apply-all build-maintenance-all
 	GOOS=darwin GOARCH=amd64 go build $(LDFLAGS) -o bin/$(BINARY_AGENT)-darwin-amd64 ./cmd/riot-agent
 	GOOS=darwin GOARCH=arm64 go build $(LDFLAGS) -o bin/$(BINARY_AGENT)-darwin-arm64 ./cmd/riot-agent
 	GOOS=windows GOARCH=amd64 go build $(LDFLAGS) -o bin/$(BINARY_AGENT)-windows-amd64.exe ./cmd/riot-agent
+	GOOS=darwin GOARCH=amd64 go build $(LDFLAGS) -o bin/riot-launcher-darwin-amd64 ./cmd/riot-launcher
+	GOOS=darwin GOARCH=arm64 go build $(LDFLAGS) -o bin/riot-launcher-darwin-arm64 ./cmd/riot-launcher
+	GOOS=windows GOARCH=amd64 go build $(LDFLAGS) -o bin/riot-launcher-windows-amd64.exe ./cmd/riot-launcher
 
 # Linux helpers for the current architecture (override LINUX_ARCH/LINUX_ARM to cross-build).
 build-agent-apply:
