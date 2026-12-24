@@ -17,8 +17,8 @@ import (
 
 	"crypto/x509"
 
-	"github.com/DesyncTheThird/rIOt/internal/models"
 	"github.com/DesyncTheThird/rIOt/internal/logbudget"
+	"github.com/DesyncTheThird/rIOt/internal/models"
 	"github.com/DesyncTheThird/rIOt/internal/server/ca"
 	"github.com/DesyncTheThird/rIOt/internal/server/commands"
 	"github.com/DesyncTheThird/rIOt/internal/server/db"
@@ -59,6 +59,7 @@ type Server struct {
 	ContainerLogRepo     *db.ContainerLogRepo
 	ContainerMetricRepo  *db.ContainerMetricRepo
 	DeviceProbeRepo      *db.DeviceProbeRepo
+	DiskRegistryRepo     *db.DiskRegistryRepo
 	ExternalIdentityRepo *db.ExternalIdentityRepo
 	LogHandler           *logstore.DBHandler
 	CA                   *ca.CA
@@ -72,9 +73,9 @@ type Server struct {
 	// DisplayZone is the zone server-written text and the dashboard's Server
 	// zone use (TIME-12H-001). Nil means UTC. Set once in Start, never from
 	// setupRouter.
-	DisplayZone *time.Location
-	Dispatcher *notify.Dispatcher
-	UpdateChecker        *updates.Checker
+	DisplayZone   *time.Location
+	Dispatcher    *notify.Dispatcher
+	UpdateChecker *updates.Checker
 	// PartitionManager pre-creates upcoming daily partitions and drops
 	// aged-out ones (including the legacy partition) for the six high-churn
 	// tables (PART-001, AD-005). EnsureAll runs synchronously before the
@@ -122,7 +123,7 @@ func (s *Server) Start() error {
 
 	// Initialize repos
 	s.DeviceRepo = db.NewDeviceRepo(s.DB)
-	s.DeviceRepo.SetRegistrationLimits(s.Config.MaxDevices,s.Config.RegistrationsPerDay)
+	s.DeviceRepo.SetRegistrationLimits(s.Config.MaxDevices, s.Config.RegistrationsPerDay)
 	s.TelemetryRepo = db.NewTelemetryRepo(s.DB)
 	s.EventRepo = db.NewEventRepo(s.DB)
 	s.AdminRepo = db.NewAdminRepo(s.DB)
@@ -142,6 +143,7 @@ func (s *Server) Start() error {
 	}
 	s.ContainerMetricRepo = db.NewContainerMetricRepo(s.DB)
 	s.DeviceProbeRepo = db.NewDeviceProbeRepo(s.DB)
+	s.DiskRegistryRepo = db.NewDiskRegistryRepo(s.DB)
 	s.ExternalIdentityRepo = db.NewExternalIdentityRepo(s.DB)
 
 	// Set up database log handler (stores WARN+ logs to DB alongside stdout)
@@ -159,7 +161,7 @@ func (s *Server) Start() error {
 	s.LogHandler = logstore.NewDBHandler(s.LogRepo, logStoreLevel)
 	jsonHandler := slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})
 	multiHandler := logstore.NewMultiHandler(jsonHandler, s.LogHandler)
-	slog.SetDefault(slog.New(logbudget.New(multiHandler,1000)))
+	slog.SetDefault(slog.New(logbudget.New(multiHandler, 1000)))
 
 	// The display zone is resolved here, once per process, after the DB log
 	// handler exists so a rejected value reaches Settings → Logs. setupRouter,
@@ -220,6 +222,7 @@ func (s *Server) Start() error {
 	// Initialize event generator and notification dispatcher
 	s.Dispatcher = notify.NewDispatcher(s.NotifyRepo)
 	s.EventGen = events.NewGenerator(s.EventRepo, s.Hub, s.AlertRuleRepo, s.Dispatcher, s.CommandRepo)
+	s.EventGen.SetDiskRegistry(s.DiskRegistryRepo)
 	s.EventGen.StartCleanup(ctx)
 
 	// Offline detection pauses after a start (EXPECT-001 AD-008, C-7). The end of
@@ -744,6 +747,22 @@ func (s *Server) loadOrCreateCA(ctx context.Context) error {
 	return nil
 }
 
+// defaultAlertRules is the rule set a fresh install starts with.
+func defaultAlertRules() []models.AlertRule {
+	return []models.AlertRule{
+		{Name: "High Memory Usage", Enabled: true, Metric: "mem_percent", Operator: ">", Threshold: 90, Severity: "warning", CooldownSeconds: 3600, Notify: true, TemplateID: "high_memory"},
+		{Name: "High Disk Usage", Enabled: true, Metric: "disk_percent", Operator: ">", Threshold: 90, Severity: "critical", CooldownSeconds: 3600, Notify: true, TemplateID: "high_disk"},
+		{Name: "Updates Available", Enabled: true, Metric: "updates", Operator: ">", Threshold: 0, Severity: "info", CooldownSeconds: 86400, Notify: true},
+		{Name: "Container Died", Enabled: true, Metric: "container_died", Operator: "==", Threshold: 1, Severity: "warning", CooldownSeconds: 900, Notify: true, TemplateID: "container_died"},
+		{Name: "Container OOM Killed", Enabled: true, Metric: "container_oom", Operator: "==", Threshold: 1, Severity: "critical", CooldownSeconds: 900, Notify: true, TemplateID: "container_oom"},
+		{Name: "Device Offline", Enabled: true, Metric: "device_offline", Operator: "==", Threshold: 1, Severity: "warning", CooldownSeconds: 300, Notify: true, TemplateID: "device_offline"},
+		{Name: "Reboot Required", Enabled: true, Metric: "reboot_required", Operator: "==", Threshold: 1, Severity: "warning", CooldownSeconds: 86400, Notify: true, TemplateID: "reboot_required"},
+		{Name: "Disk SMART Failing", Enabled: true, Metric: "disk_smart_health", Operator: "==", Threshold: 1, Severity: "critical", CooldownSeconds: 3600, Notify: true, TemplateID: "disk_smart_failing"},
+		{Name: "Disk Bad Sectors Rising", Enabled: true, Metric: "disk_bad_sectors", Operator: ">", Threshold: 0, Severity: "warning", CooldownSeconds: 3600, Notify: true, TemplateID: "disk_bad_sectors"},
+		{Name: "Disk Missing", Enabled: true, Metric: "disk_missing", Operator: "==", Threshold: 1, Severity: "critical", CooldownSeconds: 86400, Notify: true, TemplateID: "disk_missing"},
+	}
+}
+
 // seedDefaultAlertRules creates default alert rules if none exist yet.
 func (s *Server) seedDefaultAlertRules(ctx context.Context) {
 	existing, err := s.AlertRuleRepo.List(ctx)
@@ -755,15 +774,7 @@ func (s *Server) seedDefaultAlertRules(ctx context.Context) {
 		return
 	}
 
-	defaults := []models.AlertRule{
-		{Name: "High Memory Usage", Enabled: true, Metric: "mem_percent", Operator: ">", Threshold: 90, Severity: "warning", CooldownSeconds: 3600, Notify: true, TemplateID: "high_memory"},
-		{Name: "High Disk Usage", Enabled: true, Metric: "disk_percent", Operator: ">", Threshold: 90, Severity: "critical", CooldownSeconds: 3600, Notify: true, TemplateID: "high_disk"},
-		{Name: "Updates Available", Enabled: true, Metric: "updates", Operator: ">", Threshold: 0, Severity: "info", CooldownSeconds: 86400, Notify: true},
-		{Name: "Container Died", Enabled: true, Metric: "container_died", Operator: "==", Threshold: 1, Severity: "warning", CooldownSeconds: 900, Notify: true, TemplateID: "container_died"},
-		{Name: "Container OOM Killed", Enabled: true, Metric: "container_oom", Operator: "==", Threshold: 1, Severity: "critical", CooldownSeconds: 900, Notify: true, TemplateID: "container_oom"},
-		{Name: "Device Offline", Enabled: true, Metric: "device_offline", Operator: "==", Threshold: 1, Severity: "warning", CooldownSeconds: 300, Notify: true, TemplateID: "device_offline"},
-		{Name: "Reboot Required", Enabled: true, Metric: "reboot_required", Operator: "==", Threshold: 1, Severity: "warning", CooldownSeconds: 86400, Notify: true, TemplateID: "reboot_required"},
-	}
+	defaults := defaultAlertRules()
 	for _, rule := range defaults {
 		if err := s.AlertRuleRepo.Create(ctx, &rule); err != nil {
 			slog.Error("seed alert rule", "name", rule.Name, "error", err.Error())
