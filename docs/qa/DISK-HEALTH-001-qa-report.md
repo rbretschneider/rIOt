@@ -4,7 +4,7 @@
 **QA Engineer:** QA Agent (Sonnet 5.5)
 **Date:** 2026-12-24
 **Branch:** `feat/disk-health-001` (implementation `70f1114..d5cfdee`, plus the QA test commit)
-**Verdict:** FAIL (one regression defect, QA-1; everything else passes)
+**Verdict:** PASS WITH NOTES (initial run FAIL on QA-1; fixed in 7797ee8, re-verified, see Re-test)
 
 ---
 
@@ -129,3 +129,22 @@ All 16 ACs are covered, all suites are green and all eight security conditions a
 ## Action Required
 
 1. Fix QA-1 in `internal/server/diskhealth/evaluate.go` `observe()` as described (and cover N-1 at the same time), then remove the `t.Skip` in `TestDISKHEALTH001_QA_SerialLessFailedDriveStillStoresAnEvent`, add a removable-drive variant, and re-run `go test ./... -count=1`.
+
+---
+
+## Re-test (commit 7797ee8, QA-1 and N-1 fix)
+
+**Final verdict: PASS WITH NOTES.**
+
+Diff reviewed (`evaluate.go`, `plan.go`, `disk_alerts.go`, QA test file):
+- `observe` sends serial-less, removable and at-cap drives to `checkUnregisteredHealth`, which emits only `FindingSmartFailed` with `Unregistered: true`, built from sanitised snapshot values. No registration, baseline, missing or return logic runs for them, and sector findings are still not raised for them.
+- `RecordEmitted` ignores unregistered findings (no registry write), `durableMark` returns "not durable" for them, and `memoryKey` uses `name:<kernel name>` so the cooldown is in memory per device and drive name, as before the story.
+- Registered-drive paths: the diff does not touch `entryFor`, `checkReturn`, `checkHealth`, `checkSectors`, `markAbsentDrives` or the emitter's registered cooldown logic. The only reordering is the duplicate-serial check, which still runs first for eligible drives. All earlier AC and QA tests still pass.
+
+Runs:
+- `go vet ./...` clean; `go test ./... -count=1` all packages ok.
+- The previously skipped `QA_SerialLessFailedDriveStillStoresAnEvent` now passes, plus the new `QA1_SerialLessFailedDriveNotifiesOncePerCooldown`, `QA1_RemovableFailedDriveStillStoresAnEvent` and `QA1_FailedDriveAtTheRegistryCapStillStoresAnEvent` (all pass; 0 skipped in the story tests).
+- Web untouched: `npm run test:run` 158 files, 2753 tests pass.
+- PG tests were not re-run (no repo, migration or SQL change in 7797ee8).
+
+QA-1 and N-1 are closed. Remaining notes N-2 to N-5 are unchanged and non-blocking.
