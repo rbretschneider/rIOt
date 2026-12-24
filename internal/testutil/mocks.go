@@ -2837,16 +2837,16 @@ func (m *MockDeviceProbeRepo) ListEnabled(_ context.Context, deviceID string) ([
 	return result, nil
 }
 
-func (m *MockDeviceProbeRepo) GetByID(_ context.Context, id int64) (*models.DeviceProbe, error) {
+func (m *MockDeviceProbeRepo) GetByID(_ context.Context, deviceID string, id int64) (*models.DeviceProbe, error) {
 	if m.Err != nil {
 		return nil, m.Err
 	}
 	for i := range m.Probes {
-		if m.Probes[i].ID == id {
+		if m.Probes[i].ID == id && m.Probes[i].DeviceID == deviceID {
 			return &m.Probes[i], nil
 		}
 	}
-	return nil, fmt.Errorf("not found")
+	return nil, db.ErrDeviceProbeNotFound
 }
 
 func (m *MockDeviceProbeRepo) Create(_ context.Context, p *models.DeviceProbe) error {
@@ -2864,25 +2864,25 @@ func (m *MockDeviceProbeRepo) Update(_ context.Context, p *models.DeviceProbe) e
 		return m.Err
 	}
 	for i := range m.Probes {
-		if m.Probes[i].ID == p.ID {
+		if m.Probes[i].ID == p.ID && m.Probes[i].DeviceID == p.DeviceID {
 			m.Probes[i] = *p
 			return nil
 		}
 	}
-	return fmt.Errorf("not found")
+	return db.ErrDeviceProbeNotFound
 }
 
-func (m *MockDeviceProbeRepo) Delete(_ context.Context, id int64) error {
+func (m *MockDeviceProbeRepo) Delete(_ context.Context, deviceID string, id int64) error {
 	if m.Err != nil {
 		return m.Err
 	}
 	for i := range m.Probes {
-		if m.Probes[i].ID == id {
+		if m.Probes[i].ID == id && m.Probes[i].DeviceID == deviceID {
 			m.Probes = append(m.Probes[:i], m.Probes[i+1:]...)
 			return nil
 		}
 	}
-	return fmt.Errorf("not found")
+	return db.ErrDeviceProbeNotFound
 }
 
 func (m *MockDeviceProbeRepo) StoreResult(_ context.Context, result *models.DeviceProbeResult) error {

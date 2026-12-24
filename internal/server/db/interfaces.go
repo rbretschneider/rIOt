@@ -393,10 +393,12 @@ type DeviceProbeRepository interface {
 	List(ctx context.Context, deviceID string) ([]models.DeviceProbe, error)
 	ListAll(ctx context.Context) ([]models.DeviceProbe, error)
 	ListEnabled(ctx context.Context, deviceID string) ([]models.DeviceProbe, error)
-	GetByID(ctx context.Context, id int64) (*models.DeviceProbe, error)
+	// GetByID, Update and Delete are scoped to one device: a probe of another
+	// device is ErrDeviceProbeNotFound.
+	GetByID(ctx context.Context, deviceID string, id int64) (*models.DeviceProbe, error)
 	Create(ctx context.Context, p *models.DeviceProbe) error
 	Update(ctx context.Context, p *models.DeviceProbe) error
-	Delete(ctx context.Context, id int64) error
+	Delete(ctx context.Context, deviceID string, id int64) error
 	StoreResult(ctx context.Context, result *models.DeviceProbeResult) error
 	ListResults(ctx context.Context, probeID int64, limit int) ([]models.DeviceProbeResult, error)
 	LatestResult(ctx context.Context, probeID int64) (*models.DeviceProbeResult, error)
