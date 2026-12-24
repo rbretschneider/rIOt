@@ -25,6 +25,9 @@ const (
 // its notified-at timestamps drive the caller's durable cooldowns.
 type Finding struct {
 	Kind FindingKind
+	// Unregistered marks a finding about a drive with no registry entry; it has
+	// no durable cooldown and RecordEmitted ignores it.
+	Unregistered bool
 	// Drive carries serial, label, model, last name and the notified-at columns.
 	Drive models.DiskDriveRegistryEntry
 	// OldTotal and NewTotal are the bad-sector totals of FindingBadSectorsRose.
@@ -57,6 +60,9 @@ type Plan struct {
 // missing_notified_at; a SMART finding sets smart_notified_at. These are the
 // durable cooldown markers (ADD AD-014).
 func (p *Plan) RecordEmitted(f Finding, at time.Time) {
+	if f.Unregistered {
+		return
+	}
 	entry := p.writeFor(f.Drive)
 	switch f.Kind {
 	case FindingMissing:

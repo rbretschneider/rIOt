@@ -1,6 +1,7 @@
 package events
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -122,10 +123,48 @@ func TestDISKHEALTH001_QA_ExcludedDeviceMissingStoresEventOnly(t *testing.T) {
 // drive is never evaluated, so the failure is silently dropped. The body fails
 // red when the skip is removed.
 func TestDISKHEALTH001_QA_SerialLessFailedDriveStillStoresAnEvent(t *testing.T) {
-	t.Skip("KNOWN DEFECT QA-1: SMART FAILED on a serial-less or removable drive is dropped (regression vs pre-story behaviour); remove this skip when fixed")
 	h := newDiskHarness(t, smartRule())
 	d := failedDrive("x")
 	d.Serial = ""
 	h.snapshot(d)
 	assert.Len(t, h.eventsOf(models.EventDiskSmartFailing), 1)
+}
+
+func TestDISKHEALTH001_QA1_SerialLessFailedDriveNotifiesOncePerCooldown(t *testing.T) {
+	h := newDiskHarness(t, smartRule())
+	d := failedDrive("x")
+	d.Serial = ""
+
+	h.snapshot(d)
+	h.advance(time.Minute)
+	h.snapshot(d)
+
+	assert.Len(t, h.eventsOf(models.EventDiskSmartFailing), 1, "in-memory cooldown keyed by drive name")
+	assert.Len(t, h.dispatch.Alerts, 1, "notified through the disk_smart_health rule")
+	assert.Equal(t, 0, len(h.registry.Rows), "an unregistered drive is never written to the registry")
+}
+
+func TestDISKHEALTH001_QA1_RemovableFailedDriveStillStoresAnEvent(t *testing.T) {
+	h := newDiskHarness(t, smartRule())
+	d := failedDrive("USB1")
+	d.Removable = true
+
+	h.snapshot(d)
+
+	assert.Len(t, h.eventsOf(models.EventDiskSmartFailing), 1)
+	assert.Len(t, h.dispatch.Alerts, 1)
+	assert.Empty(t, h.registry.Rows, "removable drives are not registered")
+}
+
+func TestDISKHEALTH001_QA1_FailedDriveAtTheRegistryCapStillStoresAnEvent(t *testing.T) {
+	h := newDiskHarness(t, smartRule())
+	for i := 0; i < diskhealth.MaxRegistryEntriesPerDevice/diskhealth.MaxDrivesPerSnapshot; i++ {
+		h.snapshot(manyDrives(fmt.Sprintf("B%d-", i), diskhealth.MaxDrivesPerSnapshot, healthyDrive)...)
+	}
+
+	h.snapshot(failedDrive("OVERFLOW"))
+
+	assert.Len(t, h.eventsOf(models.EventDiskSmartFailing), 1, "N-1: a failing drive is reported even when it cannot be registered")
+	_, registered := h.registry.Row(diskDevice, "OVERFLOW")
+	assert.False(t, registered)
 }

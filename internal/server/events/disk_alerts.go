@@ -176,7 +176,7 @@ func (e *driveEmitter) onCooldown(f diskhealth.Finding, rule *models.AlertRule) 
 // durableMark returns the stored notified-at of the finding, and whether this
 // finding kind is decided from the registry columns at all.
 func (e *driveEmitter) durableMark(f diskhealth.Finding) (*time.Time, bool) {
-	if !e.durable {
+	if !e.durable || f.Unregistered {
 		return nil, false
 	}
 	switch f.Kind {
@@ -189,10 +189,14 @@ func (e *driveEmitter) durableMark(f diskhealth.Finding) (*time.Time, bool) {
 }
 
 func (e *driveEmitter) memoryKey(f diskhealth.Finding, rule *models.AlertRule) string {
-	if rule != nil {
-		return fmt.Sprintf("%s:rule:%d:%s", e.deviceID, rule.ID, f.Drive.Serial)
+	id := f.Drive.Serial
+	if f.Unregistered {
+		id = "name:" + f.Drive.LastName
 	}
-	return fmt.Sprintf("%s:%s:%s", e.deviceID, eventTypeOf(f.Kind), f.Drive.Serial)
+	if rule != nil {
+		return fmt.Sprintf("%s:rule:%d:%s", e.deviceID, rule.ID, id)
+	}
+	return fmt.Sprintf("%s:%s:%s", e.deviceID, eventTypeOf(f.Kind), id)
 }
 
 func wantsNotification(rule *models.AlertRule) bool {

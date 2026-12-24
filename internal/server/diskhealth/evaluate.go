@@ -69,7 +69,11 @@ func (ev *evaluation) finish() Plan {
 // observe applies one snapshot drive: registration, return, health, sectors.
 func (ev *evaluation) observe(d models.DiskDrive) {
 	serial := Sanitize(d.Serial, MaxSerialLen)
-	if serial == "" || d.Removable || ev.seen[serial] {
+	if serial == "" || d.Removable {
+		ev.checkUnregisteredHealth(d, serial)
+		return
+	}
+	if ev.seen[serial] {
 		return
 	}
 	ev.seen[serial] = true
@@ -77,6 +81,7 @@ func (ev *evaluation) observe(d models.DiskDrive) {
 
 	entry := ev.entryFor(serial)
 	if entry == nil {
+		ev.checkUnregisteredHealth(d, serial)
 		return
 	}
 	entry.Model = Sanitize(d.Model, MaxModelLen)
@@ -117,6 +122,21 @@ func (ev *evaluation) checkReturn(entry *models.DiskDriveRegistryEntry) {
 	if wasAlerted {
 		ev.plan.Findings = append(ev.plan.Findings, Finding{Kind: FindingReturned, Drive: *entry})
 	}
+}
+
+// checkUnregisteredHealth reports SMART FAILED for a drive that is not
+// registered (no usable serial, removable, or registry full) from the sanitised
+// snapshot values alone: no registration, baseline or missing logic.
+func (ev *evaluation) checkUnregisteredHealth(d models.DiskDrive, serial string) {
+	if !d.SmartAvailable || d.SmartHealth != SmartHealthFailed {
+		return
+	}
+	drive := models.DiskDriveRegistryEntry{
+		Serial:   serial,
+		Model:    Sanitize(d.Model, MaxModelLen),
+		LastName: Sanitize(d.Name, MaxNameLen),
+	}
+	ev.plan.Findings = append(ev.plan.Findings, Finding{Kind: FindingSmartFailed, Drive: drive, Unregistered: true})
 }
 
 func (ev *evaluation) checkHealth(entry *models.DiskDriveRegistryEntry, d models.DiskDrive) {
