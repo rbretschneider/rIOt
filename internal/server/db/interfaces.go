@@ -447,6 +447,19 @@ type ExpectedActivityRepository interface {
 	CreateWarningEvent(ctx context.Context, e *models.Event) error
 }
 
+// DiskRegistryRepository persists the per-device drive registry
+// (DISK-HEALTH-001). Id-addressed methods are scoped to the device and return
+// ErrNotFound for a row that is missing or belongs to another device.
+type DiskRegistryRepository interface {
+	ListByDevice(ctx context.Context, deviceID string) ([]models.DiskDriveRegistryEntry, error)
+	// Apply upserts the telemetry-maintained state of the entries in one
+	// transaction. It never writes the operator label.
+	Apply(ctx context.Context, deviceID string, writes []models.DiskDriveRegistryEntry) error
+	GetByID(ctx context.Context, deviceID string, id int64) (*models.DiskDriveRegistryEntry, error)
+	SetLabel(ctx context.Context, deviceID string, id int64, label string) error
+	Delete(ctx context.Context, deviceID string, id int64) error
+}
+
 // Compile-time interface conformance checks.
 var (
 	_ DeviceRepository           = (*DeviceRepo)(nil)
@@ -467,6 +480,7 @@ var (
 	_ DeviceProbeRepository      = (*DeviceProbeRepo)(nil)
 	_ ExternalIdentityRepository = (*ExternalIdentityRepo)(nil)
 	_ ExpectedActivityRepository = (*ExpectRepo)(nil)
+	_ DiskRegistryRepository     = (*DiskRegistryRepo)(nil)
 	_ SelfUpdateRepository       = (*CommandRepo)(nil)
 	_ ReinstallRepository        = (*CommandRepo)(nil)
 )

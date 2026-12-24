@@ -577,7 +577,22 @@ export interface DiskDrive {
   smart_power_on_hours?: number
   smart_reallocated?: number
   smart_pending_sector?: number
+  smart_offline_uncorrectable?: number
   smart_available?: boolean
+}
+
+/** A drive the server has registered for a device, keyed by serial (DISK-HEALTH-001). */
+export interface DiskDriveRegistryEntry {
+  id: number
+  device_id: string
+  serial: string
+  label: string
+  model: string
+  last_name: string
+  bad_sectors: number | null
+  first_seen_at: string
+  last_seen_at: string
+  missing_since: string | null
 }
 
 export interface SerialPort {

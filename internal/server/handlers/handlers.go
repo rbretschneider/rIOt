@@ -64,6 +64,7 @@ type HandlerDeps struct {
 	StorageGuard              *storage.Guard
 	ContainerMetricRepo       db.ContainerMetricRepository
 	DeviceProbeRepo           db.DeviceProbeRepository
+	DiskRegistryRepo          db.DiskRegistryRepository
 	JWTSecret                 []byte
 	AdminPasswordHash         string
 
@@ -120,6 +121,7 @@ type Handlers struct {
 	storageGuard              *storage.Guard
 	containerMetricRepo       db.ContainerMetricRepository
 	deviceProbeRepo           db.DeviceProbeRepository
+	diskRegistryRepo          db.DiskRegistryRepository
 	jwtSecret                 []byte
 	adminPasswordHash         string
 
@@ -317,6 +319,7 @@ func New(deps HandlerDeps) *Handlers {
 		storageGuard:              deps.StorageGuard,
 		containerMetricRepo:       deps.ContainerMetricRepo,
 		deviceProbeRepo:           deps.DeviceProbeRepo,
+		diskRegistryRepo:          deps.DiskRegistryRepo,
 		jwtSecret:                 deps.JWTSecret,
 		adminPasswordHash:         deps.AdminPasswordHash,
 		oidc:                      deps.OIDC,

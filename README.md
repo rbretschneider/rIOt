@@ -695,11 +695,11 @@ New installs via `install.sh` include all rules automatically.
 | `ups` | NUT UPS status — battery charge, runtime, load, voltage, model (requires `upsc`) |
 | `webservers` | Reverse proxy detection (nginx, Caddy, Ferron) — sites, SSL certificates, upstreams, security config (requires nginx sudoers rules; see below); optional nginx access log monitoring (HTTP error rate counting — see [Nginx Access Log Monitoring](#nginx-access-log-monitoring)) |
 | `usb` | Connected USB devices — vendor/product names (via sysfs + `/usr/share/hwdata/usb.ids` fallback), serial numbers, device class, speed; supports disconnect alerts |
-| `hardware` | PCI devices (vendor/device/class/driver via sysfs + `/usr/share/hwdata/pci.ids`), disk drives (model, serial, size, type — NVMe/SSD/HDD, transport, scheduler, **SMART health/temp/power-on hours/reallocated sectors**), serial ports, GPUs (filtered from PCI display class devices, optional VRAM via DRM). Linux-only; SMART requires `smartmontools`. |
+| `hardware` | PCI devices (vendor/device/class/driver via sysfs + `/usr/share/hwdata/pci.ids`), disk drives (model, serial, size, type — NVMe/SSD/HDD, transport, scheduler, **SMART health/temp/power-on hours/reallocated, pending and offline-uncorrectable sectors**), serial ports, GPUs (filtered from PCI display class devices, optional VRAM via DRM). Linux-only; SMART requires `smartmontools`. |
 | `cron` | Cron jobs and scheduled tasks — user crontabs, system crontabs (`/etc/crontab`, `/etc/cron.d/*`), systemd timers with next/last run times (Linux); scheduled tasks via `schtasks` (Windows) |
 | `gpu` | NVIDIA GPU runtime metrics — temperature, utilization %, memory used/total, fan speed, power draw/limit, per GPU (requires `nvidia-smi`; Linux-only; see [GPU Monitoring](#gpu-monitoring)) |
 
-**Note:** The `usb` and `hardware` collectors are Linux-only. They read from sysfs (`/sys/bus/usb/devices/`, `/sys/bus/pci/devices/`, `/sys/block/`, `/sys/class/tty/`) and use the system ID databases (shipped with `usbutils` or `hwdata`) to resolve vendor/product names. No additional packages are required for basic hardware info. **SMART disk health** requires separately installed `smartmontools`. The installer grants fixed SMART read commands for discovered disks; re-run the reviewed installer when adding disks. SMART scans run every 4 hours by default (configurable via `collectors.smart_interval` in agent YAML).
+**Note:** The `usb` and `hardware` collectors are Linux-only. They read from sysfs (`/sys/bus/usb/devices/`, `/sys/bus/pci/devices/`, `/sys/block/`, `/sys/class/tty/`) and use the system ID databases (shipped with `usbutils` or `hwdata`) to resolve vendor/product names. No additional packages are required for basic hardware info. **SMART disk health** requires separately installed `smartmontools`. The installer grants fixed SMART read commands for discovered disks; re-run the reviewed installer when adding disks. SMART scans run every 4 hours by default (configurable via `collectors.smart_interval` in agent YAML). The offline-uncorrectable sector count (SMART attribute 198) needs an agent from this release. Older agents keep working and omit it, so their bad-sector total is reallocated plus pending only.
 
 #### Updates report details
 
@@ -746,6 +746,52 @@ Monitor service, network, process, USB, and UPS state changes:
 - **Certificate expiry** — warning when an SSL certificate has fewer than 30 days remaining; critical when expired
 - **Nginx error rates** — alert when HTTP 5xx or 4xx error counts exceed a threshold per telemetry interval (requires `webservers` collector with `access_log` configured — see [Nginx Access Log Monitoring](#nginx-access-log-monitoring))
 - **Auth failure** — alert when any SSH, sudo, console, or su authentication failure is observed in the current telemetry interval (Linux only; matched against trusted journald sources — see [Auth Failure Alerting](#auth-failure-alerting))
+
+### Drive Health Alerts
+
+rIOt watches the drives of every Linux device and ships three default alert rules for them. Each alert names the drive by label, serial, model and current kernel name, for example `d3 (serial WD-ABC123, WDC WUH721414AL, sdc)`. Kernel names such as `sdc` change between boots. The serial does not.
+
+| Rule | Fires when | Severity | Repeat |
+|---|---|---|---|
+| Disk SMART Failing | A drive reports SMART health `FAILED` | critical | 1 hour |
+| Disk Bad Sectors Rising | A drive's total of reallocated, pending and offline-uncorrectable sectors goes up. The rule value is the increase | warning | 1 hour |
+| Disk Missing | A drive that rIOt has seen before has been absent from telemetry for 5 minutes | critical | 24 hours |
+
+How it works:
+
+- **Events are always stored.** A SMART failure, a rise in bad sectors and a missing drive appear on the Alerts page even when no rule matches. Only a matching, enabled rule sends a notification.
+- **Rules are editable.** The three rules appear in Administration > Alert Rules like any other. You can change the threshold, scope them to devices, turn notifications off or disable them.
+- **First sight is silent.** The first bad-sector total of a drive is a baseline. A total that drops, for example when pending sectors clear, raises nothing.
+- **Missing needs history.** rIOt marks a drive missing only after it has seen the drive with a serial. A snapshot with no drives at all (a failed collection, or a non-Linux agent) marks nothing missing. When the drive returns, rIOt stores an info event `disk_returned` and sends no notification.
+- **Repeats survive restarts.** The repeat interval for SMART and missing alerts is kept in the database, so a server restart does not resend them.
+- **Notification cap.** One snapshot sends at most 5 drive notifications per device. If more drives go missing at once, rIOt sends one combined message that lists them.
+- **Removable drives and drives without a serial** are not registered, so they never raise missing or bad-sector alerts. A SMART `FAILED` on such a drive still creates an event.
+
+#### Defaults on new and existing installs
+
+A new install gets the three rules with the other defaults. An existing install gets them from migration `000038`, which adds each rule only when no rule for that metric (`disk_smart_health`, `disk_bad_sectors`, `disk_missing`) exists. A rule you already created for one of these metrics stays as it is, and the migration adds no second one. Rolling the migration back drops the drive table and keeps the rules.
+
+#### Drive labels and Forget
+
+The Disk Drives section on the device page lists each drive with its label and serial.
+
+- **Label.** Click the Label cell, type a name such as `d3` or `parity`, and press Enter or click away. The label appears in every alert for that drive. A label has at most 64 printable characters. Clear the field to remove it.
+- **Missing drives.** A registered drive that is no longer reported shows as Missing with its last-seen time.
+- **Forget.** After you replace a drive, click Forget on its missing row and confirm. rIOt deletes the registry entry and its label. If the same serial appears again, rIOt registers it as new.
+
+A device holds at most 128 drives in the registry. At the limit, rIOt registers no new serials and keeps the existing ones. Use Forget on drives you removed. The server logs a warning once an hour while a device is at the limit.
+
+#### Drive registry API
+
+These endpoints need admin authentication. `{did}` is the registry row `id` from the list, not the serial. A row that belongs to another device returns `404`.
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/api/v1/devices/{id}/disk-drives` | List the device's registered drives |
+| `PUT` | `/api/v1/devices/{id}/disk-drives/{did}` | Set the label. Body `{"label": "d3"}`; an empty string clears it. Returns the updated entry. `400` when `label` is missing, over 64 characters or not printable; `404` when the row is not found |
+| `DELETE` | `/api/v1/devices/{id}/disk-drives/{did}` | Forget the drive. Returns `{"status":"deleted"}` |
+
+Each entry has `id`, `device_id`, `serial`, `label`, `model`, `last_name`, `bad_sectors` (null before the first SMART reading), `first_seen_at`, `last_seen_at` and `missing_since` (null while the drive is present).
 
 ### Expected Activity
 
@@ -2138,6 +2184,9 @@ All endpoints are under `/api/v1/`. Agent endpoints require the `X-rIOt-Key` hea
 | `GET` | `/api/v1/devices/:id/containers/:cid/logs` | Container log history (query: `limit`, `stream`, `since`) |
 | `GET` | `/api/v1/devices/:id/containers/:cname/metrics` | Container metric history (query: `hours`) |
 | `DELETE` | `/api/v1/devices/:id` | Remove a device |
+| `GET` | `/api/v1/devices/:id/disk-drives` | List the device's registered drives. See [Drive Health Alerts](#drive-health-alerts) |
+| `PUT` | `/api/v1/devices/:id/disk-drives/:did` | Set or clear a drive label (`{"label": string}`) |
+| `DELETE` | `/api/v1/devices/:id/disk-drives/:did` | Forget a registered drive |
 | `POST` | `/api/v1/devices/:id/rotate-key` | Rotate device API key. Deletes all of the device's keys and returns one new key (`api_key`) once. This is the recovery step for an agent that lost its key |
 | `POST` | `/api/v1/devices/:id/commands` | Send command to agent. Returns `409` when the target already has a command in flight. An `os_update` has closed parameters: only the top-level keys `action`, `params` and `confirm_host`, and in `params` only `mode` (`full`, `security` or `repair`), `reboot_if_required` and `exclude_extra_updaters`; anything else is `400` `invalid_request` and creates no command |
 | `GET` | `/api/v1/devices/:id/commands` | List device command history (query: `limit`, `offset`, `action`, `status`, `active`, `target_key`) |

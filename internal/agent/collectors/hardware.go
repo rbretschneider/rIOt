@@ -26,8 +26,8 @@ const DefaultSMARTInterval = 4 * time.Hour
 type HardwareCollector struct {
 	smartInterval time.Duration
 
-	mu              sync.Mutex
-	lastSMART       time.Time
+	mu               sync.Mutex
+	lastSMART        time.Time
 	cachedDiskDrives []models.DiskDrive
 }
 
@@ -73,17 +73,25 @@ func (c *HardwareCollector) collectDiskDrivesThrottled() []models.DiskDrive {
 		}
 		for i := range drives {
 			if prev, ok := cached[drives[i].Name]; ok && prev.SmartAvailable {
-				drives[i].SmartAvailable = prev.SmartAvailable
-				drives[i].SmartHealth = prev.SmartHealth
-				drives[i].SmartTemp = prev.SmartTemp
-				drives[i].SmartPowerOnHours = prev.SmartPowerOnHours
-				drives[i].SmartReallocated = prev.SmartReallocated
-				drives[i].SmartPendingSector = prev.SmartPendingSector
+				overlaySMART(&drives[i], prev)
 			}
 		}
 	}
 
 	return drives
+}
+
+// overlaySMART copies the SMART fields of a cached drive onto a fresh sysfs
+// drive, so the values survive the runs of the throttle in which smartctl is
+// not called.
+func overlaySMART(dst, cached *models.DiskDrive) {
+	dst.SmartAvailable = cached.SmartAvailable
+	dst.SmartHealth = cached.SmartHealth
+	dst.SmartTemp = cached.SmartTemp
+	dst.SmartPowerOnHours = cached.SmartPowerOnHours
+	dst.SmartReallocated = cached.SmartReallocated
+	dst.SmartPendingSector = cached.SmartPendingSector
+	dst.SmartOfflineUncorrectable = cached.SmartOfflineUncorrectable
 }
 
 // --- PCI Devices ---
@@ -101,9 +109,9 @@ func collectPCIDevices() []models.PCIDevice {
 	for _, entry := range entries {
 		devPath := filepath.Join(basePath, entry.Name())
 
-		vendorID := readSysfsFile(devPath, "vendor")   // e.g. "0x8086"
-		deviceID := readSysfsFile(devPath, "device")    // e.g. "0x1533"
-		classCode := readSysfsFile(devPath, "class")    // e.g. "0x020000"
+		vendorID := readSysfsFile(devPath, "vendor") // e.g. "0x8086"
+		deviceID := readSysfsFile(devPath, "device") // e.g. "0x1533"
+		classCode := readSysfsFile(devPath, "class") // e.g. "0x020000"
 		driver := readSysfsLink(devPath, "driver")
 		subsysVendor := readSysfsFile(devPath, "subsystem_vendor")
 		subsysDevice := readSysfsFile(devPath, "subsystem_device")
@@ -464,62 +472,77 @@ func enrichDrivesSMART(drives []models.DiskDrive) {
 			}
 		}
 
-		var result smartctlJSON
-		if err := json.Unmarshal(out, &result); err != nil {
-			continue
-		}
+		applySmartctlJSON(d, out)
+	}
+}
 
-		d.SmartAvailable = true
+// ATA SMART attribute ids read into the drive's sector counters.
+const (
+	smartAttrReallocated        = 5
+	smartAttrPendingSector      = 197
+	smartAttrOfflineUncorrected = 198
+)
 
-		// Health status — smartctl exit bit 3 means SMART status failed
-		if result.Smartctl.ExitStatus&(1<<3) != 0 {
-			d.SmartHealth = "FAILED"
+// applySmartctlJSON parses smartctl --json output and fills the SMART fields of
+// d. It leaves d untouched and returns false when out is not valid JSON.
+func applySmartctlJSON(d *models.DiskDrive, out []byte) bool {
+	var result smartctlJSON
+	if err := json.Unmarshal(out, &result); err != nil {
+		return false
+	}
+
+	d.SmartAvailable = true
+
+	// Health status — smartctl exit bit 3 means SMART status failed
+	if result.Smartctl.ExitStatus&(1<<3) != 0 {
+		d.SmartHealth = "FAILED"
+	} else {
+		if result.SmartStatus.Passed {
+			d.SmartHealth = "PASSED"
 		} else {
-			if result.SmartStatus.Passed {
-				d.SmartHealth = "PASSED"
-			} else {
-				// If we got data but passed is false and bit 3 isn't set,
-				// it might just be unavailable
-				d.SmartHealth = "UNKNOWN"
-			}
-		}
-
-		// Temperature — try NVMe log first, then generic
-		if result.NVMeSmartHealthLog.Temperature > 0 {
-			temp := result.NVMeSmartHealthLog.Temperature
-			d.SmartTemp = &temp
-		} else if result.Temperature.Current > 0 {
-			temp := result.Temperature.Current
-			d.SmartTemp = &temp
-		}
-
-		// Power-on hours — try NVMe log first, then generic
-		if result.NVMeSmartHealthLog.PowerOnHours > 0 {
-			h := result.NVMeSmartHealthLog.PowerOnHours
-			d.SmartPowerOnHours = &h
-		} else if result.PowerOnTime.Hours > 0 {
-			h := result.PowerOnTime.Hours
-			d.SmartPowerOnHours = &h
-		}
-
-		// NVMe media errors count as reallocated equivalent
-		if result.NVMeSmartHealthLog.MediaErrors > 0 {
-			e := result.NVMeSmartHealthLog.MediaErrors
-			d.SmartReallocated = &e
-		}
-
-		// ATA SMART attributes
-		for _, attr := range result.ATASmartAttributes.Table {
-			switch attr.ID {
-			case 5: // Reallocated Sectors Count
-				v := attr.Raw.Value
-				d.SmartReallocated = &v
-			case 197: // Current Pending Sector Count
-				v := attr.Raw.Value
-				d.SmartPendingSector = &v
-			}
+			// If we got data but passed is false and bit 3 isn't set,
+			// it might just be unavailable
+			d.SmartHealth = "UNKNOWN"
 		}
 	}
+
+	// Temperature — try NVMe log first, then generic
+	if result.NVMeSmartHealthLog.Temperature > 0 {
+		temp := result.NVMeSmartHealthLog.Temperature
+		d.SmartTemp = &temp
+	} else if result.Temperature.Current > 0 {
+		temp := result.Temperature.Current
+		d.SmartTemp = &temp
+	}
+
+	// Power-on hours — try NVMe log first, then generic
+	if result.NVMeSmartHealthLog.PowerOnHours > 0 {
+		h := result.NVMeSmartHealthLog.PowerOnHours
+		d.SmartPowerOnHours = &h
+	} else if result.PowerOnTime.Hours > 0 {
+		h := result.PowerOnTime.Hours
+		d.SmartPowerOnHours = &h
+	}
+
+	// NVMe media errors count as reallocated equivalent
+	if result.NVMeSmartHealthLog.MediaErrors > 0 {
+		e := result.NVMeSmartHealthLog.MediaErrors
+		d.SmartReallocated = &e
+	}
+
+	// ATA SMART attributes
+	for _, attr := range result.ATASmartAttributes.Table {
+		v := attr.Raw.Value
+		switch attr.ID {
+		case smartAttrReallocated:
+			d.SmartReallocated = &v
+		case smartAttrPendingSector:
+			d.SmartPendingSector = &v
+		case smartAttrOfflineUncorrected:
+			d.SmartOfflineUncorrectable = &v
+		}
+	}
+	return true
 }
 
 // --- Serial Ports ---

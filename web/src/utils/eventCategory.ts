@@ -9,6 +9,9 @@ const SECURITY_TYPES = new Set([
   'cert_expired',
   'disk_smart_failing',
   'disk_smart_temp',
+  'disk_bad_sectors',
+  'disk_missing',
+  'disk_returned',
 ])
 
 /**

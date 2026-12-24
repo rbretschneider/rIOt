@@ -53,6 +53,12 @@ describe('[AC-026] eventCategory — activity river chip mapping (FR-054 / AD-00
     expect(eventCategory(evt('disk_smart_temp'))).toBe('security')
   })
 
+  it('maps the DISK-HEALTH-001 info event disk_returned to "security", and its warnings to "alerts"', () => {
+    expect(eventCategory(evt('disk_returned', 'info'))).toBe('security')
+    expect(eventCategory(evt('disk_missing', 'critical'))).toBe('alerts')
+    expect(eventCategory(evt('disk_bad_sectors', 'warning'))).toBe('alerts')
+  })
+
   it('maps info severity non-matching events to "other"', () => {
     expect(eventCategory(evt('service_stopped', 'info'))).toBe('other')
     expect(eventCategory(evt('probe_failed', 'info'))).toBe('other')

@@ -1,4 +1,4 @@
-import type { ActivityResponse, AlertRule, AutoUpdatePolicy, Command, CommandOutput, ContainerInfo, ContainerMetric, Device, DeviceDetailResponse, DeviceProbeWithResultEnriched, Event, ExtraUpdater, FleetContainerRow, FleetHeartbeatsResponse, FleetSummary, FleetUpdatesResponse, PendingUpdate, Probe, ProbeResult, ProbeWithResult, SecurityScoreResult, TelemetrySnapshot, UpdateInfo } from '../types/models'
+import type { ActivityResponse, AlertRule, AutoUpdatePolicy, Command, CommandOutput, ContainerInfo, ContainerMetric, Device, DeviceDetailResponse, DeviceProbeWithResultEnriched, DiskDriveRegistryEntry, Event, ExtraUpdater, FleetContainerRow, FleetHeartbeatsResponse, FleetSummary, FleetUpdatesResponse, PendingUpdate, Probe, ProbeResult, ProbeWithResult, SecurityScoreResult, TelemetrySnapshot, UpdateInfo } from '../types/models'
 import { ApiError } from './errors'
 
 export { ApiError }
@@ -479,6 +479,32 @@ export const api = {
     })
     if (!res.ok) throw new ApiError(res.status, `HTTP ${res.status}`)
     return res.json()
+  },
+
+  getDiskDrives: (deviceId: string) =>
+    fetchJSON<DiskDriveRegistryEntry[]>(`${BASE}/devices/${deviceId}/disk-drives`),
+
+  /** Sets (or, with an empty string, clears) a registered drive's label. */
+  setDiskDriveLabel: async (deviceId: string, driveId: number, label: string): Promise<DiskDriveRegistryEntry> => {
+    const res = await fetch(`${BASE}/devices/${deviceId}/disk-drives/${driveId}`, {
+      method: 'PUT',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ label }),
+    })
+    if (res.status === 401) { window.location.reload(); throw new Error('Unauthorized') }
+    if (!res.ok) throw await bodyError(res)
+    return res.json()
+  },
+
+  /** Forgets a registered drive; it registers afresh if it is seen again. */
+  deleteDiskDrive: async (deviceId: string, driveId: number) => {
+    const res = await fetch(`${BASE}/devices/${deviceId}/disk-drives/${driveId}`, {
+      method: 'DELETE',
+      credentials: 'same-origin',
+    })
+    if (res.status === 401) { window.location.reload(); throw new Error('Unauthorized') }
+    if (!res.ok) throw await bodyError(res)
   },
 
   deleteDeviceProbe: async (deviceId: string, probeId: number) => {
