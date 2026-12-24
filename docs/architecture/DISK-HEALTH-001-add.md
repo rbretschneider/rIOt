@@ -4,12 +4,14 @@
 - **FRD:** `docs/requirements/DISK-HEALTH-001-frd.md`
 - **Author:** Clod (architect role)
 - **Date:** 2026-12-24
-- **Revision:** 1
+- **Revision:** 2
 - **Status:** DRAFT
 
 ## Changelog
 
 - **Revision 1 (2026-12-24):** First draft.
+- **Revision 2 (2026-12-24):** Adopts security review conditions C-1 to C-8
+  (`docs/security/DISK-HEALTH-001-security-review.md`). See §7, which **supersedes** any conflicting text above it.
 
 ---
 
@@ -140,3 +142,47 @@ FAILED event is still emitted from the snapshot alone so a DB hiccup never hides
 - **Agent collection glitch** marking drives missing: guarded by FR-016 and the 5-minute grace.
 - **Hosts that rename serials** (some USB-SATA bridges report the bridge serial): such drives are `removable` or
   share a serial; a shared serial collapses into one entry, which is acceptable (documented).
+
+## 7. Revision 2: security conditions (supersedes §1–§6 where they conflict)
+
+- **AD-012 (C-1) Registry cap.** `MaxRegistryEntriesPerDevice = 128`. At the cap, `Evaluate` does not register new
+  serials and never evicts existing rows. It reports `plan.CapReached = true`; the generator logs one warning per
+  device per hour (in-memory debounce, key `"<device>:disk_registry_cap"`).
+- **AD-013 (C-2) Notification cap.** `MaxDriveNotificationsPerSnapshot = 5`. The generator sends at most 5 drive
+  notifications per device per evaluation. Missing-drive findings beyond what fits are folded into **one** combined
+  `disk_missing` event and notification: "N drives missing on <host>: <label1>; <label2>; …", message capped at
+  `MaxCombinedMessageLen = 1000` runes. Events for SMART and bad-sector findings beyond the cap are still stored, not
+  notified.
+- **AD-014 (C-3) Durable cooldowns.** The registry gains `missing_notified_at TIMESTAMPTZ` and
+  `smart_notified_at TIMESTAMPTZ`. For `disk_missing` and `disk_smart_health` the cooldown is decided from these
+  columns (rule cooldown when a rule matches, else the defaults in AD-003), so it survives restarts and the in-memory
+  prune; the plan writes the new timestamp when a notification-bearing event is emitted. Bad-sector findings are
+  growth-triggered, so the in-memory cooldown is enough for them. Separately, `pruneStaleEntries` keeps entries for
+  `cooldownRetention = 7 * 24 * time.Hour` instead of one hour, which also fixes the existing 86400 s rules
+  ("Updates Available", "Reboot Required") whose cooldown the prune was silently cutting to about an hour.
+- **AD-015 (C-4) Sanitising order.** For serial, model and name: `models.SanitizeText` → drop runes in Unicode
+  categories Cc, Cf, Zl, Zp → `strings.TrimSpace` → rune-safe truncate to the AD-005 length. The registry keys and
+  stores the cleaned serial; an empty cleaned serial is ineligible. `Evaluate` keeps only the first drive per cleaned
+  serial in a snapshot (so a batched upsert never sees a duplicate key). A failed `Apply` is logged at error level,
+  debounced to once per device per hour.
+- **AD-016 (C-5) Migration down.** The down migration only drops the registry table. It does not delete alert rules
+  (FRD NFR-004 rev 2). The up migration's `WHERE NOT EXISTS (... metric = ...)` guard stays.
+- **AD-017 (C-6) Counter ranges.** Each of reallocated, pending and offline-uncorrectable: negative → treated as
+  absent (0); clamped to `MaxSectorCounter = 1_000_000_000`. Sum and increase are computed in int64 after clamping,
+  so they cannot overflow.
+- **AD-018 (C-7) Truncation guard.** If the raw snapshot drive list is longer than `MaxDrivesPerSnapshot`, `Evaluate`
+  processes the first 64 for registration and health, but marks **nothing** missing for that snapshot.
+- **AD-019 (C-8) API hardening.**
+  - Each of the three routes carries `r.With(adminAuth)` explicitly.
+  - Repository `SetLabel(ctx, deviceID, id, label)` and `Delete(ctx, deviceID, id)` use
+    `WHERE device_id = $1 AND id = $2`; zero rows affected → `db.ErrNotFound` → 404.
+  - PUT body bounded with `http.MaxBytesReader` (4 KiB). Body `{"label": string}`; a missing or `null` label → 400;
+    empty string clears the label. `ValidateLabel`: trim, ≤ 64 runes, every rune `unicode.IsPrint`.
+  - The telemetry write path (`Apply`) never writes `label`.
+  - Handler tests: 401 without a session, 401 with only a device key, 404 when device B's row is addressed through
+    device A's URL.
+  - The pre-existing `DeviceProbeRepo.Delete` (`WHERE id = $1` only) has the same flaw; it is **out of scope** here
+    and recorded as a follow-up.
+
+Registry columns after revision 2: `id, device_id, serial, label, model, last_name, bad_sectors, first_seen_at,
+last_seen_at, missing_since, missing_alerted, missing_notified_at, smart_notified_at`.

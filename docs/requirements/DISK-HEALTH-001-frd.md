@@ -4,12 +4,13 @@
 - **Title:** Drive health alerts that reach the phone and name the physical drive
 - **Author:** Clod (business developer role), from Ryan's request of 2026-12-24
 - **Date:** 2026-12-24
-- **Revision:** 1
+- **Revision:** 2
 - **Status:** DRAFT. Product decisions marked **(default)** were set on Ryan's behalf; Ryan reviews them in the PR.
 
 ## Changelog
 
 - **Revision 1 (2026-12-24):** First draft.
+- **Revision 2 (2026-12-24):** Security review conditions C-1 to C-8 (registry cap, notification cap, durable cooldowns, sanitising, migration down keeps rules, counter ranges, truncation guard, API by row id).
 
 ---
 
@@ -128,9 +129,9 @@ alert text that names the drive by label, serial, model and current kernel name.
 ### API
 
 - **FR-026** `GET /api/v1/devices/{id}/disk-drives` lists the device's registry entries.
-- **FR-027** `PUT /api/v1/devices/{id}/disk-drives/{serial}` with `{"label": "..."}` sets the label; 400 on an
-  invalid label, 404 for an unknown device or serial.
-- **FR-028** `DELETE /api/v1/devices/{id}/disk-drives/{serial}` forgets the entry; 404 if unknown.
+- **FR-027** `PUT /api/v1/devices/{id}/disk-drives/{did}` with `{"label": "..."}` sets the label; 400 on an
+  invalid label, 404 when the row does not exist or belongs to another device.
+- **FR-028** `DELETE /api/v1/devices/{id}/disk-drives/{did}` forgets the entry; 404 if unknown.
 - **FR-029** These endpoints use the same dashboard authentication as other device endpoints.
 
 ## 5. Non-Functional Requirements
@@ -139,8 +140,8 @@ alert text that names the drive by label, serial, model and current kernel name.
 - **NFR-002** Agent payload fields are untrusted: serial, model and name are length-capped before storage and before
   use in messages (serial 128, model 128, name 64 characters **default**).
 - **NFR-003** No change to agents that predate FR-001: the server treats the new field as optional.
-- **NFR-004** Migration is reversible (down migration drops the table and removes only the rules it inserted, matched
-  by `template_id`).
+- **NFR-004** Migration is reversible: the down migration drops the registry table. It never deletes alert rules
+  (rules for metrics that no longer fire are inert), so a down step cannot remove a rule the operator made.
 
 ## 6. Acceptance Criteria
 
@@ -161,7 +162,7 @@ alert text that names the drive by label, serial, model and current kernel name.
 - **AC-011** PUT label: valid label stored; 65-character or control-character label → 400; unknown serial → 404.
 - **AC-012** DELETE forgets; the drive re-registers on the next snapshot.
 - **AC-013** Migration on a DB that already has a `disk_missing` rule does not add a duplicate; on a DB without,
-  adds all three; down migration removes them and the table.
+  adds all three; down migration drops the table and leaves every alert rule in place.
 - **AC-014** Fresh-install seeding includes the three rules.
 - **AC-015** Dashboard shows label (editable), serial, missing drives with Forget (frontend tests).
 - **AC-016** More than 64 drives in a snapshot → only the first 64 processed.
