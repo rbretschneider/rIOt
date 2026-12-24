@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/DesyncTheThird/rIOt/internal/models"
 	"github.com/DesyncTheThird/rIOt/internal/server/commands"
+	"github.com/DesyncTheThird/rIOt/internal/server/db"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -138,6 +140,10 @@ func (h *Handlers) UpdateDeviceProbe(w http.ResponseWriter, r *http.Request) {
 		probe.Assertions = []models.ProbeAssertion{}
 	}
 	if err := h.deviceProbeRepo.Update(r.Context(), &probe); err != nil {
+		if errors.Is(err, db.ErrDeviceProbeNotFound) {
+			http.Error(w, deviceProbeNotFoundBody, http.StatusNotFound)
+			return
+		}
 		slog.Error("update device probe", "error", err.Error())
 		http.Error(w, `{"error":"failed to update device probe"}`, http.StatusInternalServerError)
 		return
@@ -147,12 +153,17 @@ func (h *Handlers) UpdateDeviceProbe(w http.ResponseWriter, r *http.Request) {
 
 // DeleteDeviceProbe handles DELETE /api/v1/devices/{id}/device-probes/{pid}.
 func (h *Handlers) DeleteDeviceProbe(w http.ResponseWriter, r *http.Request) {
+	deviceID := chi.URLParam(r, "id")
 	pid, err := strconv.ParseInt(chi.URLParam(r, "pid"), 10, 64)
 	if err != nil {
 		http.Error(w, `{"error":"invalid probe id"}`, http.StatusBadRequest)
 		return
 	}
-	if err := h.deviceProbeRepo.Delete(r.Context(), pid); err != nil {
+	if err := h.deviceProbeRepo.Delete(r.Context(), deviceID, pid); err != nil {
+		if errors.Is(err, db.ErrDeviceProbeNotFound) {
+			http.Error(w, deviceProbeNotFoundBody, http.StatusNotFound)
+			return
+		}
 		slog.Error("delete device probe", "error", err.Error())
 		http.Error(w, `{"error":"failed to delete device probe"}`, http.StatusInternalServerError)
 		return
@@ -169,9 +180,8 @@ func (h *Handlers) RunDeviceProbe(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"invalid probe id"}`, http.StatusBadRequest)
 		return
 	}
-	probe, err := h.deviceProbeRepo.GetByID(r.Context(), pid)
-	if err != nil {
-		http.Error(w, `{"error":"device probe not found"}`, http.StatusNotFound)
+	probe, ok := h.deviceProbeOf(w, r, deviceID, pid)
+	if !ok {
 		return
 	}
 
@@ -202,9 +212,13 @@ func (h *Handlers) RunDeviceProbe(w http.ResponseWriter, r *http.Request) {
 
 // GetDeviceProbeResults handles GET /api/v1/devices/{id}/device-probes/{pid}/results.
 func (h *Handlers) GetDeviceProbeResults(w http.ResponseWriter, r *http.Request) {
+	deviceID := chi.URLParam(r, "id")
 	pid, err := strconv.ParseInt(chi.URLParam(r, "pid"), 10, 64)
 	if err != nil {
 		http.Error(w, `{"error":"invalid probe id"}`, http.StatusBadRequest)
+		return
+	}
+	if _, ok := h.deviceProbeOf(w, r, deviceID, pid); !ok {
 		return
 	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
@@ -258,7 +272,7 @@ func (h *Handlers) ReceiveDeviceProbeResults(w http.ResponseWriter, r *http.Requ
 
 		// Generate event on failure
 		if !results[i].Success {
-			probe, err := h.deviceProbeRepo.GetByID(r.Context(), results[i].ProbeID)
+			probe, err := h.deviceProbeRepo.GetByID(r.Context(), deviceID, results[i].ProbeID)
 			probeName := "unknown"
 			if err == nil && probe != nil {
 				probeName = probe.Name
@@ -286,4 +300,25 @@ func (h *Handlers) ReceiveDeviceProbeResults(w http.ResponseWriter, r *http.Requ
 		"status": "ok",
 		"stored": stored,
 	})
+}
+
+// deviceProbeNotFoundBody is the 404 body for a probe that does not exist or
+// belongs to another device.
+const deviceProbeNotFoundBody = `{"error":"device probe not found"}`
+
+// deviceProbeOf loads probe pid of deviceID and writes the error response when
+// it cannot: 404 when the probe is missing or belongs to another device, 500 on
+// any other repository error. ok is false when a response was written.
+func (h *Handlers) deviceProbeOf(w http.ResponseWriter, r *http.Request, deviceID string, pid int64) (*models.DeviceProbe, bool) {
+	probe, err := h.deviceProbeRepo.GetByID(r.Context(), deviceID, pid)
+	if errors.Is(err, db.ErrDeviceProbeNotFound) {
+		http.Error(w, deviceProbeNotFoundBody, http.StatusNotFound)
+		return nil, false
+	}
+	if err != nil {
+		slog.Error("get device probe", "device_id", deviceID, "probe_id", pid, "error", err.Error())
+		http.Error(w, `{"error":"failed to load device probe"}`, http.StatusInternalServerError)
+		return nil, false
+	}
+	return probe, true
 }

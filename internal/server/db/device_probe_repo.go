@@ -3,10 +3,16 @@ package db
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/DesyncTheThird/rIOt/internal/models"
+	"github.com/jackc/pgx/v5"
 )
+
+// ErrDeviceProbeNotFound is returned when a probe does not exist or belongs to
+// a different device than the one the caller named.
+var ErrDeviceProbeNotFound = errors.New("device probe not found")
 
 // DeviceProbeRepo handles device_probes and device_probe_results database operations.
 type DeviceProbeRepo struct {
@@ -55,15 +61,18 @@ func (r *DeviceProbeRepo) ListEnabled(ctx context.Context, deviceID string) ([]m
 	return scanDeviceProbes(rows)
 }
 
-// GetByID returns a single probe.
-func (r *DeviceProbeRepo) GetByID(ctx context.Context, id int64) (*models.DeviceProbe, error) {
+// GetByID returns a single probe of the given device, or ErrDeviceProbeNotFound.
+func (r *DeviceProbeRepo) GetByID(ctx context.Context, deviceID string, id int64) (*models.DeviceProbe, error) {
 	var p models.DeviceProbe
 	var configJSON, assertionsJSON []byte
 	err := r.db.Pool.QueryRow(ctx,
 		`SELECT id, name, device_id, type, enabled, config, assertions, interval_seconds, timeout_seconds, created_at, updated_at
-		 FROM device_probes WHERE id=$1`, id).Scan(
+		 FROM device_probes WHERE id=$1 AND device_id=$2`, id, deviceID).Scan(
 		&p.ID, &p.Name, &p.DeviceID, &p.Type, &p.Enabled, &configJSON, &assertionsJSON,
 		&p.IntervalSeconds, &p.TimeoutSeconds, &p.CreatedAt, &p.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrDeviceProbeNotFound
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -94,7 +103,7 @@ func (r *DeviceProbeRepo) Create(ctx context.Context, p *models.DeviceProbe) err
 		p.IntervalSeconds, p.TimeoutSeconds, p.CreatedAt, p.UpdatedAt).Scan(&p.ID)
 }
 
-// Update updates an existing probe.
+// Update updates an existing probe of p.DeviceID, or returns ErrDeviceProbeNotFound.
 func (r *DeviceProbeRepo) Update(ctx context.Context, p *models.DeviceProbe) error {
 	p.UpdatedAt = time.Now().UTC()
 	configJSON, err := json.Marshal(p.Config)
@@ -105,18 +114,30 @@ func (r *DeviceProbeRepo) Update(ctx context.Context, p *models.DeviceProbe) err
 	if err != nil {
 		return err
 	}
-	_, err = r.db.Pool.Exec(ctx,
+	tag, err := r.db.Pool.Exec(ctx,
 		`UPDATE device_probes SET name=$1, type=$2, enabled=$3, config=$4, assertions=$5, interval_seconds=$6, timeout_seconds=$7, updated_at=$8
-		 WHERE id=$9`,
+		 WHERE id=$9 AND device_id=$10`,
 		p.Name, p.Type, p.Enabled, configJSON, assertionsJSON,
-		p.IntervalSeconds, p.TimeoutSeconds, p.UpdatedAt, p.ID)
-	return err
+		p.IntervalSeconds, p.TimeoutSeconds, p.UpdatedAt, p.ID, p.DeviceID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrDeviceProbeNotFound
+	}
+	return nil
 }
 
-// Delete removes a probe.
-func (r *DeviceProbeRepo) Delete(ctx context.Context, id int64) error {
-	_, err := r.db.Pool.Exec(ctx, `DELETE FROM device_probes WHERE id=$1`, id)
-	return err
+// Delete removes a probe of the given device, or returns ErrDeviceProbeNotFound.
+func (r *DeviceProbeRepo) Delete(ctx context.Context, deviceID string, id int64) error {
+	tag, err := r.db.Pool.Exec(ctx, `DELETE FROM device_probes WHERE id=$1 AND device_id=$2`, id, deviceID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrDeviceProbeNotFound
+	}
+	return nil
 }
 
 // --- Device Probe Results ---
