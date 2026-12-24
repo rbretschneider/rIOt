@@ -111,6 +111,7 @@ func (s *Server) setupRouter() *chi.Mux {
 		StorageGuard:              s.StorageGuard,
 		ContainerMetricRepo:       s.ContainerMetricRepo,
 		DeviceProbeRepo:           s.DeviceProbeRepo,
+		DiskRegistryRepo:          s.DiskRegistryRepo,
 		JWTSecret:                 s.JWTSecret,
 		AdminPasswordHash:         s.Config.AdminPasswordHash,
 		OIDC:                      oidcSvc,
@@ -226,6 +227,9 @@ func (s *Server) setupRouter() *chi.Mux {
 		r.With(adminAuth).Get("/alert-rules", h.GetDeviceAlertRules)
 		r.With(adminAuth).Get("/heartbeats", h.GetHeartbeatHistory)
 		r.With(adminAuth).Get("/logs", h.GetDeviceLogs)
+		r.With(adminAuth).Get("/disk-drives", h.ListDiskDrives)
+		r.With(adminAuth).Put("/disk-drives/{did}", h.SetDiskDriveLabel)
+		r.With(adminAuth).Delete("/disk-drives/{did}", h.DeleteDiskDrive)
 		r.With(adminAuth).Delete("/", h.DeleteDevice)
 		r.With(adminAuth).Post("/rotate-key", h.RotateKey)
 		registerCommandRoutes(r, h, deviceAuth, adminAuth)
