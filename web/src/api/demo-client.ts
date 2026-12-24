@@ -144,6 +144,14 @@ export const api: ApiClient = {
     return { id: probeId, name: '', type: 'shell', enabled: true, config: {}, assertions: [], interval_seconds: 60, timeout_seconds: 10, ...probe, device_id: deviceId, created_at: new Date().toISOString(), updated_at: new Date().toISOString() }
   },
   deleteDeviceProbe: async () => { await delay(); },
+  // DISK-HEALTH-001: the demo fleet has no registered drives, so the page shows telemetry drives only.
+  getDiskDrives: () => Promise.resolve([]),
+  setDiskDriveLabel: async (deviceId: string, driveId: number, label: string) => {
+    await delay()
+    const at = new Date().toISOString()
+    return { id: driveId, device_id: deviceId, serial: '', label, model: '', last_name: '', bad_sectors: null, first_seen_at: at, last_seen_at: at, missing_since: null }
+  },
+  deleteDiskDrive: async () => { await delay(); },
   runDeviceProbe: async (deviceId: string, probeId: number) => {
     await delay()
     return demo.getDeviceProbes().find(p => p.id === probeId)?.latest_result

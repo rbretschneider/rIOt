@@ -12,6 +12,9 @@ const METRICS = [
   { value: 'mem_percent', label: 'Memory %' },
   { value: 'disk_percent', label: 'Disk %' },
   { value: 'disk_smart_temp', label: 'Disk Temperature (°C)' },
+  { value: 'disk_smart_health', label: 'Disk SMART Failing' },
+  { value: 'disk_bad_sectors', label: 'Disk Bad Sectors Rising' },
+  { value: 'disk_missing', label: 'Disk Missing' },
   { value: 'container_died', label: 'Container Died' },
   { value: 'container_oom', label: 'Container OOM' },
   { value: 'container_cpu_percent', label: 'Container CPU %' },
@@ -34,13 +37,16 @@ const STATE_METRICS = ['service_state', 'nic_state', 'process_missing']
 const CONTAINER_THRESHOLD_METRICS = ['container_cpu_percent', 'container_mem_percent', 'container_cpu_limit_percent']
 
 // Event-based metrics where threshold is always 1 (fires when the event occurs)
-const EVENT_METRICS = ['container_died', 'container_oom', 'device_offline']
+const EVENT_METRICS = ['container_died', 'container_oom', 'device_offline', 'disk_smart_health', 'disk_missing']
 
 // Per-metric suggested defaults applied when the user changes the dropdown
 const METRIC_DEFAULTS: Record<string, { operator: string; threshold: number; severity: string; cooldown: number; hint: string }> = {
   mem_percent:     { operator: '>', threshold: 90, severity: 'warning',  cooldown: 3600, hint: 'Memory usage percentage (0–100)' },
   disk_percent:    { operator: '>', threshold: 90, severity: 'critical', cooldown: 3600, hint: 'Disk usage percentage (0–100)' },
   disk_smart_temp: { operator: '>', threshold: 55, severity: 'warning',  cooldown: 3600, hint: 'Disk temperature in °C (applies to all drives on the device)' },
+  disk_smart_health: { operator: '==', threshold: 1, severity: 'critical', cooldown: 3600, hint: 'Fires when a drive reports SMART health FAILED' },
+  disk_bad_sectors: { operator: '>', threshold: 0, severity: 'warning',  cooldown: 3600, hint: 'Increase in a drive\'s bad sectors (reallocated + pending + offline uncorrectable). Threshold 0 alerts on any increase.' },
+  disk_missing:    { operator: '==', threshold: 1, severity: 'critical', cooldown: 86400, hint: 'Fires when a registered drive has been absent from telemetry for 5 minutes' },
   log_errors:      { operator: '>', threshold: 0,  severity: 'warning',  cooldown: 900,  hint: 'Number of error-level log entries since last heartbeat' },
   failed_logins_interval: { operator: '>', threshold: 0, severity: 'warning', cooldown: 300, hint: 'SSH/sudo/console auth failures since last telemetry push (Linux only). Raise the threshold on internet-facing hosts to avoid notification floods.' },
   container_died:  { operator: '==', threshold: 1, severity: 'warning',  cooldown: 900,  hint: 'Fires when a container exits unexpectedly' },

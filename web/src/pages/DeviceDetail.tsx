@@ -33,6 +33,7 @@ import cronstrue from 'cronstrue'
 import { formatRunDate, parseSystemdCalendar } from '../utils/cron'
 import Tooltip from '../components/Tooltip'
 import { Section, InfoItem } from '../components/Section'
+import DiskDrivesSection from '../components/DiskDrivesSection'
 
 export default function DeviceDetail() {
   const { id } = useParams<{ id: string }>()
@@ -1198,90 +1199,13 @@ export default function DeviceDetail() {
           )}
 
           {/* Disk Drives */}
-          {tel.hardware.disk_drives && tel.hardware.disk_drives.length > 0 && (
-            <div className="mb-4">
-              <div className="flex items-center justify-between mb-2">
-                <div className="flex items-center gap-3">
-                  <h3 className="text-xs font-semibold text-gray-400 uppercase tracking-wider">Disk Drives ({tel.hardware.disk_drives.length})</h3>
-                  <span className="text-[10px] text-gray-600">SMART health alerts are always active</span>
-                </div>
-                <button
-                  onClick={() => setAlertDialog({ metric: 'disk_smart_temp', targetName: '' })}
-                  className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-gray-400 hover:text-amber-400 border border-gray-700 hover:border-amber-600/50 rounded-md transition-colors"
-                >
-                  <AlertIcon /> Temperature Alert
-                </button>
-              </div>
-              <div className="overflow-x-auto scrollbar-thin">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="text-left text-gray-500 text-xs border-b border-gray-800">
-                      <th className="py-2 pr-4 font-medium">Name</th>
-                      <th className="py-2 pr-4 font-medium">Model</th>
-                      <th className="py-2 pr-4 font-medium">Serial</th>
-                      <th className="py-2 pr-4 font-medium">Size</th>
-                      <th className="py-2 pr-4 font-medium">Type</th>
-                      <th className="py-2 pr-4 font-medium">Health</th>
-                      <th className="py-2 pr-4 font-medium">Temp</th>
-                      <th className="py-2 pr-4 font-medium">Power On</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {tel.hardware.disk_drives.map((d, i) => (
-                      <tr key={i} className="border-b border-gray-800/50 text-gray-300">
-                        <td className="py-1.5 pr-4 text-xs font-mono font-medium">{d.name}</td>
-                        <td className="py-1.5 pr-4 text-xs">{d.model || '-'}</td>
-                        <td className="py-1.5 pr-4 text-xs font-mono text-gray-500">{d.serial || '-'}</td>
-                        <td className="py-1.5 pr-4 text-xs">{d.size_gb >= 1000 ? `${(d.size_gb / 1024).toFixed(2)} TB` : d.size_gb >= 1 ? `${d.size_gb.toFixed(1)} GB` : `${(d.size_gb * 1024).toFixed(0)} MB`}</td>
-                        <td className="py-1.5 pr-4 text-xs">
-                          {d.type && (
-                            <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${
-                              d.type === 'NVMe' ? 'bg-purple-900/50 text-purple-400' :
-                              d.type === 'SSD' ? 'bg-blue-900/50 text-blue-400' :
-                              d.type === 'HDD' ? 'bg-gray-700 text-gray-300' :
-                              'bg-gray-800 text-gray-400'
-                            }`}>
-                              {d.type}
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-1.5 pr-4 text-xs">
-                          {d.smart_available ? (
-                            <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${
-                              d.smart_health === 'PASSED' ? 'bg-emerald-900/50 text-emerald-400' :
-                              d.smart_health === 'FAILED' ? 'bg-red-900/50 text-red-400' :
-                              'bg-gray-800 text-gray-500'
-                            }`}>
-                              {d.smart_health || 'UNKNOWN'}
-                              {(d.smart_reallocated != null && d.smart_reallocated > 0) && ` (${d.smart_reallocated} realloc)`}
-                              {(d.smart_pending_sector != null && d.smart_pending_sector > 0) && ` (${d.smart_pending_sector} pending)`}
-                            </span>
-                          ) : (
-                            <span className="text-gray-600">-</span>
-                          )}
-                        </td>
-                        <td className="py-1.5 pr-4 text-xs">
-                          {d.smart_temp != null ? (
-                            <span className={d.smart_temp > 55 ? 'text-red-400' : d.smart_temp > 45 ? 'text-orange-400' : d.smart_temp > 35 ? 'text-amber-400' : 'text-emerald-400'}>
-                              {d.smart_temp}&deg;C
-                            </span>
-                          ) : <span className="text-gray-600">-</span>}
-                        </td>
-                        <td className="py-1.5 pr-4 text-xs text-gray-400">
-                          {d.smart_power_on_hours != null ? (
-                            d.smart_power_on_hours >= 8760
-                              ? `${(d.smart_power_on_hours / 8760).toFixed(1)}y`
-                              : d.smart_power_on_hours >= 720
-                                ? `${(d.smart_power_on_hours / 720).toFixed(0)}mo`
-                                : `${d.smart_power_on_hours}h`
-                          ) : <span className="text-gray-600">-</span>}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+          {id && (
+            <DiskDrivesSection
+              deviceId={id}
+              drives={tel.hardware.disk_drives ?? []}
+              onTemperatureAlert={() => setAlertDialog({ metric: 'disk_smart_temp', targetName: '' })}
+              alertIcon={<AlertIcon />}
+            />
           )}
 
           {/* PCI Devices */}

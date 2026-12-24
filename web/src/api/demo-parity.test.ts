@@ -165,6 +165,8 @@ describe('[UIF AC-131] demo mutations never fetch', () => {
     createDeviceProbe: () => [hostId(), { name: 'p' }],
     updateDeviceProbe: () => [hostId(), 101, { name: 'p' }],
     deleteDeviceProbe: () => [hostId(), 101],
+    setDiskDriveLabel: () => [hostId(), 1, 'parity'],
+    deleteDiskDrive: () => [hostId(), 1],
     runDeviceProbe: () => [hostId(), 101],
   }
 

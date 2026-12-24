@@ -41,6 +41,9 @@ const METRIC_DEFAULTS: Record<string, { operator: string; threshold: number; sev
   ups_battery_percent: { operator: '<', threshold: 20, severity: 'critical', cooldown: 300, hint: 'UPS battery charge percentage (0–100)' },
   usb_missing:     { operator: '==', threshold: 1, severity: 'critical', cooldown: 300, hint: 'Fires when the USB device is not found' },
   disk_smart_temp: { operator: '>', threshold: 55, severity: 'warning',  cooldown: 3600, hint: 'Disk temperature in °C (applies to all drives on the device)' },
+  disk_smart_health: { operator: '==', threshold: 1, severity: 'critical', cooldown: 3600, hint: 'Fires when a drive reports SMART health FAILED' },
+  disk_bad_sectors: { operator: '>', threshold: 0, severity: 'warning',  cooldown: 3600, hint: 'Increase in a drive\'s bad sectors (reallocated + pending + offline uncorrectable)' },
+  disk_missing:    { operator: '==', threshold: 1, severity: 'critical', cooldown: 86400, hint: 'Fires when a registered drive has been absent for 5 minutes' },
   gpu_temp:        { operator: '>', threshold: 80, severity: 'warning',  cooldown: 3600, hint: 'GPU temperature in °C (applies to all GPUs on the device)' },
 }
 
@@ -64,6 +67,9 @@ export default function CreateAlertDialog({ metric, targetName, targetState, inc
     ups_battery_percent: 'UPS Battery %',
     usb_missing: 'USB Device Missing',
     disk_smart_temp: 'Disk Temperature',
+    disk_smart_health: 'Disk SMART Failing',
+    disk_bad_sectors: 'Disk Bad Sectors Rising',
+    disk_missing: 'Disk Missing',
     gpu_temp: 'GPU Temperature',
   }
 
