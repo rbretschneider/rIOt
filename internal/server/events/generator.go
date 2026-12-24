@@ -13,6 +13,7 @@ import (
 
 	"github.com/DesyncTheThird/rIOt/internal/models"
 	"github.com/DesyncTheThird/rIOt/internal/server/db"
+	"github.com/DesyncTheThird/rIOt/internal/server/diskhealth"
 	"github.com/DesyncTheThird/rIOt/internal/server/websocket"
 )
 
@@ -28,6 +29,9 @@ type Generator struct {
 	alertRuleRepo db.AlertRuleRepository
 	dispatcher    Dispatcher
 	commandRepo   db.CommandRepository
+	// diskRegistry is the per-device drive registry (DISK-HEALTH-001). Set once
+	// at start-up through SetDiskRegistry; nil leaves the registry-less path.
+	diskRegistry db.DiskRegistryRepository
 
 	mu       sync.Mutex
 	lastSent map[string]time.Time // key: "deviceID:ruleID" or "deviceID:eventType"
@@ -57,6 +61,10 @@ type Generator struct {
 // rulesCacheTTL is how long a cached enabled-rules snapshot stays valid. Short
 // enough that edits in the Settings UI feel immediate.
 const rulesCacheTTL = 5 * time.Second
+
+// cooldownRetention is how long an in-memory cooldown timestamp is kept before
+// the periodic prune drops it (DISK-HEALTH-001 AD-014).
+const cooldownRetention = 7 * 24 * time.Hour
 
 func NewGenerator(repo db.EventRepository, hub *websocket.Hub, alertRuleRepo db.AlertRuleRepository, dispatcher Dispatcher, commandRepo db.CommandRepository) *Generator {
 	return &Generator{
@@ -102,6 +110,23 @@ func (g *Generator) SetExpectedActivity(e ExpectedActivity) {
 	g.expected = e
 }
 
+// SetDiskRegistry wires the drive registry (DISK-HEALTH-001). It must be called
+// before the generator is used concurrently. A nil value, including a nil
+// pointer inside the interface, leaves drive alerts on the registry-less path:
+// SMART FAILED is still matched against its alert rule, but drives are not
+// registered and nothing is reported missing.
+func (g *Generator) SetDiskRegistry(r db.DiskRegistryRepository) {
+	if r == nil {
+		g.diskRegistry = nil
+		return
+	}
+	if v := reflect.ValueOf(r); v.Kind() == reflect.Ptr && v.IsNil() {
+		g.diskRegistry = nil
+		return
+	}
+	g.diskRegistry = r
+}
+
 // SetClock injects the clock used by cooldowns and by the expected-activity
 // paths (AD-013). A nil function restores time.Now.
 func (g *Generator) SetClock(now func() time.Time) {
@@ -132,8 +157,9 @@ func (g *Generator) pruneStaleEntries() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
-	// Prune lastSent entries older than 1 hour — well beyond any cooldown period
-	cutoff := g.now().Add(-1 * time.Hour)
+	// Keep lastSent entries for cooldownRetention, longer than any rule cooldown
+	// the editor offers, so a 24 h rule cooldown is not cut short by the prune.
+	cutoff := g.now().Add(-cooldownRetention)
 	for key, t := range g.lastSent {
 		if t.Before(cutoff) {
 			delete(g.lastSent, key)
@@ -1139,42 +1165,28 @@ func (g *Generator) CheckUSBAlerts(ctx context.Context, deviceID, hostname strin
 	}
 }
 
-// CheckDiskSmartAlerts fires alerts for SMART health failures and temperature thresholds.
+// CheckDiskSmartAlerts evaluates a snapshot's drives (DISK-HEALTH-001): the
+// drive registry, SMART FAILED, rising bad sectors, missing and returned drives,
+// and the temperature rules. Drives are named by label and serial.
 func (g *Generator) CheckDiskSmartAlerts(ctx context.Context, deviceID, hostname string, drives []models.DiskDrive) {
-	for _, d := range drives {
-		if !d.SmartAvailable {
-			continue
-		}
-
-		label := d.Name
-		if d.Model != "" {
-			label = fmt.Sprintf("%s (%s)", d.Name, d.Model)
-		}
-
-		// SMART health FAILED — always fire (hardcoded)
-		if d.SmartHealth == "FAILED" {
-			key := fmt.Sprintf("%s:smart:%s", deviceID, d.Name)
-			if !g.onCooldown(key, 1*time.Hour) {
-				g.createEvent(ctx, &models.Event{
-					DeviceID:  deviceID,
-					Type:      models.EventDiskSmartFailing,
-					Severity:  models.SeverityCrit,
-					Message:   fmt.Sprintf("Disk %s SMART health FAILED", label),
-					CreatedAt: time.Now().UTC(),
-				})
-			}
-		}
-
-		// Temperature threshold — evaluate against disk_smart_temp rules
-		if d.SmartTemp != nil {
-			temp := float64(*d.SmartTemp)
-			g.evaluateMetric(ctx, deviceID, "disk_smart_temp", temp, hostname,
-				models.EventDiskSmartTemp,
-				func(val float64) string {
-					return fmt.Sprintf("Disk %s temperature at %.0f°C", label, val)
-				})
-		}
+	if len(drives) > diskhealth.MaxDrivesPerSnapshot {
+		drives = drives[:diskhealth.MaxDrivesPerSnapshot]
 	}
+
+	plan, registryLoaded := g.planDrives(ctx, deviceID, drives)
+	if !registryLoaded {
+		plan = g.snapshotPlan(drives)
+	}
+	emitter := &driveEmitter{
+		ctx: ctx, g: g, deviceID: deviceID, hostname: hostname,
+		plan: &plan, now: g.now(), durable: registryLoaded,
+	}
+	emitter.emitAll()
+	if registryLoaded {
+		g.persistRegistry(ctx, deviceID, &plan)
+	}
+
+	g.checkDriveTemperatures(ctx, deviceID, hostname, drives, plan.DescribeDrive)
 }
 
 // CheckGPUAlerts evaluates GPU metrics from telemetry against alert rules.
