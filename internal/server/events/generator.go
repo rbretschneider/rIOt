@@ -41,6 +41,9 @@ type Generator struct {
 	// are set once at start-up, before any worker runs, and read-only after.
 	expected ExpectedActivity
 	now      func() time.Time
+	// zone is the display zone of server-written human text (TIME-12H-001);
+	// nil means UTC. Set once at start-up.
+	zone *time.Location
 
 	// Short-lived cache for ListEnabled. Each telemetry snapshot fans out into
 	// many alert check paths (service, nic, process, container, UPS, GPU, …),
@@ -125,6 +128,12 @@ func (g *Generator) SetDiskRegistry(r db.DiskRegistryRepository) {
 		return
 	}
 	g.diskRegistry = r
+}
+
+// SetDisplayZone sets the zone in which drive messages show times. A nil zone
+// means UTC. It must be called before the generator is used concurrently.
+func (g *Generator) SetDisplayZone(zone *time.Location) {
+	g.zone = zone
 }
 
 // SetClock injects the clock used by cooldowns and by the expected-activity

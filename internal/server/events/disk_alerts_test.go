@@ -547,3 +547,22 @@ func TestDISKHEALTH001_SetDiskRegistryIgnoresATypedNilPointer(t *testing.T) {
 
 	assert.Len(t, h.dispatch.Alerts, 1, "a typed nil must leave the generator on the registry-less path, not panic")
 }
+
+func TestDISKHEALTH001_AC010_MissingMessageShowsTimeInTheDisplayZone(t *testing.T) {
+	zone, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Skipf("tz database not available: %v", err)
+	}
+	h := newDiskHarness(t, missingRule())
+	h.gen.SetDisplayZone(zone)
+	h.snapshot(healthyDrive("S1"), healthyDrive("S2"))
+	h.advance(time.Minute)
+	h.snapshot(healthyDrive("S2"))
+	h.advance(diskhealth.MissingGrace)
+
+	h.snapshot(healthyDrive("S2"))
+
+	events := h.eventsOf(models.EventDiskMissing)
+	require.Len(t, events, 1)
+	assert.Contains(t, events[0].Message, "since 2026-12-24 7:01 AM EST", "TIME-12H-001: 12-hour, zone-labelled, in the server display zone")
+}

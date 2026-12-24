@@ -223,6 +223,7 @@ func (s *Server) Start() error {
 	s.Dispatcher = notify.NewDispatcher(s.NotifyRepo)
 	s.EventGen = events.NewGenerator(s.EventRepo, s.Hub, s.AlertRuleRepo, s.Dispatcher, s.CommandRepo)
 	s.EventGen.SetDiskRegistry(s.DiskRegistryRepo)
+	s.EventGen.SetDisplayZone(s.DisplayZone)
 	s.EventGen.StartCleanup(ctx)
 
 	// Offline detection pauses after a start (EXPECT-001 AD-008, C-7). The end of

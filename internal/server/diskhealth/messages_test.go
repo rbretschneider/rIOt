@@ -33,13 +33,13 @@ func TestDISKHEALTH001_AC010_MessagesNameTheDriveByLabelAndSerial(t *testing.T) 
 		{"bad sectors rose", Finding{Kind: FindingBadSectorsRose, Drive: labelledDrive("S1", "d3"), OldTotal: 3, NewTotal: 5},
 			"Disk d3 (serial S1, WDC, sdc) bad sectors rose from 3 to 5 (+2)"},
 		{"missing", Finding{Kind: FindingMissing, Drive: missing},
-			"Disk parity (serial S1, WDC, sdc) is missing: not reported since 2026-12-24 09:30 UTC"},
+			"Disk parity (serial S1, WDC, sdc) is missing: not reported since 2026-12-24 9:30 AM UTC"},
 		{"returned", Finding{Kind: FindingReturned, Drive: labelledDrive("S1", "parity")},
 			"Disk parity (serial S1, WDC, sdc) is back"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, Message(tc.f))
+			assert.Equal(t, tc.want, Message(tc.f, nil))
 		})
 	}
 }

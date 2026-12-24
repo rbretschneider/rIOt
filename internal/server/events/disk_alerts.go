@@ -135,7 +135,7 @@ func (e *driveEmitter) emit(p pendingFinding, notify bool) {
 		DeviceID:  e.deviceID,
 		Type:      eventTypeOf(f.Kind),
 		Severity:  severityFor(p.rule, defaultSeverityOf(f.Kind)),
-		Message:   diskhealth.Message(f),
+		Message:   diskhealth.Message(f, e.g.zone),
 		CreatedAt: e.now.UTC(),
 	}
 	if notify {
@@ -152,7 +152,7 @@ func (e *driveEmitter) emitReturned(f diskhealth.Finding) {
 		DeviceID:  e.deviceID,
 		Type:      models.EventDiskReturned,
 		Severity:  models.SeverityInfo,
-		Message:   diskhealth.Message(f),
+		Message:   diskhealth.Message(f, e.g.zone),
 		CreatedAt: e.now.UTC(),
 	})
 }
